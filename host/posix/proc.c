@@ -93,6 +93,13 @@ int PosixObserveNativeExits(void)
 	return completed;
 }
 
+int PosixHasNativeChildren(void)
+{
+	for (pid_map_t *p = pid_map_head; p; p = p->next)
+		if (p->host_pid > 0) return 1;
+	return 0;
+}
+
 void PosixObserveWaitedChild(pid_t native_pid)
 {
 	for (pid_map_t *p = pid_map_head; p; p = p->next)

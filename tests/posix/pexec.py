@@ -322,6 +322,54 @@ class PexecTests(unittest.TestCase):
             os.close(slave)
             os.close(master)
 
+    def test_guest_terminal_read_preserves_native_interbyte_timer(self):
+        probe = Program()
+        probe.push("sigusr1")
+        probe.emit("3f3c001d3f3c01124e414fef0008")
+        probe.emit("4879000010082f3c000000043f3c00003f3c003f4e414fef000c")
+        probe.report()
+        probe.finish(23)
+        probe.label("sigusr1")
+        probe.emit("4e75")
+        (self.directory / "TIMED.TOS").write_bytes(probe.image())
+        master, slave = os.openpty()
+        try:
+            settings = termios.tcgetattr(slave)
+            settings[3] &= ~termios.ICANON
+            settings[6][termios.VMIN] = 0
+            settings[6][termios.VTIME] = 1
+            termios.tcsetattr(slave, termios.TCSANOW, settings)
+            start = time.monotonic()
+            result = subprocess.run([str(PARATOS), "TIMED.TOS"], cwd=self.directory,
+                                    stdin=slave, capture_output=True, timeout=3)
+            self.assert_words(result, [0])
+            self.assertGreaterEqual(time.monotonic() - start, 0.075)
+        finally:
+            os.close(slave)
+            os.close(master)
+
+    def test_ignored_sigchld_replace_preserves_owned_wait_status(self):
+        native = self.directory / "CHILD.SH"
+        native.write_text("#!/bin/sh\nexit 7\n")
+        native.chmod(0o755)
+        parent = Program()
+        parent.shrink()
+        parent.emit("2f3c000000013f3c00143f3c01124e414fef0008")
+        parent.pexec(100)
+        parent.emit("2c0042a7")
+        parent.push("tail")
+        parent.push("missing")
+        parent.emit("3f3c00c83f3c004b4e414fef0010")
+        parent.report()
+        parent.wait()
+        parent.emit("02800000ffff")
+        parent.report()
+        parent.finish(23)
+        parent.label("child", b"CHILD.SH\0")
+        parent.label("missing", b"MISSING.TOS\0")
+        parent.label("tail", bytes(128))
+        self.assert_words(self.run_pair(parent.image(), child()), [-32, 7])
+
     def test_exec_fifo_probe_does_not_block_peer_guest(self):
         for mode in (0, 3, 100, 200):
             with self.subTest(mode=mode):

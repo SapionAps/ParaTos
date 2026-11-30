@@ -4,10 +4,12 @@
 #include <string.h>
 #include <unistd.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/socket.h>
+#include <time.h>
 #include "tasks.h"
 #include "gemdos.h"
 #include "signals.h"
@@ -16,6 +18,7 @@ uint8_t *memory;
 size_t memory_sz;
 static int reads, writes, signal_waits;
 static int interrupt_io, notify_before_poll, interrupt_poll;
+static _Atomic int notify_before_transfer = -1;
 void PosixTestNotifySignal(int signal);
 ssize_t __real_read(int fd, void *buffer, size_t count);
 ssize_t __real_write(int fd, const void *buffer, size_t count);
@@ -59,9 +62,21 @@ static int interrupt_wait(void)
 	return 1;
 }
 
+static void notify_transfer(int fd)
+{
+	if (atomic_compare_exchange_strong(&notify_before_transfer, &fd, -1))
+	{
+		assert(!(fcntl(fd, F_GETFL) & O_NONBLOCK));
+		PosixTestNotifySignal(SIGUSR1);
+		/* An early kick can run before the actual descriptor transfer. */
+		const struct timespec delay = {0, 10000000};
+		nanosleep(&delay, NULL);
+	}
+}
+
 ssize_t __wrap_read(int fd, void *buffer, size_t count)
 {
-	if (fd >= 3) return __real_read(fd, buffer, count);
+	if (fd >= 3) { notify_transfer(fd); return __real_read(fd, buffer, count); }
 	assert(fd == 0 && count == 4 && buffer != memory);
 	assert(interrupt_io >= 0);
 	if (interrupt_wait()) return -1;
@@ -76,7 +91,7 @@ ssize_t __wrap_read(int fd, void *buffer, size_t count)
 
 ssize_t __wrap_write(int fd, const void *buffer, size_t count)
 {
-	if (fd >= 3) return __real_write(fd, buffer, count);
+	if (fd >= 3) { notify_transfer(fd); return __real_write(fd, buffer, count); }
 	assert(fd == 1 && count == 4 && buffer != memory);
 	assert(interrupt_io >= 0);
 	if (interrupt_wait()) return -1;
@@ -95,6 +110,7 @@ int main(void)
 	FILE *stub = tmpfile();
 	assert(stub && dup2(fileno(stub), 0) == 0 && dup2(fileno(stub), 1) == 1);
 	if (fileno(stub) > 1) fclose(stub);
+	assert(PosixSignalInit() == 0);
 	memory_sz = 16;
 	memory = calloc(1, 64);
 	assert(memory);
@@ -136,18 +152,18 @@ int main(void)
 	int guest_pipe[2];
 	assert(pipe(guest_pipe) == 0);
 	/* The runtime must interrupt real empty and full pipes even if the
-	 * signal arrives before the readiness syscall enters the kernel. */
+	 * signal arrives before the transfer syscall enters the kernel. */
 	alarm(5);
-	notify_before_poll = 1;
-	assert(PosixRead(guest_pipe[0], memory, 4) == -1 && errno == EINTR && !notify_before_poll);
+	notify_before_transfer = guest_pipe[0];
+	assert(PosixRead(guest_pipe[0], memory, 4) == -1 && errno == EINTR && notify_before_transfer == -1);
 	assert(!(fcntl(guest_pipe[0], F_GETFL) & O_NONBLOCK));
 	PosixSignalFork();
 	assert(fcntl(guest_pipe[1], F_SETFL, O_NONBLOCK) == 0);
 	while (__real_write(guest_pipe[1], "x", 1) == 1) {}
 	assert(errno == EAGAIN || errno == EWOULDBLOCK);
 	assert(fcntl(guest_pipe[1], F_SETFL, 0) == 0);
-	notify_before_poll = 1;
-	assert(PosixWrite(guest_pipe[1], memory, 4) == -1 && errno == EINTR && !notify_before_poll);
+	notify_before_transfer = guest_pipe[1];
+	assert(PosixWrite(guest_pipe[1], memory, 4) == -1 && errno == EINTR && notify_before_transfer == -1);
 	assert(!(fcntl(guest_pipe[1], F_GETFL) & O_NONBLOCK));
 	PosixSignalFork();
 	alarm(0);
@@ -155,8 +171,8 @@ int main(void)
 	close(guest_pipe[1]);
 	int stream[2];
 	assert(socketpair(AF_UNIX, SOCK_STREAM, 0, stream) == 0);
-	notify_before_poll = 1;
-	assert(PosixRead(stream[0], memory, 4) == -1 && errno == EINTR && !notify_before_poll);
+	notify_before_transfer = stream[0];
+	assert(PosixRead(stream[0], memory, 4) == -1 && errno == EINTR && notify_before_transfer == -1);
 	assert(!(fcntl(stream[0], F_GETFL) & O_NONBLOCK));
 	PosixSignalFork();
 	close(stream[0]);

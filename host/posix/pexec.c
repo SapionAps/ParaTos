@@ -146,7 +146,7 @@ int32_t Pexec ( uint16_t mode, emuptr32_t arg1, emuptr32_t arg2, emuptr32_t arg3
 	}
 	if (operation == 200)
 	{
-		PosixSignalHostExec(path, argv, envp);
+		PosixSignalHostExec(path, argv, envp, 1);
 		result = MapErrno();
 		goto failed;
 	}
@@ -173,7 +173,7 @@ int32_t Pexec ( uint16_t mode, emuptr32_t arg1, emuptr32_t arg2, emuptr32_t arg3
 	{
 		/* Only async-signal-safe operations in the forked child. */
 		close(channel[0]);
-		PosixSignalHostExec(path, argv, envp);
+		PosixSignalHostExec(path, argv, envp, 0);
 		int error = errno;
 		const char *bytes = (const char *)&error;
 		size_t sent = 0;

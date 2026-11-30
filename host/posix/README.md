@@ -81,6 +81,8 @@ automatically restores the default disposition, while a failed replacement
 leaves the runtime protected. A guest that installs a SIGPIPE handler receives
 it on the emulated CPU and can inspect the Fwrite result.
 Guest-ignored SIGPIPE and SIGCHLD dispositions survive a host exec.
+Replacement with ignored SIGCHLD returns `TOS_ENOSYS` while the guest owns a
+native child, so an unsuccessful exec cannot discard its wait status.
 
 Guest Pkill addresses the current guest and its owned child PIDs. Psignal,
 Psigaction, Psigblock, Psigsetmask, Psigpending, Pause, Psigpause and Psigreturn
@@ -94,6 +96,10 @@ A staged guest posts SIGCHLD when its guest status becomes waitable. The
 Linux runtime uses SIGRTMIN and the macOS runtime uses SIGINFO to wake the
 host parent at that boundary. The later host supervisor exit is reaped
 without sending another guest notification for the same completion.
+
+Signal-aware blocking reads and writes keep the original file status flags
+and terminal settings. A private notification pipe wakes a short-lived host
+worker that interrupts the transfer when a guest signal is posted.
 
 Fpoll_time64 takes a signed 64-bit timeout in milliseconds. Use -1 to wait
 indefinitely or 0 to query readiness immediately. Descriptor binding tokens

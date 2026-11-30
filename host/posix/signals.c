@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <unistd.h>
@@ -28,7 +29,7 @@ static _Atomic unsigned int pending;
 static _Atomic unsigned int child_exit_hint;
 static volatile sig_atomic_t poll_wakeup = -1;
 
-static int stage_exit_signal(void)
+int PosixSignalWakeNumber(void)
 {
 #ifdef __APPLE__
 	return SIGINFO;
@@ -91,10 +92,15 @@ static void notify(int native)
 	wake_signal_wait();
 }
 
+void PosixSignalMarkChildExit(void)
+{
+	atomic_store_explicit(&child_exit_hint, 1, memory_order_relaxed);
+}
+
 static void stage_exit_hint(int native)
 {
 	(void)native;
-	atomic_store_explicit(&child_exit_hint, 1, memory_order_relaxed);
+	PosixSignalMarkChildExit();
 	wake_signal_wait();
 }
 
@@ -112,7 +118,7 @@ static void child_exit_notice(int native, siginfo_t *info, void *context)
 
 void PosixSignalStageExit(pid_t parent)
 {
-	if (parent == getppid()) kill(parent, stage_exit_signal());
+	if (parent == getppid()) kill(parent, PosixSignalWakeNumber());
 }
 
 void PosixSignalChildComplete(void)
@@ -145,10 +151,10 @@ int PosixSignalInit(void)
 	struct sigaction stage = {0};
 	stage.sa_handler = stage_exit_hint;
 	sigemptyset(&stage.sa_mask);
-	if (sigaction(stage_exit_signal(), &stage, NULL) < 0) return -1;
+	if (sigaction(PosixSignalWakeNumber(), &stage, NULL) < 0) return -1;
 	sigset_t wake;
 	sigemptyset(&wake);
-	sigaddset(&wake, stage_exit_signal());
+	sigaddset(&wake, PosixSignalWakeNumber());
 	if (sigprocmask(SIG_UNBLOCK, &wake, NULL) < 0) return -1;
 	for (int sig = 1; sig < GUEST_NSIG; sig++)
 	{
@@ -211,7 +217,8 @@ static int32_t set_mask(uint32_t value)
 {
 	sigset_t set, old;
 	mask_to_sigset(&set, value);
-	if (sigprocmask(SIG_SETMASK, value == UINT32_MAX ? NULL : &set, &old) < 0) return MapErrno();
+	int error = pthread_sigmask(SIG_SETMASK, value == UINT32_MAX ? NULL : &set, &old);
+	if (error) { errno = error; return MapErrno(); }
 	return sigset_to_mask(&old);
 }
 
@@ -224,6 +231,18 @@ int PosixSignalPending(void)
 	uint32_t mask = set_mask(UINT32_MAX);
 	errno = saved;
 	return (atomic_load_explicit(&pending, memory_order_relaxed) & ~mask) != 0;
+}
+
+int PosixSignalInterruptible(void)
+{
+#ifdef PARATOS_IO_TEST
+	return 1;
+#else
+	uint32_t mask = set_mask(UINT32_MAX);
+	for (int sig = 1; sig < GUEST_NSIG; sig++)
+		if (state.actions[sig].handler > 1 && !(mask & bit(sig))) return 1;
+	return 0;
+#endif
 }
 
 static void deliver(uint32_t mask)
@@ -266,7 +285,7 @@ void PosixSignalExec(void)
 	PosixSignalFork();
 }
 
-void PosixSignalHostExec(const char *path, char *const argv[], char *const envp[])
+void PosixSignalHostExec(const char *path, char *const argv[], char *const envp[], int replacing)
 {
 	/* The runtime catches these host signals to preserve pipe errors and
 	 * wait ownership. The new image must inherit the guest's SIG_IGN. */
@@ -275,6 +294,13 @@ void PosixSignalHostExec(const char *path, char *const argv[], char *const envp[
 	sigemptyset(&ignore.sa_mask);
 	int restore_pipe = state.actions[GUEST_SIGPIPE].handler == 1;
 	int restore_child = state.actions[GUEST_SIGCHLD].handler == 1;
+	if (replacing && restore_child && PosixHasNativeChildren())
+	{
+		/* SIG_IGN can cause auto-reaping before exec succeeds. The
+		 * current guest must still own its child statuses on error. */
+		errno = ENOSYS;
+		return;
+	}
 	if (restore_pipe && sigaction(SIGPIPE, &ignore, &pipe) < 0) return;
 	if (!restore_child || sigaction(SIGCHLD, &ignore, &child) == 0)
 		execve(path, argv, envp);

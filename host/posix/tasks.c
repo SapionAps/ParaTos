@@ -1,6 +1,4 @@
-#ifdef PARATOS_IO_TEST
 #include <pthread.h>
-#endif
 #include <sched.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -14,8 +12,6 @@
 #include <time.h>
 #include <stdarg.h>
 #include <sys/mman.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
 #include <sys/wait.h>
 #ifdef __linux__
 #include <sys/syscall.h>
@@ -186,62 +182,99 @@ int PosixAdoptFd(int fd)
 	return replacement;
 }
 
-/* Stream readiness can change before a transfer. Attempt the transfer
- * without blocking, using per-call socket flags where available. Keep the
- * family lock held around temporary FIFO/terminal flags so other guests
- * cannot observe them. Release the lock while waiting for readiness. */
-static ssize_t transfer_stream(int fd, void *buffer, size_t count, int writing, int socket)
+typedef struct transfer_interrupt {
+	pthread_t caller;
+	pthread_t worker;
+	int channel[2];
+	_Atomic int done;
+} transfer_interrupt;
+
+static void *wake_transfer(void *argument)
 {
-	size_t transferred = 0;
-	for (;;)
+	transfer_interrupt *wake = argument;
+	char byte;
+	ssize_t received;
+	do { received = read(wake->channel[0], &byte, 1); } while (received < 0 && errno == EINTR);
+	const struct timespec delay = {0, 1000000};
+	while (received > 0 && !atomic_load_explicit(&wake->done, memory_order_acquire))
 	{
-		int flags = fcntl(fd, F_GETFL);
-		if (flags < 0) return transferred ? (ssize_t)transferred : -1;
-		int blocking = !(flags & O_NONBLOCK);
-		if (!socket && blocking && fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0)
-			return transferred ? (ssize_t)transferred : -1;
-		size_t remaining = count - transferred;
-		void *position = (char *)buffer + transferred;
-		ssize_t result;
-		if (socket) result = writing ? send(fd, position, remaining, MSG_DONTWAIT)
-			: recv(fd, position, remaining, MSG_DONTWAIT);
-		else result = writing ? write(fd, position, remaining) : read(fd, position, remaining);
-		int error = errno;
-		if (!socket && blocking)
-		{
-			int restored;
-			do { restored = fcntl(fd, F_SETFL, flags); } while (restored < 0 && errno == EINTR);
-			if (restored < 0 && result <= 0) return transferred ? (ssize_t)transferred : -1;
-		}
-		errno = error;
-		if (!blocking || !writing || result <= 0)
-		{
-			if (result >= 0) return (ssize_t)(transferred + (size_t)result);
-			if (error == EINTR && !PosixSignalPending()) continue;
-			if (error != EAGAIN && error != EWOULDBLOCK)
-				return transferred ? (ssize_t)transferred : -1;
-			if (!blocking) return transferred ? (ssize_t)transferred : -1;
-		}
-		else
-		{
-			transferred += result;
-			if (transferred == count) return transferred;
-		}
-		if (PosixSignalPending()) { errno = EINTR; return transferred ? (ssize_t)transferred : -1; }
-		struct pollfd wait = { .fd = fd, .events = writing ? POLLOUT : POLLIN };
-		if (PosixPoll(&wait, 1, -1) < 0 && (errno != EINTR || PosixSignalPending()))
-			return transferred ? (ssize_t)transferred : -1;
+		/* The first kick can still precede entry into read/write. Retry
+		 * until the caller has observed the result and disarmed the wait. */
+		pthread_kill(wake->caller, PosixSignalWakeNumber());
+		nanosleep(&delay, NULL);
 	}
+	return NULL;
 }
 
-enum { ORDINARY_FILE, POLLABLE_STREAM, SOCKET_STREAM };
-
-static int stream_type(int fd, size_t count)
+static int arm_transfer(transfer_interrupt *wake)
 {
-	struct stat status;
-	if (!count || fstat(fd, &status) < 0) return ORDINARY_FILE;
-	if (S_ISSOCK(status.st_mode)) return SOCKET_STREAM;
-	return (S_ISFIFO(status.st_mode) || S_ISCHR(status.st_mode)) ? POLLABLE_STREAM : ORDINARY_FILE;
+	if (pipe(wake->channel) < 0) return -1;
+	int error = 0;
+	if (fcntl(wake->channel[1], F_SETFL, O_NONBLOCK) < 0) error = errno;
+	else
+	{
+		sigset_t all, previous;
+		sigfillset(&all);
+		error = pthread_sigmask(SIG_BLOCK, &all, &previous);
+		if (!error)
+		{
+			/* Native guest signals must go to the thread in read/write. */
+			wake->caller = pthread_self();
+			PosixSignalPollWake(wake->channel[1]);
+			error = pthread_create(&wake->worker, NULL, wake_transfer, wake);
+			if (error) PosixSignalPollWake(-1);
+			pthread_sigmask(SIG_SETMASK, &previous, NULL);
+			if (!error) return 0;
+		}
+	}
+	close(wake->channel[0]);
+	close(wake->channel[1]);
+	errno = error;
+	return -1;
+}
+
+static void disarm_transfer(transfer_interrupt *wake)
+{
+	int error = errno;
+	int number = PosixSignalWakeNumber();
+	sigset_t wake_set, previous, queued;
+	sigemptyset(&wake_set);
+	sigaddset(&wake_set, number);
+	pthread_sigmask(SIG_BLOCK, &wake_set, &previous);
+	PosixSignalPollWake(-1);
+	atomic_store_explicit(&wake->done, 1, memory_order_release);
+	close(wake->channel[1]);
+	pthread_join(wake->worker, NULL);
+	close(wake->channel[0]);
+	/* Drain thread-directed kicks before a future exec can replace the
+	 * wake disposition. A staged child's wake can share the signal. */
+	while (!sigpending(&queued) && sigismember(&queued, number) == 1)
+	{
+		int received;
+		if (sigwait(&wake_set, &received)) break;
+		PosixSignalMarkChildExit();
+	}
+	pthread_sigmask(SIG_SETMASK, &previous, NULL);
+	errno = error;
+}
+
+/* An interrupt sender closes the check-to-syscall gap without mutating
+ * shared descriptor flags or bypassing the terminal's VMIN/VTIME policy. */
+static ssize_t transfer(int fd, void *buffer, size_t count, int writing)
+{
+	for (;;)
+	{
+		transfer_interrupt wake = {0};
+		int flags;
+		do { flags = fcntl(fd, F_GETFL); } while (flags < 0 && errno == EINTR);
+		int armed = flags >= 0 && !(flags & O_NONBLOCK) && count && PosixSignalInterruptible();
+		if (armed && arm_transfer(&wake) < 0) return -1;
+		ssize_t result;
+		if (armed && PosixSignalPending()) { errno = EINTR; result = -1; }
+		else result = writing ? write(fd, buffer, count) : read(fd, buffer, count);
+		if (armed) disarm_transfer(&wake);
+		if (result >= 0 || errno != EINTR || PosixSignalPending()) return result;
+	}
 }
 
 ssize_t PosixRead(int fd, void *buffer, size_t count)
@@ -249,17 +282,10 @@ ssize_t PosixRead(int fd, void *buffer, size_t count)
 	void *staging = malloc(count ? count : 1);
 	if (!staging) { errno = ENOMEM; return -1; }
 	fd = PosixHostFd(fd);
-	ssize_t result;
-	int stream = stream_type(fd, count);
-	if (stream) result = transfer_stream(fd, staging, count, 0, stream == SOCKET_STREAM);
-	else
-	{
-		PosixPause();
-		do { result = read(fd, staging, count); }
-		while (result < 0 && errno == EINTR && !PosixSignalPending());
-	}
+	PosixPause();
+	ssize_t result = transfer(fd, staging, count, 0);
 	int error = errno;
-	if (!stream) PosixResume();
+	PosixResume();
 	if (result > 0) memcpy(buffer, staging, (size_t)result);
 	free(staging);
 	errno = error;
@@ -272,17 +298,10 @@ ssize_t PosixWrite(int fd, const void *buffer, size_t count)
 	if (!snapshot) { errno = ENOMEM; return -1; }
 	memcpy(snapshot, buffer, count);
 	fd = PosixHostFd(fd);
-	ssize_t result;
-	int stream = stream_type(fd, count);
-	if (stream) result = transfer_stream(fd, snapshot, count, 1, stream == SOCKET_STREAM);
-	else
-	{
-		PosixPause();
-		do { result = write(fd, snapshot, count); }
-		while (result < 0 && errno == EINTR && !PosixSignalPending());
-	}
+	PosixPause();
+	ssize_t result = transfer(fd, snapshot, count, 1);
 	int error = errno;
-	if (!stream) PosixResume();
+	PosixResume();
 	free(snapshot);
 	errno = error;
 	return result;
