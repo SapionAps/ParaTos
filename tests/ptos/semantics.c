@@ -12,6 +12,31 @@ static char empty_tail[128];
 extern char **environ;
 enum { SS_OSFEATURES = 7 };
 
+#ifdef PTOS_TEST_MINT_CALLS
+static volatile int compute_signal;
+
+static void compute_handler(long signal)
+{
+	compute_signal = signal == TEST_USR1;
+}
+
+static int check_signal_checkpoint(void)
+{
+	char command[128] = {0};
+	command[0] = snprintf(command + 1, sizeof(command) - 1, "signal:%d", Pgetpid());
+	if (Psignal(TEST_USR1, compute_handler)) return 1;
+	long pid = Pexec(100, "C:\\NATIVE.TOS", command, 0L);
+	if (pid <= 0) return 2;
+	/* No guest trap may be needed to run the handler. NATIVE.TOS is a
+	 * separate kernel PROCESS outside this emulator's peer list. */
+	for (volatile unsigned long i = 0; i < 10000000UL && !compute_signal; i++) {}
+	int seen = compute_signal;
+	long waited = Pwaitpid((short)pid, 0, 0L);
+	Psignal(TEST_USR1, 0);
+	return seen && waited == (pid << 16) ? 0 : 3;
+}
+#endif
+
 static int overlay(int mode)
 {
 	short drive = Dgetdrv();
@@ -146,8 +171,11 @@ int main(void)
 	int native = native_launch();
 	if (native) { printf("native launch check: %d\n", native); return 13; }
 #ifdef PTOS_TEST_MINT_CALLS
+	if (Psignal(14, 0) != 1L) return 28;
 	int calls = test_mint_calls();
 	if (calls) { printf("guest MiNT call check: %d\n", calls); return 29; }
+	int checkpoint = check_signal_checkpoint();
+	if (checkpoint) { printf("guest native signal checkpoint: %d\n", checkpoint); return 30; }
 	puts("pTOS guest pipe, poll and signals: PASS");
 #endif
 	puts("pTOS guest semantics: PASS");

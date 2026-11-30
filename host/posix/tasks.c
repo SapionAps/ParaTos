@@ -189,7 +189,8 @@ ssize_t PosixRead(int fd, void *buffer, size_t count)
 	fd = PosixHostFd(fd);
 	PosixPause();
 	ssize_t result;
-	do { result = read(fd, staging, count); } while (result < 0 && errno == EINTR);
+	do { result = read(fd, staging, count); }
+	while (result < 0 && errno == EINTR && !PosixSignalPending());
 	int error = errno;
 	PosixResume();
 	if (result > 0) memcpy(buffer, staging, (size_t)result);
@@ -206,7 +207,8 @@ ssize_t PosixWrite(int fd, const void *buffer, size_t count)
 	fd = PosixHostFd(fd);
 	PosixPause();
 	ssize_t result;
-	do { result = write(fd, snapshot, count); } while (result < 0 && errno == EINTR);
+	do { result = write(fd, snapshot, count); }
+	while (result < 0 && errno == EINTR && !PosixSignalPending());
 	int error = errno;
 	PosixResume();
 	free(snapshot);
@@ -216,23 +218,50 @@ ssize_t PosixWrite(int fd, const void *buffer, size_t count)
 
 int PosixPoll(struct pollfd *fds, nfds_t count, int64_t timeout)
 {
-	struct pollfd *native = count ? malloc(count * sizeof(*native)) : NULL;
-	if (count && !native) { errno = ENOMEM; return -1; }
+	int blocking = timeout != 0;
+	nfds_t native_count = count + blocking;
+	struct pollfd *native = native_count ? malloc(native_count * sizeof(*native)) : NULL;
+	if (native_count && !native) { errno = ENOMEM; return -1; }
 	for (nfds_t i = 0; i < count; i++)
 	{
 		native[i] = fds[i];
 		native[i].fd = PosixHostFd(fds[i].fd);
 		if (native[i].fd < 0 && fds[i].fd >= 0) native[i].fd = INT_MAX;
 	}
+	int wake[2];
+	if (blocking)
+	{
+		if (pipe(wake) < 0) { free(native); return -1; }
+		if (fcntl(wake[1], F_SETFL, O_NONBLOCK) < 0)
+		{
+			int error = errno;
+			close(wake[0]);
+			close(wake[1]);
+			free(native);
+			errno = error;
+			return -1;
+		}
+		native[count] = (struct pollfd){ .fd = wake[0], .events = POLLIN };
+		/* Arm before checking pending. A later host notification writes
+		 * the nonblocking pipe even if poll has yet to enter the kernel. */
+		PosixSignalPollWake(wake[1]);
+	}
+	int pending = blocking && PosixSignalPending();
 	PosixPause();
 	int result;
 	for (;;)
 	{
-		int interval = timeout > INT_MAX ? INT_MAX : (int)timeout;
-		result = poll(native, count, interval);
-		if (result || timeout <= INT_MAX) break;
+		int interval = pending ? 0 : timeout > INT_MAX ? INT_MAX : (int)timeout;
+		result = poll(native, native_count, interval);
+		if (pending || result || timeout <= INT_MAX) break;
 		timeout -= interval;
 	}
+	if (blocking && result > 0 && native[count].revents)
+	{
+		result--;
+		pending = 1;
+	}
+	if (pending && !result) { result = -1; errno = EINTR; }
 	if (result < 0 && errno == EINTR)
 	{
 		/* A caught signal and descriptor readiness can arrive together. */
@@ -241,6 +270,12 @@ int PosixPoll(struct pollfd *fds, nfds_t count, int64_t timeout)
 		else errno = EINTR;
 	}
 	int error = errno;
+	if (blocking)
+	{
+		PosixSignalPollWake(-1);
+		close(wake[0]);
+		close(wake[1]);
+	}
 	PosixResume();
 	for (nfds_t i = 0; i < count; i++) fds[i].revents = native[i].revents;
 	free(native);
@@ -691,7 +726,7 @@ int PosixRunRoot(emuptr32_t basepage)
 	struct sigaction broken_pipe = {0};
 	broken_pipe.sa_handler = broken_pipe_handler;
 	sigemptyset(&broken_pipe.sa_mask);
-	if (sigaction(SIGPIPE, &broken_pipe, NULL) < 0 || new_family(basepage) < 0)
+	if (PosixSignalInit() < 0 || sigaction(SIGPIPE, &broken_pipe, NULL) < 0 || new_family(basepage) < 0)
 	{
 		perror("initializing POSIX guest runtime");
 		return 1;

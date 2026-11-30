@@ -42,6 +42,13 @@ ptos_executable(ptos_native_child 0x00400000)
 # staged PROCESSes.
 file(STRINGS "${PTOS_KERNEL_DIR}/obj/autoconf.h" PTOS_KERNEL_OPTIONS
 	REGEX "^#define CONF_WITH_(MULTITHREADING|EXEC_REPLACE|PEXEC200|PCLONE|PROCESS_FILES|NATIVE_SCHED|FPIPE|FPOLL_TIME64|SIGNALS) [01]$")
+if("#define CONF_WITH_SIGNALS 1" IN_LIST PTOS_KERNEL_OPTIONS
+	AND "#define CONF_WITH_FPIPE 1" IN_LIST PTOS_KERNEL_OPTIONS
+	AND "#define CONF_WITH_FPOLL_TIME64 1" IN_LIST PTOS_KERNEL_OPTIONS)
+	set(PTOS_MINT_CALLS ON)
+	target_compile_definitions(ptos_kernel_launcher PRIVATE PTOS_TEST_MINT_CALLS=1)
+	target_compile_definitions(ptos_native_child PRIVATE PTOS_TEST_MINT_CALLS=1)
+endif()
 if("#define CONF_WITH_EXEC_REPLACE 1" IN_LIST PTOS_KERNEL_OPTIONS AND
 	NOT "#define CONF_WITH_PEXEC200 0" IN_LIST PTOS_KERNEL_OPTIONS)
 	set(PTOS_EXEC_REPLACEMENT ON)
@@ -69,10 +76,7 @@ foreach(fixture IN LISTS PTOS_FIXTURES)
 	elseif(PTOS_CLONED_GUESTS AND fixture STREQUAL "fs_overlay")
 		set(fixture_definitions -DPTOS_TEST_CLONED_GUESTS=1)
 	endif()
-	if((fixture STREQUAL "semantics" OR fixture STREQUAL "pclone_guest")
-		AND "#define CONF_WITH_SIGNALS 1" IN_LIST PTOS_KERNEL_OPTIONS
-		AND "#define CONF_WITH_FPIPE 1" IN_LIST PTOS_KERNEL_OPTIONS
-		AND "#define CONF_WITH_FPOLL_TIME64 1" IN_LIST PTOS_KERNEL_OPTIONS)
+	if(PTOS_MINT_CALLS AND (fixture STREQUAL "semantics" OR fixture STREQUAL "pclone_guest"))
 		list(APPEND fixture_definitions -DPTOS_TEST_MINT_CALLS=1)
 	endif()
 	set(output ${PTOS_FIXTURES_DIR}/${fixture}.tos)

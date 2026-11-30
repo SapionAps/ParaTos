@@ -25,6 +25,7 @@ static guest_signals state;
 /* The host handler cannot touch Musashi, guest memory or the family lock. */
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "signal notification must be lock-free");
 static _Atomic unsigned int pending;
+static volatile sig_atomic_t poll_wakeup = -1;
 
 static uint32_t bit(int signal)
 {
@@ -62,10 +63,51 @@ static int range(uint32_t address, uint32_t length)
 static void notify(int native)
 {
 	int signal = PosixSignalNumber(native);
-	if (signal) atomic_fetch_or_explicit(&pending, bit(signal), memory_order_relaxed);
+	if (!signal) return;
+	atomic_fetch_or_explicit(&pending, bit(signal), memory_order_relaxed);
+	int fd = poll_wakeup;
+	if (fd >= 0)
+	{
+		int saved = errno;
+		const char wake = 0;
+		ssize_t result;
+		do { result = write(fd, &wake, 1); } while (result < 0 && errno == EINTR);
+		errno = saved;
+	}
 }
 
 static void discard_signal(int native) { (void)native; }
+
+void PosixSignalPollWake(int fd)
+{
+	poll_wakeup = fd;
+}
+
+int PosixSignalInit(void)
+{
+	for (int sig = 1; sig < GUEST_NSIG; sig++)
+	{
+		int native = native_signals[sig];
+		if (!native || native == SIGSTOP || native == SIGKILL) continue;
+		struct sigaction inherited;
+		if (sigaction(native, NULL, &inherited) < 0) return -1;
+		if (inherited.sa_handler != SIG_IGN) continue;
+		state.actions[sig].handler = 1;
+		if (sig == GUEST_SIGCHLD)
+		{
+			/* Auto-reaping would consume the runtime's owned child statuses. */
+			struct sigaction retained = {0};
+			retained.sa_handler = discard_signal;
+			sigemptyset(&retained.sa_mask);
+			if (sigaction(native, &retained, NULL) < 0) return -1;
+		}
+	}
+	return 0;
+}
+
+#ifdef PARATOS_IO_TEST
+void PosixTestNotifySignal(int signal) { notify(signal); }
+#endif
 
 static int32_t install(int signal, const guest_signal_action *action)
 {
@@ -99,7 +141,10 @@ static const guest_signal_ops operations = { range, install, set_mask };
 
 int PosixSignalPending(void)
 {
-	return (atomic_load_explicit(&pending, memory_order_relaxed) & ~(uint32_t)set_mask(UINT32_MAX)) != 0;
+	int saved = errno;
+	uint32_t mask = set_mask(UINT32_MAX);
+	errno = saved;
+	return (atomic_load_explicit(&pending, memory_order_relaxed) & ~mask) != 0;
 }
 
 static void deliver(uint32_t mask)
@@ -108,7 +153,7 @@ static void deliver(uint32_t mask)
 	if (!bits) return;
 	int signal = __builtin_ctz(bits);
 	atomic_fetch_and_explicit(&pending, ~bit(signal), memory_order_relaxed);
-	if (guest_signal_deliver(&state, &operations, signal) < 0) PosixTerminate(255);
+	if (guest_signal_deliver(&state, &operations, signal, mask) < 0) PosixTerminate(255);
 }
 
 void PosixSignalDeliver(void)
@@ -195,16 +240,22 @@ static int32_t suspend_signals(uint32_t mask, int replace)
 		temporary = old;
 		mask = sigset_to_mask(&old);
 	}
+	int result = 0;
 	if (!(atomic_load_explicit(&pending, memory_order_relaxed) & ~mask))
 	{
 		PosixPause();
-		sigsuspend(&temporary);
+		while (!(atomic_load_explicit(&pending, memory_order_relaxed) & ~mask))
+			if (sigsuspend(&temporary) < 0 && errno != EINTR)
+			{
+				result = MapErrno();
+				break;
+			}
 		PosixResume();
 	}
 	sigprocmask(SIG_SETMASK, &old, NULL);
 	/* A notification selected with the temporary mask still has to enter
 	 * the guest handler when the original mask blocks that same signal. */
-	return 0;
+	return result;
 }
 
 int32_t Psigpause(int32_t mask)

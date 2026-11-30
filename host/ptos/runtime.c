@@ -432,6 +432,7 @@ int32_t ptos_run_program(uint32_t bp)
 	root->env = m68k_read_memory_32(bp + BP_ENV);
 	m68k_init();
 	m68k_set_cpu_type(M68K_CPU_TYPE_68020);
+	ptos_signal_init_root();
 	ptos_take_image(bp);
 	run(root);
 	finish(root);

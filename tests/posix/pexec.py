@@ -185,6 +185,18 @@ class PexecTests(unittest.TestCase):
         self.assert_words(self.run_pair(parent(4), child()),
                           [37, 0x12345678, 0x55aa33cc, 37, 0, 0])
 
+    def test_guest_observes_inherited_ignored_signal(self):
+        probe = Program()
+        probe.emit("2f3c000000003f3c001d3f3c01124e414fef0008")  # Psignal(SIGUSR1, SIG_DFL)
+        probe.report()
+        probe.finish(23)
+        path = self.directory / "SIGIGN.TOS"
+        path.write_bytes(probe.image())
+        result = subprocess.run([str(PARATOS), str(path)], cwd=self.directory,
+                                capture_output=True, timeout=5,
+                                preexec_fn=lambda: signal.signal(signal.SIGUSR1, signal.SIG_IGN))
+        self.assert_words(result, [1])
+
     def test_exec_fifo_probe_does_not_block_peer_guest(self):
         for mode in (0, 3, 100, 200):
             with self.subTest(mode=mode):

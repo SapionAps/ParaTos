@@ -101,6 +101,7 @@ void dispatch_gemdos_trap(void)
 	fprintf(stderr, "guest GEMDOS %04x\n", fn);
 #endif
 	int32_t r = PTOS_ENOSYS;
+	uint32_t pause_mask = 0;
 	char p1[1024], p2[1024];
 	switch (fn)
 	{
@@ -140,7 +141,10 @@ void dispatch_gemdos_trap(void)
 		r = ptos_signal_call(fn, (int16_t)word(sp, 2), lng(sp, 4), 0); break;
 	case GEMDOS_OP_PSIGACTION:
 		r = ptos_signal_call(fn, (int16_t)word(sp, 2), lng(sp, 4), lng(sp, 8)); break;
-	case GEMDOS_OP_PSIGBLOCK: case GEMDOS_OP_PSIGSETMASK: case GEMDOS_OP_PSIGPAUSE:
+	case GEMDOS_OP_PSIGPAUSE:
+		pause_mask = lng(sp, 2);
+		r = ptos_signal_call(fn, pause_mask, 0, 0); break;
+	case GEMDOS_OP_PSIGBLOCK: case GEMDOS_OP_PSIGSETMASK:
 		r = ptos_signal_call(fn, lng(sp, 2), 0, 0); break;
 	case GEMDOS_OP_PSIGRETURN:
 		r = ptos_signal_call(fn, 0, 0, 0);
@@ -314,6 +318,7 @@ void dispatch_gemdos_trap(void)
 	default: break; /* unimplemented ABIs must not forward guest structures blindly */
 	}
 	m68k_set_reg(M68K_REG_D0, (uint32_t)r);
+	if (fn == GEMDOS_OP_PSIGPAUSE && !r) ptos_signal_deliver_mask(pause_mask);
 }
 
 void dispatch_xbios_trap(void)

@@ -72,7 +72,7 @@ void guest_signal_discard(guest_signals *state)
 	state->depth = 0;
 }
 
-int guest_signal_deliver(guest_signals *state, const guest_signal_ops *ops, int signal)
+int guest_signal_deliver(guest_signals *state, const guest_signal_ops *ops, int signal, uint32_t mask)
 {
 	guest_signal_action action = state->actions[signal];
 	if (action.handler <= 1) return 0;
@@ -107,7 +107,7 @@ int guest_signal_deliver(guest_signals *state, const guest_signal_ops *ops, int 
 			return -1;
 		}
 	}
-	ops->mask(frame->mask | action.mask |
+	ops->mask(mask | action.mask |
 		((action.flags & GUEST_SA_NODEFER) ? 0 : bit(signal)));
 
 	/* Guest-visible 68k handler arguments and context are observational.

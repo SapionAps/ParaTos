@@ -29,6 +29,6 @@ int32_t guest_signal_set(guest_signals *, const guest_signal_ops *,
 	int16_t signal, uint32_t handler);
 int32_t guest_signal_action_call(guest_signals *, const guest_signal_ops *,
 	int16_t signal, uint32_t input, uint32_t output);
-int guest_signal_deliver(guest_signals *, const guest_signal_ops *, int signal);
+int guest_signal_deliver(guest_signals *, const guest_signal_ops *, int signal, uint32_t mask);
 int guest_signal_return(guest_signals *, const guest_signal_ops *);
 void guest_signal_discard(guest_signals *);

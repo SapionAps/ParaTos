@@ -42,7 +42,8 @@ static int test_mint_calls(void)
 		trap_1_wwll(0x137, TEST_USR1, (long)&action, (long)&old) || old.handler) return 2;
 	if (Psigblock(usr1) || Pkill(Pgetpid(), TEST_USR1) || (unsigned long)Psigpending() != usr1 || signal_stage) return 3;
 	Psigpause(0);
-	if (signal_stage != 3 || Psigpending() || (unsigned long)Psigsetmask(0) != usr1) return 4;
+	if (signal_stage != 3 || first_handler_mask != action.mask || Psigpending() ||
+		(unsigned long)Psigsetmask(0) != usr1) return 4;
 	if (trap_1_wwll(0x137, TEST_USR1, 0L, (long)&old) ||
 		old.handler || old.mask != action.mask || old.flags != TEST_NODEFER) return 5;
 	Psignal(TEST_USR1, 0);

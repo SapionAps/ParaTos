@@ -92,6 +92,11 @@ int main(void)
 		puts("pTOS Paratos kernel integration: FAIL (native privilege)");
 		return 1;
 	}
+#ifdef PTOS_TEST_MINT_CALLS
+	/* The PRG runs in a newly executed native emulator. Its guest must
+	 * report the ignored disposition that the kernel inherited. */
+	if (Psignal(14, 1L) < 0) return 2;
+#endif
 	for (int round = 0; round < 2; round++)
 		for (unsigned int i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
 		{

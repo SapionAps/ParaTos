@@ -10,6 +10,14 @@ int main(int argc, char **argv)
 {
 	const char *replacement = getenv("PARATOS_REPLACE_TEST");
 	if (replacement) return atoi(replacement) == Pgetpid() ? 24 : 5;
+#ifdef PTOS_TEST_MINT_CALLS
+	if (argc == 2 && !strncmp(argv[1], "signal:", 7))
+	{
+		/* Give the guest time to enter its pure compute loop. */
+		if (trap_1_wllll(0x194, 0L, 0L, 0L, 20L)) return 6;
+		return Pkill((short)atoi(argv[1] + 7), 29) ? 7 : 0;
+	}
+#endif
 	if (argc == 2 && !strncmp(argv[1], "pid:", 4))
 	{
 		char parent[16];
