@@ -13,6 +13,7 @@
 #include <time.h>
 #include <stdarg.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #ifdef __linux__
 #include <sys/syscall.h>
@@ -182,17 +183,72 @@ int PosixAdoptFd(int fd)
 	return replacement;
 }
 
+/* FIFO readiness can change before a transfer, including when a native
+ * process uses the other end. Attempt the transfer without blocking, with
+ * the family lock held so other guests cannot observe the temporary flags.
+ * Wait on both readiness and the signal wake pipe only on backpressure. */
+static ssize_t transfer_pipe(int fd, void *buffer, size_t count, int writing)
+{
+	size_t transferred = 0;
+	for (;;)
+	{
+		int flags = fcntl(fd, F_GETFL);
+		if (flags < 0) return transferred ? (ssize_t)transferred : -1;
+		int blocking = !(flags & O_NONBLOCK);
+		if (blocking && fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0)
+			return transferred ? (ssize_t)transferred : -1;
+		ssize_t result = writing ? write(fd, (const char *)buffer + transferred, count - transferred)
+			: read(fd, buffer, count);
+		int error = errno;
+		if (blocking)
+		{
+			int restored;
+			do { restored = fcntl(fd, F_SETFL, flags); } while (restored < 0 && errno == EINTR);
+			if (restored < 0 && result <= 0) return transferred ? (ssize_t)transferred : -1;
+		}
+		errno = error;
+		if (!blocking || !writing || result <= 0)
+		{
+			if (result >= 0) return (ssize_t)(transferred + (size_t)result);
+			if (error == EINTR && !PosixSignalPending()) continue;
+			if (error != EAGAIN && error != EWOULDBLOCK)
+				return transferred ? (ssize_t)transferred : -1;
+			if (!blocking) return transferred ? (ssize_t)transferred : -1;
+		}
+		else
+		{
+			transferred += result;
+			if (transferred == count) return transferred;
+		}
+		if (PosixSignalPending()) { errno = EINTR; return transferred ? (ssize_t)transferred : -1; }
+		struct pollfd wait = { .fd = fd, .events = writing ? POLLOUT : POLLIN };
+		if (PosixPoll(&wait, 1, -1) < 0 && (errno != EINTR || PosixSignalPending()))
+			return transferred ? (ssize_t)transferred : -1;
+	}
+}
+
+static int is_pipe(int fd, size_t count)
+{
+	struct stat status;
+	return count && fstat(fd, &status) == 0 && S_ISFIFO(status.st_mode);
+}
+
 ssize_t PosixRead(int fd, void *buffer, size_t count)
 {
 	void *staging = malloc(count ? count : 1);
 	if (!staging) { errno = ENOMEM; return -1; }
 	fd = PosixHostFd(fd);
-	PosixPause();
 	ssize_t result;
-	do { result = read(fd, staging, count); }
-	while (result < 0 && errno == EINTR && !PosixSignalPending());
+	int pipe = is_pipe(fd, count);
+	if (pipe) result = transfer_pipe(fd, staging, count, 0);
+	else
+	{
+		PosixPause();
+		do { result = read(fd, staging, count); }
+		while (result < 0 && errno == EINTR && !PosixSignalPending());
+	}
 	int error = errno;
-	PosixResume();
+	if (!pipe) PosixResume();
 	if (result > 0) memcpy(buffer, staging, (size_t)result);
 	free(staging);
 	errno = error;
@@ -205,12 +261,17 @@ ssize_t PosixWrite(int fd, const void *buffer, size_t count)
 	if (!snapshot) { errno = ENOMEM; return -1; }
 	memcpy(snapshot, buffer, count);
 	fd = PosixHostFd(fd);
-	PosixPause();
 	ssize_t result;
-	do { result = write(fd, snapshot, count); }
-	while (result < 0 && errno == EINTR && !PosixSignalPending());
+	int pipe = is_pipe(fd, count);
+	if (pipe) result = transfer_pipe(fd, snapshot, count, 1);
+	else
+	{
+		PosixPause();
+		do { result = write(fd, snapshot, count); }
+		while (result < 0 && errno == EINTR && !PosixSignalPending());
+	}
 	int error = errno;
-	PosixResume();
+	if (!pipe) PosixResume();
 	free(snapshot);
 	errno = error;
 	return result;
@@ -242,6 +303,10 @@ int PosixPoll(struct pollfd *fds, nfds_t count, int64_t timeout)
 			return -1;
 		}
 		native[count] = (struct pollfd){ .fd = wake[0], .events = POLLIN };
+		/* The wake pipe may have been allocated at an invalid descriptor
+		 * number supplied by the guest. Keep the private bindings hidden. */
+		for (nfds_t i = 0; i < count; i++)
+			if (native[i].fd == wake[0] || native[i].fd == wake[1]) native[i].fd = INT_MAX;
 		/* Arm before checking pending. A later host notification writes
 		 * the nonblocking pipe even if poll has yet to enter the kernel. */
 		PosixSignalPollWake(wake[1]);

@@ -1,4 +1,5 @@
 #include <setjmp.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include "m68k.h"
@@ -39,7 +40,7 @@ typedef struct task {
 	jmp_buf fault_return;
 	uint32_t bp, env;
 	int32_t stack, pid;
-	unsigned super_slot, dependents;
+	unsigned super_slot, lock_id, dependents;
 	uint16_t status;
 	int done, retained, synchronous, fault_active, suspended, native_exit;
 } task;
@@ -48,13 +49,44 @@ typedef struct task {
  * publishes PID relationships and collects exit status through Pwaitpid. */
 static task *active, *root, *children;
 static unsigned cpu_lock;
+static unsigned lock_generation;
+static int32_t lock_pids[SUPER_SLOTS];
 static int in_slice;
 static void (*pending_trap)(void);
 
-static void lock_cpu(void)
+static void finish(task *t);
+
+static void lock_cpu(task *t)
 {
-	while (__atomic_exchange_n(&cpu_lock, 1, __ATOMIC_ACQUIRE))
+	for (;;)
+	{
+		unsigned held = 0;
+		if (__atomic_compare_exchange_n(&cpu_lock, &held, t->lock_id,
+			0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
+
+		int32_t pid = __atomic_load_n(&lock_pids[held % SUPER_SLOTS], __ATOMIC_ACQUIRE);
+		/* Fatal cancellation can terminate a native PROCESS at any syscall.
+		 * The kernel reports when an executing PID is gone. Check the unique
+		 * launch token again before taking over a lock it could have released. */
+		if (pid && ptos_call(GEMDOS_OP_PKILL, pid, 0, 0, 0) == TOS_EFILNF &&
+			__atomic_compare_exchange_n(&cpu_lock, &held, t->lock_id,
+				0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+		{
+			task *departed = active;
+			if (departed) departed->suspended = 1; /* reaping still requires kernel stack release */
+			active = NULL;
+			in_slice = 0;
+			pending_trap = NULL;
+			if (departed == root && departed)
+			{
+				finish(departed);
+				free(departed->cpu);
+				departed->cpu = NULL;
+			}
+			return;
+		}
 		ptos_call(GEMDOS_OP_SYIELD, 0, 0, 0, 0);
+	}
 }
 
 static void unlock_cpu(void)
@@ -106,7 +138,7 @@ static void suspend(void)
 
 static void resume(task *t)
 {
-	lock_cpu();
+	lock_cpu(t);
 	select_task(t);
 	m68k_set_context(t->cpu);
 	t->suspended = 0;
@@ -239,6 +271,7 @@ static void reap_finished(void)
 		}
 		*at = t->next;
 		ptos_filesystem_retire(&t->search);
+		free(t->streams);
 		free(t->cpu);
 		free(t);
 	}
@@ -295,8 +328,9 @@ static void run(task *t)
 static void process_main(void *argument)
 {
 	task *t = argument;
-	lock_cpu();
+	lock_cpu(t);
 	select_task(t);
+	t->suspended = 0;
 	run(t);
 	finish(t);
 	uint16_t status = t->status;
@@ -328,11 +362,13 @@ int32_t ptos_task_go(uint32_t bp, int take_ownership, int asynchronous)
 		if (!child->done) slots |= 1u << child->super_slot;
 	unsigned slot = 1;
 	while (slot < SUPER_SLOTS && (slots & (1u << slot))) slot++;
-	if (slot == SUPER_SLOTS) return PTOS_ENSMEM;
+	if (slot == SUPER_SLOTS || lock_generation == UINT_MAX / SUPER_SLOTS) return PTOS_ENSMEM;
 
 	task *t = calloc(1, sizeof(*t));
 	if (!t) return PTOS_ENSMEM;
 	t->bp = bp;
+	t->lock_id = ++lock_generation * SUPER_SLOTS + slot;
+	t->suspended = 1;
 	for (int sig = 1; sig < GUEST_NSIG; sig++) t->signals.actions[sig] = active->signals.actions[sig];
 	t->cpu = malloc(m68k_context_size());
 	int32_t result = t->cpu ? ptos_task_directories(bp, &t->dirs) : PTOS_ENSMEM;
@@ -368,6 +404,7 @@ int32_t ptos_task_go(uint32_t bp, int take_ownership, int asynchronous)
 	if (!result || pid <= 0 || pid > INT16_MAX)
 		ptos_fault(bp, "Pclone did not return a valid PROCESS PID");
 	t->pid = pid;
+	__atomic_store_n(&lock_pids[slot], pid, __ATOMIC_RELEASE);
 	ptos_signal_forget(pid);
 
 	/* process_main must acquire the lock before reading the published task. */
@@ -426,7 +463,9 @@ int32_t ptos_run_program(uint32_t bp)
 	initial.cpu = malloc(m68k_context_size());
 	if (!initial.cpu) return PTOS_ENSMEM;
 
-	lock_cpu();
+	initial.lock_id = ++lock_generation * SUPER_SLOTS;
+	__atomic_store_n(&lock_pids[0], initial.pid, __ATOMIC_RELEASE);
+	lock_cpu(&initial);
 	root = &initial;
 	select_task(root);
 	root->env = m68k_read_memory_32(bp + BP_ENV);

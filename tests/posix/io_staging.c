@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <signal.h>
 #include <errno.h>
+#include <fcntl.h>
 #include "tasks.h"
 #include "gemdos.h"
 #include "signals.h"
@@ -14,6 +15,7 @@ size_t memory_sz;
 static int reads, writes, signal_waits;
 static int interrupt_io, notify_before_poll;
 void PosixTestNotifySignal(int signal);
+ssize_t __real_read(int fd, void *buffer, size_t count);
 ssize_t __real_write(int fd, const void *buffer, size_t count);
 int __real_poll(struct pollfd *fds, nfds_t count, int timeout);
 int32_t MapErrno(void) { assert(errno == EINTR); return TOS_ERROR; }
@@ -50,6 +52,7 @@ static int interrupt_wait(void)
 
 ssize_t __wrap_read(int fd, void *buffer, size_t count)
 {
+	if (fd >= 3) return __real_read(fd, buffer, count);
 	assert(fd == 0 && count == 4 && buffer != memory);
 	assert(interrupt_io >= 0);
 	if (interrupt_wait()) return -1;
@@ -64,7 +67,7 @@ ssize_t __wrap_read(int fd, void *buffer, size_t count)
 
 ssize_t __wrap_write(int fd, const void *buffer, size_t count)
 {
-	if (fd >= 3) return __real_write(fd, buffer, count); /* transient poll wake pipe */
+	if (fd >= 3) return __real_write(fd, buffer, count);
 	assert(fd == 1 && count == 4 && buffer != memory);
 	assert(interrupt_io >= 0);
 	if (interrupt_wait()) return -1;
@@ -78,6 +81,11 @@ ssize_t __wrap_write(int fd, const void *buffer, size_t count)
 
 int main(void)
 {
+	/* The mocked regular-file transfers must run even when the test
+	 * harness supplies anonymous pipes for standard input/output. */
+	int stub = open("/dev/null", O_RDWR);
+	assert(stub >= 0 && dup2(stub, 0) == 0 && dup2(stub, 1) == 1);
+	if (stub > 1) close(stub);
 	memory_sz = 16;
 	memory = calloc(1, 64);
 	assert(memory);
@@ -108,6 +116,32 @@ int main(void)
 	notify_before_poll = 1;
 	assert(PosixPoll(NULL, 0, -1) == -1 && errno == EINTR && !notify_before_poll);
 	PosixSignalFork();
+	int reused[2];
+	assert(pipe(reused) == 0);
+	close(reused[0]);
+	close(reused[1]);
+	struct pollfd unbound = { .fd = reused[0], .events = POLLIN };
+	assert(PosixPoll(&unbound, 1, 50) == 1 && unbound.revents == POLLNVAL);
+	int guest_pipe[2];
+	assert(pipe(guest_pipe) == 0);
+	/* The runtime must interrupt real empty and full pipes even if the
+	 * signal arrives before the readiness syscall enters the kernel. */
+	alarm(5);
+	notify_before_poll = 1;
+	assert(PosixRead(guest_pipe[0], memory, 4) == -1 && errno == EINTR && !notify_before_poll);
+	assert(!(fcntl(guest_pipe[0], F_GETFL) & O_NONBLOCK));
+	PosixSignalFork();
+	assert(fcntl(guest_pipe[1], F_SETFL, O_NONBLOCK) == 0);
+	while (__real_write(guest_pipe[1], "x", 1) == 1) {}
+	assert(errno == EAGAIN || errno == EWOULDBLOCK);
+	assert(fcntl(guest_pipe[1], F_SETFL, 0) == 0);
+	notify_before_poll = 1;
+	assert(PosixWrite(guest_pipe[1], memory, 4) == -1 && errno == EINTR && !notify_before_poll);
+	assert(!(fcntl(guest_pipe[1], F_GETFL) & O_NONBLOCK));
+	PosixSignalFork();
+	alarm(0);
+	close(guest_pipe[0]);
+	close(guest_pipe[1]);
 	interrupt_io = 1;
 	assert(PosixRead(0, memory, 4) == -1 && errno == EINTR && interrupt_io == -1);
 	PosixSignalFork();
