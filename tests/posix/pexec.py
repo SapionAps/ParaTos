@@ -309,7 +309,12 @@ class PexecTests(unittest.TestCase):
                     stdout, stderr = process.communicate(timeout=3)
                     self.assert_words(subprocess.CompletedProcess(process.args, process.returncode,
                                                                    stdout, stderr), [-128, 1])
-                    self.assertEqual(termios.tcgetattr(slave), saved)
+                    restored = termios.tcgetattr(slave)
+                    # Darwin sets PENDIN when returning to canonical mode.
+                    # This transient line-discipline flag is kernel-owned.
+                    restored[3] &= ~getattr(termios, "PENDIN", 0)
+                    saved[3] &= ~getattr(termios, "PENDIN", 0)
+                    self.assertEqual(restored, saved)
                 finally:
                     if process.poll() is None:
                         process.kill()
