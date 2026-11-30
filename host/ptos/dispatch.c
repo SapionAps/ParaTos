@@ -10,6 +10,7 @@
 #include "filesystem.h"
 #include "vdi.h"
 #include "tasks.h"
+#include "signals.h"
 
 static uint32_t word(uint32_t sp, unsigned int offset) { return m68k_read_memory_16(sp + offset); }
 static uint32_t lng(uint32_t sp, unsigned int offset) { return m68k_read_memory_32(sp + offset); }
@@ -77,6 +78,10 @@ static int blocking_io(uint16_t fn)
 	case GEMDOS_OP_CNECIN: case GEMDOS_OP_CCONOUT: case GEMDOS_OP_CAUXOUT:
 	case GEMDOS_OP_CPRNOUT: case GEMDOS_OP_CRAWIO: case GEMDOS_OP_CCONWS:
 	case GEMDOS_OP_CCONRS: case GEMDOS_OP_FREAD: case GEMDOS_OP_FWRITE:
+	case GEMDOS_OP_FPOLL: case GEMDOS_OP_FPOLL_TIME64:
+	case GEMDOS_OP_PAUSE: case GEMDOS_OP_PSIGPAUSE: case GEMDOS_OP_PKILL:
+	case GEMDOS_OP_PSIGBLOCK: case GEMDOS_OP_PSIGSETMASK:
+	case GEMDOS_OP_PSIGNAL: case GEMDOS_OP_PSIGACTION: case GEMDOS_OP_PSIGRETURN:
 		return 1;
 	default:
 		return 0;
@@ -129,6 +134,20 @@ void dispatch_gemdos_trap(void)
 	case GEMDOS_OP_PWAIT: r = ptos_task_wait(-1, 2, 0); break;
 	case GEMDOS_OP_PWAIT3: r = ptos_task_wait(-1, word(sp, 2), lng(sp, 4)); break;
 	case GEMDOS_OP_PWAITPID: r = ptos_task_wait(word(sp, 2), word(sp, 4), lng(sp, 6)); break;
+	case GEMDOS_OP_PKILL:
+		r = ptos_signal_call(fn, (int16_t)word(sp, 2), word(sp, 4), 0); break;
+	case GEMDOS_OP_PSIGNAL:
+		r = ptos_signal_call(fn, (int16_t)word(sp, 2), lng(sp, 4), 0); break;
+	case GEMDOS_OP_PSIGACTION:
+		r = ptos_signal_call(fn, (int16_t)word(sp, 2), lng(sp, 4), lng(sp, 8)); break;
+	case GEMDOS_OP_PSIGBLOCK: case GEMDOS_OP_PSIGSETMASK: case GEMDOS_OP_PSIGPAUSE:
+		r = ptos_signal_call(fn, lng(sp, 2), 0, 0); break;
+	case GEMDOS_OP_PSIGRETURN:
+		r = ptos_signal_call(fn, 0, 0, 0);
+		if (r == 1) return;
+		break;
+	case GEMDOS_OP_PAUSE: case GEMDOS_OP_PSIGPENDING:
+		r = ptos_signal_call(fn, 0, 0, 0); break;
 	case GEMDOS_OP_PNICE:
 	case GEMDOS_OP_PUMASK:
 	case GEMDOS_OP_PSETAUID:
@@ -143,6 +162,15 @@ void dispatch_gemdos_trap(void)
 		r = ptos_task_io(fn, (int16_t)word(sp, 2), 0, 0, NULL); break;
 	case GEMDOS_OP_FCLOSE: r = ptos_file_close(word(sp, 2)); break;
 	case GEMDOS_OP_FDUP: r = ptos_file_dup(word(sp, 2)); break;
+	case GEMDOS_OP_FPIPE: r = ptos_file_pipe(lng(sp, 2)); break;
+	case GEMDOS_OP_FPOLL_TIME64:
+		r = ptos_file_poll(lng(sp, 2), lng(sp, 6), lng(sp, 10), lng(sp, 14)); break;
+	case GEMDOS_OP_FPOLL: {
+		int32_t timeout = lng(sp, 10);
+		r = ptos_file_poll(lng(sp, 2), lng(sp, 6), timeout < 0 ? UINT32_MAX : 0,
+			timeout < 0 ? UINT32_MAX : (uint32_t)timeout);
+		break;
+	}
 	case GEMDOS_OP_CCONWS: {
 		const char *guest = ptos_guest_string(lng(sp, 2), 32766);
 		size_t length = strlen(guest) + 1;

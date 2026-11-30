@@ -59,10 +59,15 @@ void ptos_memory_destroy(void)
 	mapped = 0;
 }
 
+int ptos_guest_range(uint32_t address, uint32_t length)
+{
+	return address >= PTOS_RAM_START && address < PTOS_RAM_END && length <= PTOS_RAM_END - address;
+}
+
 void *ptos_guest_buffer(uint32_t address, uint32_t length)
 {
 	if (!length) return (void *)(uintptr_t)address;
-	if (address < PTOS_RAM_START || address >= PTOS_RAM_END || length > PTOS_RAM_END - address)
+	if (!ptos_guest_range(address, length))
 		ptos_fault(address, "buffer outside guest RAM");
 	return (void *)(uintptr_t)address;
 }

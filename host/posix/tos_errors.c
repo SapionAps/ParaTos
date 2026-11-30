@@ -23,6 +23,8 @@ int32_t MapErrno(void)
 		return TOS_ENSMEM;
 	case ESRCH:
 		return TOS_ESRCH;
+	case EINTR:
+		return TOS_EINTR;
 	case EBADF:
 		return TOS_EBADF;
 	case ECHILD:

@@ -78,6 +78,7 @@ int32_t Fopen ( emuptr32_t fname, int16_t mode );
 int32_t Foutstat ( int16_t fh );
 int16_t Fpipe ( emuptr32_t usrh );
 int32_t Fpoll ( /*POLLFD */ emuptr32_t fds, uint32_t nfds, uint32_t timeout );
+int32_t Fpoll_time64(emuptr32_t fds, uint32_t nfds, int64_t timeout);
 int32_t Fputchar ( int16_t fh, int32_t ch, int16_t mode );
 int32_t Fread ( int16_t handle, int32_t count, emuptr32_t buf );
 int32_t Freadlink ( int16_t bufsiz, emuptr32_t buf, emuptr32_t name );
@@ -107,7 +108,7 @@ int32_t Nversion( void );
 
 // Process functions
 
-void Pause ( void );
+int32_t Pause ( void );
 int16_t Pdomain ( int16_t dom );
 int32_t Pexec ( uint16_t mode, emuptr32_t arg1, emuptr32_t arg2, emuptr32_t env );
 int16_t Pfork ( void );
@@ -144,7 +145,6 @@ int32_t Psigintr ( int16_t vec, int16_t sig );
 int32_t Psignal ( int16_t sig, int32_t handler );
 int32_t Psigpause ( int32_t mask );
 int32_t Psigpending ( void );
-void Psigreturn ( void );
 int32_t Psigsetmask ( int32_t mask );
 void Pterm ( uint16_t retcode );
 void Pterm0 ( void );

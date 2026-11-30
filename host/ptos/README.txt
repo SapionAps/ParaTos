@@ -172,8 +172,19 @@ errors, including ENOSYS, return unchanged in guest D0. Signed non-positive
 Dgetcwd/Freadlink lengths use a native scratch buffer and still reach the kernel,
 so native ERANGE/ENOSYS is preserved. Converted output is
 committed only on success. Unknown structure/command ABIs still need explicit
-adapters; directory streams, stat64, signals and networking remain follow-ups.
+adapters. Directory streams, stat64 and networking remain follow-ups.
 Full MiNT libc startup is not yet supported.
+
+Fpipe writes two guest-order WORD handles. Fpoll and Fpoll_time64 translate the
+guest descriptors and event masks into native records while the guest CPU is
+parked. Fpoll_time64 also supports the pTOS binding-token form. Pkill uses the
+kernel's PROCESS IDs. Signal masks and waits use native pTOS syscalls while
+Psignal and Psigaction register a native notification routine for caught
+signals. It queues the signal for the receiving PID. ParaTOS enters the 68k
+handler at a CPU slice or deferred trap boundary and Psigreturn restores its
+emulator-owned frame. The native kernel needs XFS for Fpipe and its supported
+signal and poll configurations. Legacy in-place overlays return ENOSYS for
+the signal calls.
 
 Guest Pexec(0/100/200) decodes the classic command tail or explicit
 marker-127 ARGV block into owned argv and envp vectors for native Pexecve.

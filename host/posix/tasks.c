@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <time.h>
 #include <stdarg.h>
 #include <sys/mman.h>
@@ -21,6 +22,7 @@
 #include "host.h"
 #include "runtime.h"
 #include "tasks.h"
+#include "signals.h"
 #include "guest_memory.h"
 #include "../../guest_exec.h"
 
@@ -38,7 +40,7 @@ static int16_t guest_pid, guest_parent_pid, runtime_root_id;
 enum { PID_SLOTS = 32768 };
 typedef struct stage {
 	uint32_t bp, env;
-	uint16_t next, parent, dependents, status;
+	uint16_t next, parent, dependents, status, signal;
 	int done, retained, host_exiting;
 } stage;
 
@@ -212,7 +214,7 @@ ssize_t PosixWrite(int fd, const void *buffer, size_t count)
 	return result;
 }
 
-int PosixPoll(struct pollfd *fds, nfds_t count, int timeout)
+int PosixPoll(struct pollfd *fds, nfds_t count, int64_t timeout)
 {
 	struct pollfd *native = count ? malloc(count * sizeof(*native)) : NULL;
 	if (count && !native) { errno = ENOMEM; return -1; }
@@ -220,9 +222,24 @@ int PosixPoll(struct pollfd *fds, nfds_t count, int timeout)
 	{
 		native[i] = fds[i];
 		native[i].fd = PosixHostFd(fds[i].fd);
+		if (native[i].fd < 0 && fds[i].fd >= 0) native[i].fd = INT_MAX;
 	}
 	PosixPause();
-	int result = poll(native, count, timeout);
+	int result;
+	for (;;)
+	{
+		int interval = timeout > INT_MAX ? INT_MAX : (int)timeout;
+		result = poll(native, count, interval);
+		if (result || timeout <= INT_MAX) break;
+		timeout -= interval;
+	}
+	if (result < 0 && errno == EINTR)
+	{
+		/* A caught signal and descriptor readiness can arrive together. */
+		int ready = poll(native, count, 0);
+		if (ready > 0) result = ready;
+		else errno = EINTR;
+	}
 	int error = errno;
 	PosixResume();
 	for (nfds_t i = 0; i < count; i++) fds[i].revents = native[i].revents;
@@ -280,6 +297,7 @@ static int run_guest(emuptr32_t basepage)
 			break;
 		}
 		m68k_execute(10000);
+		if (!finished) PosixSignalDeliver();
 		if (!finished && PosixGuestMemoryShared())
 		{
 			PosixPause();
@@ -399,11 +417,12 @@ int PosixStagedActive(void)
 	return children != NULL;
 }
 
-static void finish_stage(uint16_t slot, uint16_t status)
+static void finish_stage(uint16_t slot, uint16_t status, unsigned int signal)
 {
 	stage *entry = &family->entries[slot];
 	if (entry->done) return;
 	entry->status = status;
+	entry->signal = signal;
 	entry->done = 1;
 	family->running--;
 	while (entry->done && entry->retained && !entry->dependents)
@@ -426,12 +445,14 @@ static void poll_staged(int wait_for_exit)
 		if (child->host)
 		{
 			int options = wait_for_exit && entry->host_exiting ? 0 : WNOHANG;
+			int status = 0;
 			pid_t waited;
-			do { waited = waitpid(child->host, NULL, options); } while (waited < 0 && errno == EINTR);
+			do { waited = waitpid(child->host, &status, options); } while (waited < 0 && errno == EINTR);
 			if (waited == child->host || (waited < 0 && errno == ECHILD))
 			{
 				child->host = 0;
-				finish_stage(child->id, 255);
+				unsigned int signal = WIFSIGNALED(status) ? PosixSignalNumber(WTERMSIG(status)) : 0;
+				finish_stage(child->id, signal ? 0 : 255, signal);
 			}
 		}
 		if (child->host || !child->consumed || entry->retained)
@@ -469,6 +490,7 @@ static void close_guest_descriptors(void)
 
 static void complete_guest(uint16_t status)
 {
+	PosixSignalCleanup();
 	/* Only the calling process owns these descriptors. Any host children
 	 * have already inherited their own table. */
 	PosixPause();
@@ -477,7 +499,7 @@ static void complete_guest(uint16_t status)
 	fflush(stderr);
 	close_guest_descriptors();
 	PosixResume();
-	finish_stage(self_slot, status);
+	finish_stage(self_slot, status, 0);
 	for (stage_child *child = children; child; child = child->next) child->consumed = 1;
 	PosixOrphanChildren(0);
 
@@ -503,6 +525,7 @@ static _Noreturn void run_staged(uint16_t slot, int16_t parent)
 	discard_inherited_children();
 	PosixResume();
 	if (!family->entries[slot].retained) _exit(1);
+	PosixSignalExec();
 	int status = run_guest(family->entries[slot].bp);
 	complete_guest(status);
 	_exit(status & 255);
@@ -578,7 +601,7 @@ int32_t PosixGo(emuptr32_t bp, int release, int asynchronous)
 		sleep_for_child();
 		poll_staged(0);
 	}
-	int32_t status = family->entries[id].status;
+	int32_t status = family->entries[id].signal ? -1 : family->entries[id].status;
 	child->consumed = 1;
 	poll_staged(0);
 	return status;
@@ -594,7 +617,8 @@ int PosixWaitStage(int16_t pid, emuptr32_t usage, int32_t *result)
 		pending = 1;
 		stage *entry = &family->entries[child->id];
 		if (!entry->done) continue;
-		*result = (int32_t)(((uint32_t)(uint16_t)child->id << 16) | (entry->status & 255));
+		*result = (int32_t)(((uint32_t)(uint16_t)child->id << 16) |
+			(entry->signal << 8) | (entry->status & 255));
 		if (usage) memset(memory + usage, 0, 8);
 		child->consumed = 1;
 		poll_staged(0);
@@ -602,6 +626,13 @@ int PosixWaitStage(int16_t pid, emuptr32_t usage, int32_t *result)
 	}
 	*result = 0;
 	return pending;
+}
+
+pid_t PosixStageHostPid(int16_t pid)
+{
+	for (stage_child *child = children; child; child = child->next)
+		if (child->id == pid && !family->entries[pid].done) return child->host;
+	return 0;
 }
 
 int32_t PosixForkGuest(int16_t id, int16_t parent)
@@ -629,6 +660,7 @@ int32_t PosixForkGuest(int16_t id, int16_t parent)
 		close(channel[1]);
 		if (result < 0 || sent != (ssize_t)sizeof(result)) _exit(1);
 		discard_inherited_children();
+		PosixSignalFork();
 		PosixRootIdentity(id, parent);
 		return 0;
 	}

@@ -173,6 +173,34 @@ static void shutdown_parent(void)
 	Pterm(0);
 }
 
+#ifdef PTOS_TEST_MINT_CALLS
+static void pausing_child(void)
+{
+	child_pid = Pgetpid();
+	trap_1_w(0x121);
+	Pterm(99);
+}
+
+static int check_signalled_child(void)
+{
+	long available = (long)Malloc(-1);
+	child_pid = 0;
+	long pid = start(pausing_child, 106, 1);
+	if (pid <= 0) return 1;
+	for (unsigned int i = 0; i < 128 && !child_pid; i++) Syield();
+	if (child_pid != pid || Pkill(pid, 9)) return 2;
+	long status = Pwaitpid(pid, 0, 0L);
+	if (status != ((pid << 16) | (9L << 8)))
+	{
+		printf("Pclone guest signalled wait returned %lx\n", status);
+		return 3;
+	}
+	if (Pwaitpid(pid, 1, 0L) != -21L || (long)Malloc(-1) != available) return 4;
+	puts("Pclone guest signal cancellation: PASS");
+	return 0;
+}
+#endif
+
 int main(void)
 {
 	static const short modes[] = {4, 6, 104, 106};
@@ -194,6 +222,14 @@ int main(void)
 		return 13;
 	}
 	puts("Pclone guest modes: PASS");
+#ifdef PTOS_TEST_MINT_CALLS
+	int signal_result = check_signalled_child();
+	if (signal_result)
+	{
+		printf("Pclone guest signal check failed at %d\n", signal_result);
+		return 16;
+	}
+#endif
 
 	allow_exit = child_pid = 0;
 	if (start(shutdown_parent, 106, 1) <= 0) return 15;

@@ -91,6 +91,7 @@
 #define TOS_ETIME -124
 #define TOS_E2BIG -125
 #define TOS_ERESTART -126
+#define TOS_EINTR -128
 #define TOS_ECHRNG -127
 #define TOS_SNDNOTLOCK -128
 #define TOS_SNDLOCKED -129

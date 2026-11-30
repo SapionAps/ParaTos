@@ -4,6 +4,9 @@
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 #include <mint/basepage.h>
+#ifdef PTOS_TEST_MINT_CALLS
+#include "mint_calls.h"
+#endif
 
 static char empty_tail[128];
 extern char **environ;
@@ -142,6 +145,11 @@ int main(void)
 	if (Ddelete("C:/OVLTEST")) return 17;
 	int native = native_launch();
 	if (native) { printf("native launch check: %d\n", native); return 13; }
+#ifdef PTOS_TEST_MINT_CALLS
+	int calls = test_mint_calls();
+	if (calls) { printf("guest MiNT call check: %d\n", calls); return 29; }
+	puts("pTOS guest pipe, poll and signals: PASS");
+#endif
 	puts("pTOS guest semantics: PASS");
 #ifdef PTOS_TEST_EXEC_REPLACEMENT
 	/* Failed replacement returns to the old guest. The new image checks the

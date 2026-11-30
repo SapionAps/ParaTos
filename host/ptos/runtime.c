@@ -8,6 +8,7 @@
 #include "tasks.h"
 #include "filesystem.h"
 #include "vdi.h"
+#include "signals.h"
 #include "../../tos_errors.h"
 
 #if UINTPTR_MAX == UINT32_MAX
@@ -34,12 +35,13 @@ typedef struct task {
 	ptos_directories dirs;
 	ptos_search_state search;
 	ptos_super_state super;
+	guest_signals signals;
 	jmp_buf fault_return;
 	uint32_t bp, env;
-	int32_t stack;
+	int32_t stack, pid;
 	unsigned super_slot, dependents;
 	uint16_t status;
-	int done, retained, synchronous, fault_active, native_io, native_exit;
+	int done, retained, synchronous, fault_active, suspended, native_exit;
 } task;
 
 /* These records retain shared emulator resources. The kernel tracks and
@@ -89,6 +91,7 @@ static void select_task(task *t)
 	ptos_process = t->bp;
 	ptos_use_super_state(&t->super, PTOS_ALLOC_START - t->super_slot * SUPER_STACK_BYTES);
 	ptos_filesystem_select(t == root ? NULL : &t->search);
+	ptos_signal_bind(&t->signals, t->pid);
 	ptos_finished = t->done;
 	ptos_status = t->status;
 }
@@ -96,6 +99,7 @@ static void select_task(task *t)
 static void suspend(void)
 {
 	m68k_get_context(active->cpu);
+	active->suspended = 1;
 	active = NULL;
 	unlock_cpu();
 }
@@ -105,6 +109,7 @@ static void resume(task *t)
 	lock_cpu();
 	select_task(t);
 	m68k_set_context(t->cpu);
+	t->suspended = 0;
 }
 
 static int have_peer(void)
@@ -130,7 +135,6 @@ static task *begin_io(void *buffer)
 	if (!t || ptos_in_overlay()) return NULL;
 	/* Some native console calls can Pterm on Ctrl-C. Let the other
 	 * guests acquire the CPU lock even if this call never returns. */
-	t->native_io = 1;
 	t->io_buffer = buffer;
 	suspend();
 	return t;
@@ -140,14 +144,18 @@ static void end_io(task *t)
 {
 	if (!t) return;
 	resume(t);
-	t->native_io = 0;
 	t->io_buffer = NULL;
 }
 
 int32_t ptos_task_io(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, void *buffer)
 {
+	return ptos_task_io4(fn, a, b, c, 0, buffer);
+}
+
+int32_t ptos_task_io4(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d, void *buffer)
+{
 	task *t = begin_io(buffer);
-	int32_t result = ptos_call(fn, a, b, c, 0);
+	int32_t result = ptos_call(fn, a, b, c, d);
 	end_io(t);
 	return result;
 }
@@ -178,6 +186,7 @@ int ptos_task_active_environment(uint32_t address)
 
 static void finish(task *t)
 {
+	guest_signal_discard(&t->signals);
 	ptos_drop_process(t->bp);
 	t->done = 1;
 
@@ -198,7 +207,7 @@ static void reap_finished(void)
 	for (task **at = &children; *at; )
 	{
 		task *t = *at;
-		if (t->stack && (t->done || t->native_io))
+		if (t->stack && (t->done || t->suspended))
 		{
 			/* A live startup stack is held by the kernel, even after the
 			 * worker unlocks. This also works for kernel-reaped orphans
@@ -215,6 +224,8 @@ static void reap_finished(void)
 					t->native_exit = 1;
 					free(t->io_buffer);
 					t->io_buffer = NULL;
+					for (task *peer = children; peer; peer = peer->next)
+						if (peer->parent == t) peer->synchronous = 0;
 					ptos_vdi_forget(t->bp);
 					finish(t);
 				}
@@ -246,6 +257,7 @@ static void run(task *t)
 	{
 		if (t != root)
 		{
+			ptos_signal_reset_child();
 			/* Descriptor-only Pclone starts without a DTA. Keep an idle
 			 * native DTA available for restoring after guest search calls. */
 			int32_t dta = ptos_call(GEMDOS_OP_FSETDTA, t->stack, 0, 0, 0);
@@ -271,6 +283,7 @@ static void run(task *t)
 				pending_trap = NULL;
 				dispatch();
 			}
+			if (!ptos_finished) ptos_signal_deliver();
 			reap_finished();
 			if (!ptos_finished && have_peer()) ptos_task_yield();
 		}
@@ -320,6 +333,7 @@ int32_t ptos_task_go(uint32_t bp, int take_ownership, int asynchronous)
 	task *t = calloc(1, sizeof(*t));
 	if (!t) return PTOS_ENSMEM;
 	t->bp = bp;
+	for (int sig = 1; sig < GUEST_NSIG; sig++) t->signals.actions[sig] = active->signals.actions[sig];
 	t->cpu = malloc(m68k_context_size());
 	int32_t result = t->cpu ? ptos_task_directories(bp, &t->dirs) : PTOS_ENSMEM;
 	if (result >= 0) result = ptos_clone_streams_prepare(bp, &t->streams);
@@ -353,6 +367,8 @@ int32_t ptos_task_go(uint32_t bp, int take_ownership, int asynchronous)
 	}
 	if (!result || pid <= 0 || pid > INT16_MAX)
 		ptos_fault(bp, "Pclone did not return a valid PROCESS PID");
+	t->pid = pid;
+	ptos_signal_forget(pid);
 
 	/* process_main must acquire the lock before reading the published task. */
 	t->env = m68k_read_memory_32(bp + BP_ENV);
@@ -405,7 +421,8 @@ int32_t ptos_run_program(uint32_t bp)
 {
 	ptos_process_cleanup();
 	static task initial;
-	initial = (task){ .bp = bp, .retained = 1 };
+	initial = (task){ .bp = bp, .retained = 1, .pid = ptos_call(GEMDOS_OP_PGETPID, 0, 0, 0, 0) };
+	ptos_signal_forget(initial.pid);
 	initial.cpu = malloc(m68k_context_size());
 	if (!initial.cpu) return PTOS_ENSMEM;
 
@@ -428,6 +445,7 @@ int32_t ptos_run_program(uint32_t bp)
 	}
 	free(root->cpu);
 	active = root = NULL;
+	ptos_signal_bind(NULL, 0);
 	ptos_use_super_state(NULL, PTOS_ALLOC_START);
 	ptos_process_cleanup();
 	unlock_cpu();

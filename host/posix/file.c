@@ -21,6 +21,7 @@
 #include "host.h"
 #include "tasks.h"
 #include "gemdos.h"
+#include "guest_memory.h"
 
 
 /**
@@ -892,6 +893,7 @@ int32_t Foutstat ( int16_t fh )
  */
 int16_t Fpipe ( emuptr32_t usrh )
 {
+	if (!usrh || usrh > POSIX_RAM_BYTES - 4) return TOS_EIMBA;
 	int pipefd[2];
 	int retval = pipe(pipefd);
 	if(retval != 0)
@@ -1243,35 +1245,47 @@ static int native_poll2mint(int x)
  *
  * int32_t Fpoll ( POLLFD *fds, uint32_t nfds, uint32_t timeout )
  */
-int32_t Fpoll ( /*POLLFD */ emuptr32_t fds, uint32_t nfds, uint32_t timeout )
+static int32_t poll_guest(emuptr32_t fds, uint32_t nfds, int64_t timeout)
 {
 #	define READ(index, field) m68k_read_field(fds + (index)*sizeof(struct mint_pollfd), struct mint_pollfd, field)
 #	define WRITE(index, field, value) m68k_write_field(fds + (index)*sizeof(struct mint_pollfd), struct mint_pollfd, field, (value))
-	int32_t retval;
-	struct pollfd *native_fds = alloca(nfds*sizeof(struct pollfd));
-	for(int i=0; i<nfds; i++)
+	if (nfds > POSIX_RAM_BYTES / sizeof(struct mint_pollfd)) return TOS_EINVAL;
+	if (nfds && (!fds || fds > POSIX_RAM_BYTES - nfds * sizeof(struct mint_pollfd)))
+		return TOS_EIMBA;
+	struct pollfd *native_fds = nfds ? malloc(nfds * sizeof(*native_fds)) : NULL;
+	if (nfds && !native_fds) return TOS_ENSMEM;
+	for (uint32_t i = 0; i < nfds; i++)
 	{
 		native_fds[i].fd = READ(i, fd);
 		native_fds[i].events = mint_poll2native(READ(i, events));
-		native_fds[i].revents = mint_poll2native(READ(i, revents)); // or 0?
+		native_fds[i].revents = 0;
 	}
-	retval = PosixPoll(native_fds, nfds, timeout);
+	int32_t retval = PosixPoll(native_fds, nfds, timeout);
 	if (retval < 0)
 	{
 		retval = MapErrno();
 	}
 	else
 	{
-		for(int i=0; i<nfds; i++)
-		{
-			//WRITE(i, fd, native_fds[i].fd);
-			//WRITE(i, events, native_poll2mint(native_fds[i].events));
+		for (uint32_t i = 0; i < nfds; i++)
 			WRITE(i, revents, native_poll2mint(native_fds[i].revents));
-		}
 	}
+	free(native_fds);
 	return retval;
 #	undef READ
 #	undef WRITE
+}
+
+int32_t Fpoll(emuptr32_t fds, uint32_t nfds, uint32_t timeout)
+{
+	return poll_guest(fds, nfds, (int32_t)timeout < 0 ? -1 : (int64_t)timeout);
+}
+
+int32_t Fpoll_time64(emuptr32_t fds, uint32_t nfds, int64_t timeout)
+{
+	if (nfds & UINT32_C(0x80000000)) return TOS_ENOSYS;
+	if (nfds > 1024 || timeout < -1) return TOS_EINVAL;
+	return poll_guest(fds, nfds, timeout);
 }
 
 /**

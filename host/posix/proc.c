@@ -12,6 +12,7 @@
 #include "host.h"
 #include "gemdos.h"
 #include "tasks.h"
+#include "signals.h"
 
 typedef struct pid_map {
 	int16_t tos_pid;
@@ -22,6 +23,13 @@ typedef struct pid_map {
 } pid_map_t;
 
 static pid_map_t *pid_map_head;
+
+pid_t PosixChildHostPid(int16_t pid)
+{
+	for (pid_map_t *p = pid_map_head; p; p = p->next)
+		if (p->tos_pid == pid && p->owner == PosixTaskOwner() && p->host_pid > 0) return p->host_pid;
+	return 0;
+}
 
 int16_t PosixRegisterPid(int host_pid)
 {
@@ -844,6 +852,7 @@ retry:;
 	{
 		if (!pending) return TOS_ECHILD;
 		if (flag & 1) return 0;
+		if (PosixSignalPending()) return TOS_EINTR;
 		const struct timespec delay = {0, 1000000};
 		PosixPause();
 		nanosleep(&delay, NULL);
@@ -869,7 +878,7 @@ retry:;
 	}
 	else if (WIFSIGNALED(status))
 	{
-		signum = WTERMSIG(status);
+		signum = PosixSignalNumber(WTERMSIG(status));
 		if (WCOREDUMP(status))
 		{
 			retval |= 0x8000;
@@ -877,7 +886,7 @@ retry:;
 	}
 	else if (WIFSTOPPED(status))
 	{
-		signum = WSTOPSIG(status);
+		signum = PosixSignalNumber(WSTOPSIG(status));
 		code = 0x1f;
 	}
 

@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include "host.h"
 #include "guest.h"
+#include "memory.h"
 #include "tasks.h"
 
 enum { FILE_LIMIT = 256, STANDARD_FILES = 6 };
@@ -175,6 +176,84 @@ int32_t ptos_file_close(int16_t handle)
 	if (--ref->count) return 0;
 	free(ref);
 	return ptos_call(GEMDOS_OP_FCLOSE, handle, 0, 0, 0);
+}
+
+int32_t ptos_file_pipe(uint32_t output)
+{
+	int16_t handles[2];
+	if (!ptos_guest_range(output, 4)) return PTOS_EIMBA;
+	int32_t result = ptos_call(GEMDOS_OP_FPIPE, (intptr_t)handles, 0, 0, 0);
+	if (result < 0) return result;
+	if (legacy)
+	{
+		result = remember(handles[0], 1);
+		if (result >= 0)
+		{
+			result = remember(handles[1], 1);
+			if (result < 0) ptos_file_close(handles[0]);
+		}
+		else ptos_call(GEMDOS_OP_FCLOSE, handles[0], 0, 0, 0);
+		if (result < 0)
+		{
+			ptos_call(GEMDOS_OP_FCLOSE, handles[1], 0, 0, 0);
+			return result;
+		}
+	}
+	m68k_write_memory_16(output, handles[0]);
+	m68k_write_memory_16(output + 2, handles[1]);
+	return 0;
+}
+
+typedef struct guest_pollfd {
+	int32_t fd;
+	uint16_t events, revents;
+} guest_pollfd;
+
+typedef struct bound_pollfd {
+	guest_pollfd poll;
+	uint64_t binding;
+} bound_pollfd;
+
+int32_t ptos_file_poll(uint32_t address, uint32_t count, uint32_t high, uint32_t low)
+{
+	const uint32_t bound_flag = UINT32_C(0x80000000);
+	uint32_t length = count & ~bound_flag;
+	int bound = (count & bound_flag) != 0;
+	uint32_t stride = bound ? sizeof(bound_pollfd) : sizeof(guest_pollfd);
+	if (length > 1024 || ((int32_t)high < 0 && (high != UINT32_MAX || low != UINT32_MAX)))
+		return PTOS_EINVAL;
+	if (!length) return ptos_task_io4(GEMDOS_OP_FPOLL_TIME64, 0, count, high, low, NULL);
+	if (!ptos_guest_range(address, length * stride)) return PTOS_EIMBA;
+	uint8_t *entries = malloc(length * stride);
+	if (!entries) return PTOS_ENSMEM;
+	for (uint32_t i = 0; i < length; i++)
+	{
+		uint32_t at = address + i * stride;
+		guest_pollfd *entry = (void *)(entries + i * stride);
+		int32_t fd = m68k_read_memory_32(at);
+		/* Hidden emulator descriptors must appear invalid to guest polling. */
+		if (fd >= 0 && fd <= INT16_MAX && ptos_file_handle(fd) == PTOS_EIHNDL)
+			fd = INT32_MAX;
+		*entry = (guest_pollfd){fd, m68k_read_memory_16(at + 4), 0};
+		if (bound) ((bound_pollfd *)entry)->binding = (uint64_t)m68k_read_memory_32(at + 8) << 32 |
+			m68k_read_memory_32(at + 12);
+	}
+	int32_t result = ptos_task_io4(GEMDOS_OP_FPOLL_TIME64, (intptr_t)entries, count, high, low, entries);
+	if (result >= 0)
+		for (uint32_t i = 0; i < length; i++)
+		{
+			uint32_t at = address + i * stride;
+			const guest_pollfd *entry = (const void *)(entries + i * stride);
+			m68k_write_memory_16(at + 6, entry->revents);
+			if (bound)
+			{
+				uint64_t binding = ((const bound_pollfd *)entry)->binding;
+				m68k_write_memory_32(at + 8, binding >> 32);
+				m68k_write_memory_32(at + 12, binding);
+			}
+		}
+	free(entries);
+	return result;
 }
 
 int32_t ptos_file_force(int16_t standard, int16_t handle)

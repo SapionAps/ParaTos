@@ -24,7 +24,7 @@ int __wrap_pause(void)
 
 int __wrap_sigsuspend(const sigset_t *mask)
 {
-	assert(sigismember(mask, SIGPIPE) == 1);
+	assert(sigismember(mask, SIGPIPE) == (signal_waits == 1));
 	return __wrap_pause();
 }
 
@@ -76,7 +76,7 @@ int main(void)
 	assert(errno == ERANGE);
 	assert(writes == 3); /* host diagnostics also let a peer acquire the lock */
 	Pause();
-	assert(Psigpause(1 << 13) == TOS_ERROR);
+	assert(Psigpause(1 << 13) == 0);
 	assert(signal_waits == 2);
 	PosixPause();
 	PosixLog(1, "%s", "AAAA"); /* startup diagnostics have no execution lock */

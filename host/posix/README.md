@@ -78,8 +78,20 @@ The host catches SIGPIPE so a guest write to a pipe with no readers returns
 `TOS_EPIPE` instead of terminating all guests. This also protects host diagnostic
 writes. The disposition is caught rather than ignored: successful native exec
 automatically restores the default disposition, while a failed replacement
-leaves the runtime protected. This is host isolation, not emulation of guest
-SIGPIPE handlers (`Psigaction` remains unimplemented).
+leaves the runtime protected. A guest that installs a SIGPIPE handler receives
+it on the emulated CPU and can inspect the Fwrite result.
+
+Guest Pkill addresses the current guest and its owned child PIDs. Psignal,
+Psigaction, Psigblock, Psigsetmask, Psigpending, Pause, Psigpause and Psigreturn
+use MiNT signal numbers. Caught signals enter the 68k handler at a guest
+trap return or CPU slice boundary. The runtime keeps the return frame and
+stores the packed 10-byte Psigaction record in guest byte order. Host memory
+faults remain under the emulator's fault handler. Job-control signals are
+outside this interface.
+
+Fpoll_time64 takes a signed 64-bit timeout in milliseconds. Use -1 to wait
+indefinitely or 0 to query readiness immediately. Descriptor binding tokens
+are available on the native pTOS backend.
 
 Pwait, Pwait3 and Pwaitpid collect staged and native children. Positive guest
 PIDs share a namespace within a staged family. A nonblocking wait returns zero
