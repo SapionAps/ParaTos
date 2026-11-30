@@ -84,11 +84,7 @@ int PosixObserveNativeExits(void)
 	for (pid_map_t *p = pid_map_head; p; p = p->next)
 	{
 		if (p->notified || p->host_pid <= 0 || p->owner != PosixTaskOwner()) continue;
-		siginfo_t info = {0};
-		int result;
-		do { result = waitid(P_PID, p->host_pid, &info, WEXITED | WNOHANG | WNOWAIT); }
-		while (result < 0 && errno == EINTR);
-		if (!result && info.si_pid)
+		if (PosixHostExited(p->host_pid))
 		{
 			p->notified = 1;
 			completed = 1;

@@ -258,6 +258,65 @@ class PexecTests(unittest.TestCase):
         parent.label("tail", bytes(128))
         self.assert_words(self.run_pair(parent.image(), child.image()), [1, 37, 1])
 
+    def test_killed_staged_child_notifies_blocked_parent_without_consuming_status(self):
+        parent = Program()
+        parent.shrink()
+        parent.push("sigchld")
+        parent.emit("3f3c00143f3c01124e414fef0008")
+        parent.emit("2f3c001000003f3c01164e415c8f")
+        parent.pexec(3)
+        parent.emit("2840")
+        parent.pexec(106, basepage=True)
+        parent.emit("2c003f3c00093f063f3c01114e415c8f")  # Pkill(D6, SIGKILL)
+        parent.emit("42a73f3c01364e415c8f")  # Psigpause(0)
+        parent.emit("203900001090")
+        parent.report()
+        parent.wait()
+        parent.emit("02800000ffff")
+        parent.report()
+        parent.finish(23)
+        parent.label("sigchld")
+        parent.emit("52b9000010904e75")
+        parent.label("child", b"CHILD.TOS\0")
+        parent.label("tail", bytes(128))
+        self.assert_words(self.run_pair(parent.image(), child(wait_gate=True)), [1, 9 << 8])
+
+    def test_bios_console_signal_unwinds_raw_terminal_before_delivery(self):
+        probe = Program()
+        probe.push("sigusr1")
+        probe.emit("3f3c001d3f3c01124e414fef0008")
+        probe.emit("3f3c00023f3c00024e4d588f")  # Bconin(2)
+        probe.report()
+        probe.emit("203900001090")
+        probe.report()
+        probe.finish(23)
+        probe.label("sigusr1")
+        probe.emit("52b9000010904e75")
+        (self.directory / "BIOS.TOS").write_bytes(probe.image())
+        master, slave = os.openpty()
+        try:
+            saved = termios.tcgetattr(slave)
+            self.assertTrue(saved[3] & termios.ICANON)
+            with subprocess.Popen([str(PARATOS), "BIOS.TOS"], cwd=self.directory,
+                                  stdin=slave, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE) as process:
+                try:
+                    deadline = time.monotonic() + 2
+                    while termios.tcgetattr(slave)[3] & termios.ICANON:
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(0.005)
+                    process.send_signal(signal.SIGUSR1)
+                    stdout, stderr = process.communicate(timeout=3)
+                    self.assert_words(subprocess.CompletedProcess(process.args, process.returncode,
+                                                                   stdout, stderr), [-128, 1])
+                    self.assertEqual(termios.tcgetattr(slave), saved)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+        finally:
+            os.close(slave)
+            os.close(master)
+
     def test_exec_fifo_probe_does_not_block_peer_guest(self):
         for mode in (0, 3, 100, 200):
             with self.subTest(mode=mode):

@@ -47,4 +47,5 @@ int PosixOrphanChildren(uint64_t owner);
 int PosixReapOrphans(void);
 int PosixObserveStageExits(void);
 int PosixObserveNativeExits(void);
+int PosixHostExited(pid_t pid);
 void PosixObserveWaitedChild(pid_t native_pid);

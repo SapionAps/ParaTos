@@ -552,9 +552,20 @@ static void finish_stage(uint16_t slot, uint16_t status, unsigned int signal)
 	}
 }
 
-static int observe_stage_exit(stage_child *child, const stage *entry)
+int PosixHostExited(pid_t pid)
 {
-	if (child->notified || !entry->done) return 0;
+	if (pid <= 0) return 0;
+	siginfo_t info = {0};
+	int result;
+	do { result = waitid(P_PID, pid, &info, WEXITED | WNOHANG | WNOWAIT); }
+	while (result < 0 && errno == EINTR);
+	return !result && info.si_pid == pid;
+}
+
+static int observe_stage_exit(stage_child *child, const stage *entry, int check_host)
+{
+	if (child->notified || (!entry->done && (!check_host || !PosixHostExited(child->host))))
+		return 0;
 	child->notified = 1;
 	return 1;
 }
@@ -563,7 +574,7 @@ int PosixObserveStageExits(void)
 {
 	int completed = 0;
 	for (stage_child *child = children; child; child = child->next)
-		completed |= observe_stage_exit(child, &family->entries[child->id]);
+		completed |= observe_stage_exit(child, &family->entries[child->id], 1);
 	return completed;
 }
 
@@ -586,7 +597,7 @@ static void poll_staged(int wait_for_exit)
 				finish_stage(child->id, signal ? 0 : 255, signal);
 			}
 		}
-		if (observe_stage_exit(child, entry)) PosixSignalChildComplete();
+		if (observe_stage_exit(child, entry, 0)) PosixSignalChildComplete();
 		if (child->host || !child->consumed || entry->retained)
 		{
 			at = &child->next;
