@@ -148,7 +148,7 @@ void dispatch_gemdos_trap(void)
 		r = ptos_signal_call(fn, lng(sp, 2), 0, 0); break;
 	case GEMDOS_OP_PSIGRETURN:
 		r = ptos_signal_call(fn, 0, 0, 0);
-		if (r == 1) return;
+		if (r == 1) { ptos_signal_trap_complete(); return; }
 		break;
 	case GEMDOS_OP_PAUSE: case GEMDOS_OP_PSIGPENDING:
 		r = ptos_signal_call(fn, 0, 0, 0); break;
@@ -319,6 +319,7 @@ void dispatch_gemdos_trap(void)
 	}
 	m68k_set_reg(M68K_REG_D0, (uint32_t)r);
 	if (fn == GEMDOS_OP_PSIGPAUSE && !r) ptos_signal_deliver_mask(pause_mask);
+	ptos_signal_trap_complete();
 }
 
 void dispatch_xbios_trap(void)
@@ -360,6 +361,7 @@ void dispatch_bios_trap(void)
 			r = ptos_bios_call(fn, device, 0);
 	}
 	m68k_set_reg(M68K_REG_D0, r);
+	ptos_signal_trap_complete();
 }
 void dispatch_gem_trap(void)
 {
@@ -367,6 +369,7 @@ void dispatch_gem_trap(void)
 	if ((uint16_t)m68k_get_reg(NULL, M68K_REG_D0) == VDI_TRAP)
 		result = ptos_vdi(m68k_get_reg(NULL, M68K_REG_D1));
 	m68k_set_reg(M68K_REG_D0, (uint32_t)result);
+	ptos_signal_trap_complete();
 }
 void dispatch_line_a(void) { ptos_fault(m68k_get_reg(NULL, M68K_REG_PC), "Line-A is not supported"); }
 void dispatch_line_f(void) { ptos_fault(m68k_get_reg(NULL, M68K_REG_PC), "FPU is not supported"); }

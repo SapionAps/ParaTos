@@ -197,6 +197,67 @@ class PexecTests(unittest.TestCase):
                                 preexec_fn=lambda: signal.signal(signal.SIGUSR1, signal.SIG_IGN))
         self.assert_words(result, [1])
 
+    def test_guest_ignored_child_and_pipe_signals_survive_exec(self):
+        for mode in (0, 100, 200):
+            with self.subTest(mode=mode):
+                parent = Program()
+                parent.shrink()
+                probe = Program()
+                for number in (13, 20):
+                    parent.emit(f"2f3c000000013f3c{number:04x}3f3c01124e414fef0008")
+                    probe.emit(f"2f3c000000003f3c{number:04x}3f3c01124e414fef0008")
+                    probe.report()
+                parent.pexec(mode)
+                if mode == 100:
+                    parent.emit("2c00")
+                    parent.wait()
+                parent.finish(23)
+                parent.label("child", b"CHILD.TOS\0")
+                parent.label("tail", bytes(128))
+                probe.finish(23)
+                self.assert_words(self.run_pair(parent.image(), probe.image()), [1, 1])
+
+    def test_staged_child_completion_notifies_before_supervisor_exit(self):
+        grandchild = Program()
+        grandchild.emit("4ab90000100467f8")  # The root releases this gate after Pause.
+        grandchild.finish()
+        (self.directory / "GRAND.TOS").write_bytes(grandchild.image())
+        child = Program()
+        child.shrink()
+        child.pexec(3)
+        child.emit("2840")
+        child.pexec(106, basepage=True)
+        child.finish(37)
+        child.label("child", b"GRAND.TOS\0")
+        child.label("tail", bytes(128))
+
+        parent = Program()
+        parent.shrink()
+        parent.push("sigchld")
+        parent.emit("3f3c00143f3c01124e414fef0008")  # Psignal(SIGCHLD, handler)
+        parent.emit("2f3c001000003f3c01164e415c8f")  # Block SIGCHLD before launch.
+        parent.pexec(3)
+        parent.emit("2840")
+        parent.pexec(106, basepage=True)
+        parent.emit("2c00")
+        parent.emit("42a73f3c01364e415c8f")  # Psigpause(0)
+        parent.emit("203900001090")
+        parent.report()
+        parent.wait()
+        parent.emit("0280000000ff")
+        parent.report()
+        parent.emit("42a73f3c01174e415c8f")  # Psigsetmask(0)
+        parent.emit("23fc0000000100001004")  # Let the grandchild exit.
+        parent.emit("2f3c000000c842a742a742a73f3c01944e414fef0012")  # Fpoll_time64(NULL,0,200)
+        parent.emit("203900001090")
+        parent.report()
+        parent.finish(23)
+        parent.label("sigchld")
+        parent.emit("52b9000010904e75")
+        parent.label("child", b"CHILD.TOS\0")
+        parent.label("tail", bytes(128))
+        self.assert_words(self.run_pair(parent.image(), child.image()), [1, 37, 1])
+
     def test_exec_fifo_probe_does_not_block_peer_guest(self):
         for mode in (0, 3, 100, 200):
             with self.subTest(mode=mode):

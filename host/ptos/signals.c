@@ -117,6 +117,13 @@ void ptos_signal_deliver(void)
 		ptos_signal_deliver_mask(ptos_task_io(GEMDOS_OP_PSIGBLOCK, 0, 0, 0, NULL));
 }
 
+void ptos_signal_trap_complete(void)
+{
+	/* A native syscall in this trap may already have consumed the kernel
+	 * signal. Service the emulator notification before the next guest trap. */
+	if (pending_signals() && !ptos_in_overlay()) ptos_defer_trap(NULL);
+}
+
 int32_t ptos_signal_call(uint16_t fn, int32_t a, uint32_t b, uint32_t c)
 {
 	if (!selected || !native_available || ptos_in_overlay()) return PTOS_ENOSYS;

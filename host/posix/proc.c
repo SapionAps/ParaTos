@@ -19,6 +19,7 @@ typedef struct pid_map {
 	pid_t host_pid;
 	uint64_t owner;
 	int synchronous;
+	int notified;
 	struct pid_map *next;
 } pid_map_t;
 
@@ -55,6 +56,7 @@ int16_t PosixRegisterPid(int host_pid)
 	entry->host_pid = host_pid;
 	entry->owner = PosixTaskOwner();
 	entry->synchronous = 0;
+	entry->notified = 0;
 	entry->next = pid_map_head;
 	pid_map_head = entry;
 	return entry->tos_pid;
@@ -74,6 +76,36 @@ void PosixBindPid(int16_t id, int native_pid, int synchronous)
 {
 	for (pid_map_t *p = pid_map_head; p; p = p->next)
 		if (p->tos_pid == id) { p->host_pid = native_pid; p->synchronous = synchronous; return; }
+}
+
+int PosixObserveNativeExits(void)
+{
+	int completed = 0;
+	for (pid_map_t *p = pid_map_head; p; p = p->next)
+	{
+		if (p->notified || p->host_pid <= 0 || p->owner != PosixTaskOwner()) continue;
+		siginfo_t info = {0};
+		int result;
+		do { result = waitid(P_PID, p->host_pid, &info, WEXITED | WNOHANG | WNOWAIT); }
+		while (result < 0 && errno == EINTR);
+		if (!result && info.si_pid)
+		{
+			p->notified = 1;
+			completed = 1;
+		}
+	}
+	return completed;
+}
+
+void PosixObserveWaitedChild(pid_t native_pid)
+{
+	for (pid_map_t *p = pid_map_head; p; p = p->next)
+		if (p->host_pid == native_pid && !p->notified)
+		{
+			p->notified = 1;
+			PosixSignalChildComplete();
+			return;
+		}
 }
 
 void PosixReleasePid(int16_t id)
@@ -868,6 +900,7 @@ retry:;
 
 	uint32_t retval = (uint32_t)(uint16_t)tos_childpid << 16;
 	if (WIFEXITED(status) || WIFSIGNALED(status)) {
+		PosixObserveWaitedChild(childpid);
 		PosixForgetPid(childpid);
 	}
 	uint32_t signum = 0;

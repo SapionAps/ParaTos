@@ -6,6 +6,8 @@
 #include <signal.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
+#include <sys/socket.h>
 #include "tasks.h"
 #include "gemdos.h"
 #include "signals.h"
@@ -13,12 +15,13 @@
 uint8_t *memory;
 size_t memory_sz;
 static int reads, writes, signal_waits;
-static int interrupt_io, notify_before_poll;
+static int interrupt_io, notify_before_poll, interrupt_poll;
 void PosixTestNotifySignal(int signal);
 ssize_t __real_read(int fd, void *buffer, size_t count);
 ssize_t __real_write(int fd, const void *buffer, size_t count);
 int __real_poll(struct pollfd *fds, nfds_t count, int timeout);
 int32_t MapErrno(void) { assert(errno == EINTR); return TOS_ERROR; }
+int PosixObserveNativeExits(void) { return 0; }
 
 int __wrap_sigsuspend(const sigset_t *mask)
 {
@@ -33,6 +36,12 @@ int __wrap_sigsuspend(const sigset_t *mask)
 
 int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout)
 {
+	if (interrupt_poll)
+	{
+		interrupt_poll = 0;
+		errno = EINTR;
+		return -1;
+	}
 	if (notify_before_poll)
 	{
 		notify_before_poll = 0;
@@ -83,9 +92,9 @@ int main(void)
 {
 	/* The mocked regular-file transfers must run even when the test
 	 * harness supplies anonymous pipes for standard input/output. */
-	int stub = open("/dev/null", O_RDWR);
-	assert(stub >= 0 && dup2(stub, 0) == 0 && dup2(stub, 1) == 1);
-	if (stub > 1) close(stub);
+	FILE *stub = tmpfile();
+	assert(stub && dup2(fileno(stub), 0) == 0 && dup2(fileno(stub), 1) == 1);
+	if (fileno(stub) > 1) fclose(stub);
 	memory_sz = 16;
 	memory = calloc(1, 64);
 	assert(memory);
@@ -110,6 +119,8 @@ int main(void)
 	assert(writes == 3); /* host diagnostics also let a peer acquire the lock */
 	Pause();
 	PosixSignalFork();
+	interrupt_poll = 1;
+	assert(PosixPoll(NULL, 0, 5) == 0 && !interrupt_poll);
 	assert(Psigpause(1 << 13) == 0);
 	assert(signal_waits == 4);
 	PosixSignalFork();
@@ -142,6 +153,14 @@ int main(void)
 	alarm(0);
 	close(guest_pipe[0]);
 	close(guest_pipe[1]);
+	int stream[2];
+	assert(socketpair(AF_UNIX, SOCK_STREAM, 0, stream) == 0);
+	notify_before_poll = 1;
+	assert(PosixRead(stream[0], memory, 4) == -1 && errno == EINTR && !notify_before_poll);
+	assert(!(fcntl(stream[0], F_GETFL) & O_NONBLOCK));
+	PosixSignalFork();
+	close(stream[0]);
+	close(stream[1]);
 	interrupt_io = 1;
 	assert(PosixRead(0, memory, 4) == -1 && errno == EINTR && interrupt_io == -1);
 	PosixSignalFork();

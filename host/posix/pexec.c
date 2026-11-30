@@ -15,6 +15,7 @@
 #include "gemdos.h"
 #include "arguments.h"
 #include "tasks.h"
+#include "signals.h"
 #include "../../guest_exec.h"
 #include "../../guest_launch.h"
 
@@ -145,7 +146,7 @@ int32_t Pexec ( uint16_t mode, emuptr32_t arg1, emuptr32_t arg2, emuptr32_t arg3
 	}
 	if (operation == 200)
 	{
-		execve(path, argv, envp);
+		PosixSignalHostExec(path, argv, envp);
 		result = MapErrno();
 		goto failed;
 	}
@@ -172,7 +173,7 @@ int32_t Pexec ( uint16_t mode, emuptr32_t arg1, emuptr32_t arg2, emuptr32_t arg3
 	{
 		/* Only async-signal-safe operations in the forked child. */
 		close(channel[0]);
-		execve(path, argv, envp);
+		PosixSignalHostExec(path, argv, envp);
 		int error = errno;
 		const char *bytes = (const char *)&error;
 		size_t sent = 0;
@@ -219,6 +220,7 @@ int32_t Pexec ( uint16_t mode, emuptr32_t arg1, emuptr32_t arg2, emuptr32_t arg3
 	do { waited = waitpid(pid, &status, 0); } while (waited < 0 && errno == EINTR);
 	int saved_errno = launch_error ? launch_error : errno;
 	PosixResume();
+	if (!launch_error && waited == pid) PosixObserveWaitedChild(pid);
 	PosixReleasePid(id);
 	errno = saved_errno;
 	if (launch_error || waited < 0) return MapErrno();

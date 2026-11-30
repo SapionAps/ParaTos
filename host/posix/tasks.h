@@ -45,3 +45,6 @@ void PosixBindPid(int16_t id, int native_pid, int synchronous);
 int32_t PosixEnvironmentSize(uint32_t env);
 int PosixOrphanChildren(uint64_t owner);
 int PosixReapOrphans(void);
+int PosixObserveStageExits(void);
+int PosixObserveNativeExits(void);
+void PosixObserveWaitedChild(pid_t native_pid);

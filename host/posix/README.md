@@ -80,6 +80,7 @@ writes. The disposition is caught rather than ignored: successful native exec
 automatically restores the default disposition, while a failed replacement
 leaves the runtime protected. A guest that installs a SIGPIPE handler receives
 it on the emulated CPU and can inspect the Fwrite result.
+Guest-ignored SIGPIPE and SIGCHLD dispositions survive a host exec.
 
 Guest Pkill addresses the current guest and its owned child PIDs. Psignal,
 Psigaction, Psigblock, Psigsetmask, Psigpending, Pause, Psigpause and Psigreturn
@@ -88,6 +89,11 @@ trap return or CPU slice boundary. The runtime keeps the return frame and
 stores the packed 10-byte Psigaction record in guest byte order. Host memory
 faults remain under the emulator's fault handler. Job-control signals are
 outside this interface.
+
+A staged guest posts SIGCHLD when its guest status becomes waitable. The
+Linux runtime uses SIGRTMIN and the macOS runtime uses SIGINFO to wake the
+host parent at that boundary. The later host supervisor exit is reaped
+without sending another guest notification for the same completion.
 
 Fpoll_time64 takes a signed 64-bit timeout in milliseconds. Use -1 to wait
 indefinitely or 0 to query readiness immediately. Descriptor binding tokens

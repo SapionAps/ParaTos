@@ -25,7 +25,17 @@ static guest_signals state;
 /* The host handler cannot touch Musashi, guest memory or the family lock. */
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "signal notification must be lock-free");
 static _Atomic unsigned int pending;
+static _Atomic unsigned int child_exit_hint;
 static volatile sig_atomic_t poll_wakeup = -1;
+
+static int stage_exit_signal(void)
+{
+#ifdef __APPLE__
+	return SIGINFO;
+#else
+	return SIGRTMIN;
+#endif
+}
 
 static uint32_t bit(int signal)
 {
@@ -60,11 +70,8 @@ static int range(uint32_t address, uint32_t length)
 	return address >= POSIX_HEAP_START && length <= POSIX_RAM_BYTES && address <= POSIX_RAM_BYTES - length;
 }
 
-static void notify(int native)
+static void wake_signal_wait(void)
 {
-	int signal = PosixSignalNumber(native);
-	if (!signal) return;
-	atomic_fetch_or_explicit(&pending, bit(signal), memory_order_relaxed);
 	int fd = poll_wakeup;
 	if (fd >= 0)
 	{
@@ -76,6 +83,54 @@ static void notify(int native)
 	}
 }
 
+static void notify(int native)
+{
+	int signal = PosixSignalNumber(native);
+	if (!signal) return;
+	atomic_fetch_or_explicit(&pending, bit(signal), memory_order_relaxed);
+	wake_signal_wait();
+}
+
+static void stage_exit_hint(int native)
+{
+	(void)native;
+	atomic_store_explicit(&child_exit_hint, 1, memory_order_relaxed);
+	wake_signal_wait();
+}
+
+static void child_exit_notice(int native, siginfo_t *info, void *context)
+{
+	(void)context;
+	/* A kernel child event is a hint to inspect owned completion records.
+	 * Explicitly sent SIGCHLD remains a normal guest signal. */
+	if (info->si_code == CLD_EXITED || info->si_code == CLD_KILLED ||
+		info->si_code == CLD_DUMPED || info->si_code == CLD_STOPPED ||
+		info->si_code == CLD_TRAPPED || info->si_code == CLD_CONTINUED)
+		stage_exit_hint(native);
+	else notify(native);
+}
+
+void PosixSignalStageExit(pid_t parent)
+{
+	if (parent == getppid()) kill(parent, stage_exit_signal());
+}
+
+void PosixSignalChildComplete(void)
+{
+	if (state.actions[GUEST_SIGCHLD].handler > 1)
+		atomic_fetch_or_explicit(&pending, bit(GUEST_SIGCHLD), memory_order_relaxed);
+}
+
+static void observe_child_exits(void)
+{
+	if (!atomic_exchange_explicit(&child_exit_hint, 0, memory_order_relaxed)) return;
+	int saved = errno;
+	int complete = PosixObserveStageExits();
+	complete |= PosixObserveNativeExits();
+	if (complete) PosixSignalChildComplete();
+	errno = saved;
+}
+
 static void discard_signal(int native) { (void)native; }
 
 void PosixSignalPollWake(int fd)
@@ -85,6 +140,16 @@ void PosixSignalPollWake(int fd)
 
 int PosixSignalInit(void)
 {
+	/* This host-only signal wakes the parent at staged guest exit, which
+	 * can precede the host supervisor's SIGCHLD by an arbitrary interval. */
+	struct sigaction stage = {0};
+	stage.sa_handler = stage_exit_hint;
+	sigemptyset(&stage.sa_mask);
+	if (sigaction(stage_exit_signal(), &stage, NULL) < 0) return -1;
+	sigset_t wake;
+	sigemptyset(&wake);
+	sigaddset(&wake, stage_exit_signal());
+	if (sigprocmask(SIG_UNBLOCK, &wake, NULL) < 0) return -1;
 	for (int sig = 1; sig < GUEST_NSIG; sig++)
 	{
 		int native = native_signals[sig];
@@ -116,7 +181,20 @@ static int32_t install(int signal, const guest_signal_action *action)
 	if (!native || native == SIGSEGV || native == SIGBUS) return TOS_ENOSYS;
 	struct sigaction host_action = {0};
 	sigemptyset(&host_action.sa_mask);
-	if (action->handler > 1) host_action.sa_handler = notify;
+	if (action->handler > 1)
+	{
+		if (signal == GUEST_SIGCHLD)
+		{
+			if (state.actions[signal].handler <= 1)
+			{
+				PosixObserveStageExits();
+				PosixObserveNativeExits();
+			}
+			host_action.sa_sigaction = child_exit_notice;
+			host_action.sa_flags |= SA_SIGINFO;
+		}
+		else host_action.sa_handler = notify;
+	}
 	else if (signal == GUEST_SIGPIPE || (signal == GUEST_SIGCHLD && action->handler == 1))
 		host_action.sa_handler = discard_signal;
 	else host_action.sa_handler = action->handler ? SIG_IGN : SIG_DFL;
@@ -141,6 +219,7 @@ static const guest_signal_ops operations = { range, install, set_mask };
 
 int PosixSignalPending(void)
 {
+	observe_child_exits();
 	int saved = errno;
 	uint32_t mask = set_mask(UINT32_MAX);
 	errno = saved;
@@ -149,6 +228,7 @@ int PosixSignalPending(void)
 
 static void deliver(uint32_t mask)
 {
+	observe_child_exits();
 	uint32_t bits = atomic_load_explicit(&pending, memory_order_relaxed) & ~mask;
 	if (!bits) return;
 	int signal = __builtin_ctz(bits);
@@ -169,6 +249,7 @@ int PosixSignalReturn(void)
 void PosixSignalFork(void)
 {
 	atomic_store_explicit(&pending, 0, memory_order_relaxed);
+	atomic_store_explicit(&child_exit_hint, 0, memory_order_relaxed);
 }
 
 void PosixSignalExec(void)
@@ -183,6 +264,25 @@ void PosixSignalExec(void)
 		}
 	set_mask(mask);
 	PosixSignalFork();
+}
+
+void PosixSignalHostExec(const char *path, char *const argv[], char *const envp[])
+{
+	/* The runtime catches these host signals to preserve pipe errors and
+	 * wait ownership. The new image must inherit the guest's SIG_IGN. */
+	struct sigaction ignore = {0}, pipe, child;
+	ignore.sa_handler = SIG_IGN;
+	sigemptyset(&ignore.sa_mask);
+	int restore_pipe = state.actions[GUEST_SIGPIPE].handler == 1;
+	int restore_child = state.actions[GUEST_SIGCHLD].handler == 1;
+	if (restore_pipe && sigaction(SIGPIPE, &ignore, &pipe) < 0) return;
+	if (!restore_child || sigaction(SIGCHLD, &ignore, &child) == 0)
+		execve(path, argv, envp);
+	else restore_child = 0;
+	int saved = errno;
+	if (restore_child) sigaction(SIGCHLD, &child, NULL);
+	if (restore_pipe) sigaction(SIGPIPE, &pipe, NULL);
+	errno = saved;
 }
 
 void PosixSignalCleanup(void)
@@ -223,6 +323,7 @@ int32_t Psigsetmask(int32_t mask)
 
 int32_t Psigpending(void)
 {
+	observe_child_exits();
 	sigset_t set;
 	if (sigpending(&set) < 0) return MapErrno();
 	return (sigset_to_mask(&set) | atomic_load_explicit(&pending, memory_order_relaxed)) &
@@ -241,15 +342,19 @@ static int32_t suspend_signals(uint32_t mask, int replace)
 		mask = sigset_to_mask(&old);
 	}
 	int result = 0;
+	observe_child_exits();
 	if (!(atomic_load_explicit(&pending, memory_order_relaxed) & ~mask))
 	{
 		PosixPause();
 		while (!(atomic_load_explicit(&pending, memory_order_relaxed) & ~mask))
+		{
 			if (sigsuspend(&temporary) < 0 && errno != EINTR)
 			{
 				result = MapErrno();
 				break;
 			}
+			observe_child_exits();
+		}
 		PosixResume();
 	}
 	sigprocmask(SIG_SETMASK, &old, NULL);
