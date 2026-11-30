@@ -217,6 +217,28 @@ class PexecTests(unittest.TestCase):
                 probe.finish(23)
                 self.assert_words(self.run_pair(parent.image(), probe.image()), [1, 1])
 
+    def test_virtual_ignore_discards_blocked_notifications(self):
+        for number in (13, 20):
+            with self.subTest(signal=number):
+                probe = Program()
+                probe.emit(f"2f3c000000013f3c{number:04x}3f3c01124e414fef0008")  # IGN
+                probe.emit(f"2f3c{1 << number:08x}3f3c01164e415c8f")  # block
+                send = f"3f3c{number:04x}42673f3c01114e415c8f"  # Pkill(self, signal)
+                probe.emit(send)
+                probe.emit("3f3c01234e41548f")  # Psigpending()
+                probe.report()
+                probe.push("handler")
+                probe.emit(f"3f3c{number:04x}3f3c01124e414fef0008")
+                probe.emit("203900001090")
+                probe.report()
+                probe.emit(send)
+                probe.emit("203900001090")
+                probe.report()
+                probe.finish(23)
+                probe.label("handler")
+                probe.emit("52b9000010904e75")
+                self.assert_words(self.run_pair(probe.image(), child()), [0, 0, 1])
+
     def test_staged_child_completion_notifies_before_supervisor_exit(self):
         grandchild = Program()
         grandchild.emit("4ab90000100467f8")  # The root releases this gate after Pause.

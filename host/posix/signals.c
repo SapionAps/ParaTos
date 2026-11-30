@@ -180,11 +180,25 @@ int PosixSignalInit(void)
 void PosixTestNotifySignal(int signal) { notify(signal); }
 #endif
 
+static int ignored_in_guest(int signal)
+{
+	uint32_t handler = state.actions[signal].handler;
+	return handler == 1 || (signal == GUEST_SIGCHLD && handler == 0);
+}
+
 static int32_t install(int signal, const guest_signal_action *action)
 {
 	int native = native_signals[signal];
 	/* These host signals still belong to the emulator's memory-fault handler. */
 	if (!native || native == SIGSEGV || native == SIGBUS) return TOS_ENOSYS;
+	sigset_t set, previous;
+	mask_to_sigset(&set, bit(signal));
+	/* The host uses a discard handler for virtual SIG_IGN on these
+	 * signals. Drain any blocked instances under the old disposition
+	 * before installing a guest handler and unblocking the signal. */
+	int drain_ignored = action->handler > 1 && ignored_in_guest(signal) &&
+		(signal == GUEST_SIGPIPE || signal == GUEST_SIGCHLD);
+	if (drain_ignored && sigprocmask(SIG_UNBLOCK, &set, &previous) < 0) return MapErrno();
 	struct sigaction host_action = {0};
 	sigemptyset(&host_action.sa_mask);
 	if (action->handler > 1)
@@ -205,11 +219,15 @@ static int32_t install(int signal, const guest_signal_action *action)
 		host_action.sa_handler = discard_signal;
 	else host_action.sa_handler = action->handler ? SIG_IGN : SIG_DFL;
 	if (action->flags & GUEST_SA_NOCLDSTOP) host_action.sa_flags |= SA_NOCLDSTOP;
-	if (sigaction(native, &host_action, NULL) < 0) return MapErrno();
+	if (sigaction(native, &host_action, NULL) < 0)
+	{
+		int error = errno;
+		if (drain_ignored) sigprocmask(SIG_SETMASK, &previous, NULL);
+		errno = error;
+		return MapErrno();
+	}
 	if (action->handler <= 1) atomic_fetch_and_explicit(&pending, ~bit(signal), memory_order_relaxed);
-	sigset_t set;
-	mask_to_sigset(&set, bit(signal));
-	if (sigprocmask(SIG_UNBLOCK, &set, NULL) < 0) return MapErrno();
+	if (!drain_ignored && sigprocmask(SIG_UNBLOCK, &set, NULL) < 0) return MapErrno();
 	return 0;
 }
 
@@ -352,8 +370,10 @@ int32_t Psigpending(void)
 	observe_child_exits();
 	sigset_t set;
 	if (sigpending(&set) < 0) return MapErrno();
-	return (sigset_to_mask(&set) | atomic_load_explicit(&pending, memory_order_relaxed)) &
-		(uint32_t)set_mask(UINT32_MAX);
+	uint32_t bits = sigset_to_mask(&set) | atomic_load_explicit(&pending, memory_order_relaxed);
+	for (int sig = 1; sig < GUEST_NSIG; sig++)
+		if (ignored_in_guest(sig)) bits &= ~bit(sig);
+	return bits & (uint32_t)set_mask(UINT32_MAX);
 }
 
 static int32_t suspend_signals(uint32_t mask, int replace)
