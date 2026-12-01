@@ -186,14 +186,35 @@ int32_t ptos_task_io(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, void *buff
 
 int32_t ptos_task_io4(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d, void *buffer)
 {
+	/* Staging can use native syscalls after the previous guest trap's
+	 * signal checkpoint. A native callback may have already consumed the
+	 * pending kernel signal, so a blocking call cannot wait for it again. */
+	int poll_interrupted = 0;
+	switch (fn)
+	{
+	case GEMDOS_OP_FPOLL_TIME64:
+		poll_interrupted = (c || d) && ptos_signal_pending();
+		if (poll_interrupted) c = d = 0; /* report any ready descriptors first */
+		break;
+	case GEMDOS_OP_FREAD: case GEMDOS_OP_FWRITE:
+		if (b && ptos_signal_pending()) return TOS_EINTR;
+		break;
+	case GEMDOS_OP_CCONIN: case GEMDOS_OP_CAUXIN: case GEMDOS_OP_CRAWCIN:
+	case GEMDOS_OP_CNECIN: case GEMDOS_OP_CCONOUT: case GEMDOS_OP_CAUXOUT:
+	case GEMDOS_OP_CPRNOUT: case GEMDOS_OP_CRAWIO: case GEMDOS_OP_CCONWS:
+	case GEMDOS_OP_CCONRS:
+		if (ptos_signal_pending()) return TOS_EINTR;
+		break;
+	}
 	task *t = begin_io(buffer);
 	int32_t result = ptos_call(fn, a, b, c, d);
 	end_io(t);
-	return result;
+	return poll_interrupted && result == 0 ? TOS_EINTR : result;
 }
 
 int32_t ptos_task_bios_io(uint16_t fn, uint16_t device, uint16_t value)
 {
+	if (ptos_signal_pending()) return TOS_EINTR;
 	task *t = begin_io(NULL);
 	int32_t result = ptos_bios_call(fn, device, value);
 	end_io(t);
@@ -435,7 +456,9 @@ int32_t ptos_task_wait(int16_t pid, int16_t flags, uint32_t usage)
 	uint32_t native_usage[2] = {0};
 	if (usage) ptos_guest_buffer(usage, sizeof(native_usage));
 	if ((flags & ~3) || pid == 0 || pid < -1) return PTOS_EINVAL;
-	int32_t result = wait_native(pid, flags, usage ? native_usage : NULL);
+	int interrupted = !(flags & 1) && ptos_signal_pending();
+	int32_t result = wait_native(pid, flags | interrupted, usage ? native_usage : NULL);
+	if (interrupted && !result) return TOS_EINTR;
 	if (usage && result > 0)
 		for (unsigned i = 0; i < 2; i++) m68k_write_memory_32(usage + 4 * i, native_usage[i]);
 	return result;

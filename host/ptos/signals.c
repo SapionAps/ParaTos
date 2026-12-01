@@ -30,12 +30,16 @@ static uint32_t pending_signals(void)
 	return slot ? __atomic_load_n(slot, __ATOMIC_RELAXED) : 0;
 }
 
-static void native_handler(long signal)
+void ptos_signal_post(int32_t pid, long signal)
 {
-	int32_t pid = ptos_call(GEMDOS_OP_PGETPID, 0, 0, 0, 0);
 	uint32_t *slot = signal_slot(pid);
 	if (slot && signal > 0 && signal < GUEST_NSIG)
 		__atomic_fetch_or(slot, UINT32_C(1) << signal, __ATOMIC_RELAXED);
+}
+
+static void native_handler(long signal)
+{
+	ptos_signal_post(ptos_call(GEMDOS_OP_PGETPID, 0, 0, 0, 0), signal);
 }
 
 void ptos_signal_forget(int32_t pid)
@@ -83,6 +87,13 @@ static int32_t native_mask(uint32_t value)
 }
 
 static const guest_signal_ops operations = { ptos_guest_range, native_install, native_mask };
+
+int ptos_signal_pending(void)
+{
+	if (!native_available || ptos_in_overlay() || !pending_signals()) return 0;
+	uint32_t mask = native_mask(UINT32_MAX);
+	return (pending_signals() & ~mask) != 0;
+}
 
 void ptos_signal_reset_child(void)
 {

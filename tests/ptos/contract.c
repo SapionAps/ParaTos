@@ -17,6 +17,7 @@
 #include "memory.h"
 #include "guest.h"
 #include "tasks.h"
+#include "signals.h"
 #include "filesystem_contract.h"
 #include "vdi_contract.h"
 #include "../../tos_errors.h"
@@ -56,6 +57,8 @@ static int shutdown_fd;
 static int console_test;
 enum { EXIT_ON_INPUT = 1, EXIT_BEFORE_ENTRY, EXIT_WITH_CPU_LOCK };
 static int external_exit;
+static int signal_io_test;
+static uint32_t signal_io_mask;
 static int console_pipe[2];
 static int console_waiting;
 static int current_drive = 2;
@@ -179,6 +182,16 @@ int32_t ptos_call(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d)
 	if (filesystem_test_native(fn, a, b, c, d, &filesystem_result)) return filesystem_result;
 	switch (fn)
 	{
+	case GEMDOS_OP_PSIGBLOCK:
+		return signal_io_test ? (int32_t)signal_io_mask : PTOS_ENOSYS;
+	case GEMDOS_OP_FPOLL_TIME64:
+		if (!signal_io_test) return PTOS_ENOSYS;
+		assert((uint32_t)c == (signal_io_mask ? UINT32_MAX : 0));
+		assert((uint32_t)d == (signal_io_mask ? UINT32_MAX : 0));
+		if (!b) return 0;
+		assert(b == 1 && a);
+		((uint16_t *)a)[3] = 2;
+		return 1;
 	case GEMDOS_OP_PCLONE: return fake_clone((const void *)a, b);
 	case GEMDOS_OP_MALLOC: {
 		stack_bytes = a;
@@ -206,7 +219,9 @@ int32_t ptos_call(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d)
 		pthread_cond_broadcast(&native_finished);
 		pthread_mutex_unlock(&native_lock);
 		pthread_exit(NULL);
-	case GEMDOS_OP_PWAITPID: return fake_wait(a, b);
+	case GEMDOS_OP_PWAITPID:
+		if (signal_io_test) { assert(b & 1); return 0; }
+		return fake_wait(a, b);
 	case GEMDOS_OP_SYIELD: return sched_yield();
 	case GEMDOS_OP_PGETPID:
 		if (native_self && external_exit == EXIT_WITH_CPU_LOCK)
@@ -382,6 +397,33 @@ static void test_memory_requirements(void)
 		assert(ptos_memory_init() == PTOS_ENOSYS);
 	}
 	unavailable_read = 0;
+}
+
+static void test_late_signal_before_native_io(void)
+{
+	reset();
+	signal_io_test = 1;
+	guest_signals state = {0};
+	const int signal = 29;
+	const uint32_t poll = PTOS_ALLOC_START + 0x400;
+	ptos_signal_bind(&state, 42);
+	ptos_signal_init_root();
+	/* Model a native callback posted by a staging syscall after the
+	 * guest trap checkpoint. The kernel no longer has a pending bit. */
+	ptos_signal_post(42, signal);
+	assert(ptos_file_poll(0, 0, UINT32_MAX, UINT32_MAX) == TOS_EINTR);
+	assert(ptos_task_io(GEMDOS_OP_FREAD, 0, 1, 0, NULL) == TOS_EINTR);
+	assert(ptos_task_wait(-1, 0, 0) == TOS_EINTR);
+	m68k_write_memory_32(poll, 0);
+	m68k_write_memory_16(poll + 4, 2);
+	assert(ptos_file_poll(poll, 1, UINT32_MAX, UINT32_MAX) == 1);
+	assert(m68k_read_memory_16(poll + 6) == 2);
+	signal_io_mask = UINT32_C(1) << signal;
+	assert(ptos_file_poll(0, 0, UINT32_MAX, UINT32_MAX) == 0);
+	ptos_signal_forget(42);
+	ptos_signal_bind(NULL, 0);
+	signal_io_mask = 0;
+	signal_io_test = 0;
 }
 
 static void test_memory(void)
@@ -1058,6 +1100,7 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	test_memory();
+	test_late_signal_before_native_io();
 	test_counter_wrap();
 	test_arguments();
 	test_file_lifetimes();

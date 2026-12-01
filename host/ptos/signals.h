@@ -5,6 +5,8 @@ void ptos_signal_bind(guest_signals *state, int32_t pid);
 void ptos_signal_init_root(void);
 void ptos_signal_reset_child(void);
 void ptos_signal_forget(int32_t pid);
+void ptos_signal_post(int32_t pid, long signal);
+int ptos_signal_pending(void);
 void ptos_signal_deliver(void);
 void ptos_signal_deliver_mask(uint32_t mask);
 void ptos_signal_trap_complete(void);
