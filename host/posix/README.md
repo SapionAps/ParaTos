@@ -78,8 +78,34 @@ The host catches SIGPIPE so a guest write to a pipe with no readers returns
 `TOS_EPIPE` instead of terminating all guests. This also protects host diagnostic
 writes. The disposition is caught rather than ignored: successful native exec
 automatically restores the default disposition, while a failed replacement
-leaves the runtime protected. This is host isolation, not emulation of guest
-SIGPIPE handlers (`Psigaction` remains unimplemented).
+leaves the runtime protected. A guest that installs a SIGPIPE handler receives
+it on the emulated CPU and can inspect the Fwrite result.
+Guest-ignored SIGPIPE and SIGCHLD dispositions survive a host exec.
+Replacement with ignored SIGCHLD returns `TOS_ENOSYS` while the guest owns a
+native child, so an unsuccessful exec cannot discard its wait status.
+
+Guest Pkill addresses the current guest and its owned child PIDs. Psignal,
+Psigaction, Psigblock, Psigsetmask, Psigpending, Pause, Psigpause and Psigreturn
+use MiNT signal numbers. Caught signals enter the 68k handler at a guest
+trap return or CPU slice boundary. The runtime keeps the return frame and
+stores the packed 10-byte Psigaction record in guest byte order. Host memory
+faults remain under the emulator's fault handler. Job-control signals are
+outside this interface.
+
+A staged guest posts SIGCHLD when its guest status becomes waitable. The
+Linux runtime uses SIGRTMIN and the macOS runtime uses SIGINFO to wake the
+host parent at that boundary. The later host supervisor exit is reaped
+without sending another guest notification for the same completion.
+
+Signal-aware blocking reads and writes keep the original file status flags
+and terminal settings. A private notification pipe wakes a short-lived host
+worker that interrupts the transfer when a guest signal is posted. The
+worker uses SIGRTMIN+1 on Linux and SIGEMT on macOS, leaving the child-exit
+wake signal restartable for unrelated host operations.
+
+Fpoll_time64 takes a signed 64-bit timeout in milliseconds. Use -1 to wait
+indefinitely or 0 to query readiness immediately. Descriptor binding tokens
+are available on the native pTOS backend.
 
 Pwait, Pwait3 and Pwaitpid collect staged and native children. Positive guest
 PIDs share a namespace within a staged family. A nonblocking wait returns zero

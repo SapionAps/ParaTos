@@ -12,16 +12,25 @@
 #include "host.h"
 #include "gemdos.h"
 #include "tasks.h"
+#include "signals.h"
 
 typedef struct pid_map {
 	int16_t tos_pid;
 	pid_t host_pid;
 	uint64_t owner;
 	int synchronous;
+	int notified;
 	struct pid_map *next;
 } pid_map_t;
 
 static pid_map_t *pid_map_head;
+
+pid_t PosixChildHostPid(int16_t pid)
+{
+	for (pid_map_t *p = pid_map_head; p; p = p->next)
+		if (p->tos_pid == pid && p->owner == PosixTaskOwner() && p->host_pid > 0) return p->host_pid;
+	return 0;
+}
 
 int16_t PosixRegisterPid(int host_pid)
 {
@@ -47,6 +56,7 @@ int16_t PosixRegisterPid(int host_pid)
 	entry->host_pid = host_pid;
 	entry->owner = PosixTaskOwner();
 	entry->synchronous = 0;
+	entry->notified = 0;
 	entry->next = pid_map_head;
 	pid_map_head = entry;
 	return entry->tos_pid;
@@ -66,6 +76,39 @@ void PosixBindPid(int16_t id, int native_pid, int synchronous)
 {
 	for (pid_map_t *p = pid_map_head; p; p = p->next)
 		if (p->tos_pid == id) { p->host_pid = native_pid; p->synchronous = synchronous; return; }
+}
+
+int PosixObserveNativeExits(void)
+{
+	int completed = 0;
+	for (pid_map_t *p = pid_map_head; p; p = p->next)
+	{
+		if (p->notified || p->host_pid <= 0 || p->owner != PosixTaskOwner()) continue;
+		if (PosixHostExited(p->host_pid))
+		{
+			p->notified = 1;
+			completed = 1;
+		}
+	}
+	return completed;
+}
+
+int PosixHasNativeChildren(void)
+{
+	for (pid_map_t *p = pid_map_head; p; p = p->next)
+		if (p->host_pid > 0) return 1;
+	return 0;
+}
+
+void PosixObserveWaitedChild(pid_t native_pid)
+{
+	for (pid_map_t *p = pid_map_head; p; p = p->next)
+		if (p->host_pid == native_pid && !p->notified)
+		{
+			p->notified = 1;
+			PosixSignalChildComplete();
+			return;
+		}
 }
 
 void PosixReleasePid(int16_t id)
@@ -844,6 +887,7 @@ retry:;
 	{
 		if (!pending) return TOS_ECHILD;
 		if (flag & 1) return 0;
+		if (PosixSignalPending()) return TOS_EINTR;
 		const struct timespec delay = {0, 1000000};
 		PosixPause();
 		nanosleep(&delay, NULL);
@@ -859,6 +903,7 @@ retry:;
 
 	uint32_t retval = (uint32_t)(uint16_t)tos_childpid << 16;
 	if (WIFEXITED(status) || WIFSIGNALED(status)) {
+		PosixObserveWaitedChild(childpid);
 		PosixForgetPid(childpid);
 	}
 	uint32_t signum = 0;
@@ -869,7 +914,7 @@ retry:;
 	}
 	else if (WIFSIGNALED(status))
 	{
-		signum = WTERMSIG(status);
+		signum = PosixSignalNumber(WTERMSIG(status));
 		if (WCOREDUMP(status))
 		{
 			retval |= 0x8000;
@@ -877,7 +922,7 @@ retry:;
 	}
 	else if (WIFSTOPPED(status))
 	{
-		signum = WSTOPSIG(status);
+		signum = PosixSignalNumber(WSTOPSIG(status));
 		code = 0x1f;
 	}
 

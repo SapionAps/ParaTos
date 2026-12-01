@@ -39,6 +39,9 @@ void PosixRootIdentity(int16_t id, int16_t parent) { reported_id = id; reported_
 int32_t MapErrno(void) { return TOS_ERROR; }
 void PosixPause(void) {}
 void PosixResume(void) {}
+int PosixSignalPending(void) { return 0; }
+void PosixSignalChildComplete(void) {}
+int PosixSignalNumber(int native) { return native; }
 int32_t PosixForkGuest(int16_t id, int16_t parent)
 {
 	pid_t pid = registry_fork();

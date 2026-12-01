@@ -185,6 +185,213 @@ class PexecTests(unittest.TestCase):
         self.assert_words(self.run_pair(parent(4), child()),
                           [37, 0x12345678, 0x55aa33cc, 37, 0, 0])
 
+    def test_guest_observes_inherited_ignored_signal(self):
+        probe = Program()
+        probe.emit("2f3c000000003f3c001d3f3c01124e414fef0008")  # Psignal(SIGUSR1, SIG_DFL)
+        probe.report()
+        probe.finish(23)
+        path = self.directory / "SIGIGN.TOS"
+        path.write_bytes(probe.image())
+        result = subprocess.run([str(PARATOS), str(path)], cwd=self.directory,
+                                capture_output=True, timeout=5,
+                                preexec_fn=lambda: signal.signal(signal.SIGUSR1, signal.SIG_IGN))
+        self.assert_words(result, [1])
+
+    def test_guest_ignored_child_and_pipe_signals_survive_exec(self):
+        for mode in (0, 100, 200):
+            with self.subTest(mode=mode):
+                parent = Program()
+                parent.shrink()
+                probe = Program()
+                for number in (13, 20):
+                    parent.emit(f"2f3c000000013f3c{number:04x}3f3c01124e414fef0008")
+                    probe.emit(f"2f3c000000003f3c{number:04x}3f3c01124e414fef0008")
+                    probe.report()
+                parent.pexec(mode)
+                if mode == 100:
+                    parent.emit("2c00")
+                    parent.wait()
+                parent.finish(23)
+                parent.label("child", b"CHILD.TOS\0")
+                parent.label("tail", bytes(128))
+                probe.finish(23)
+                self.assert_words(self.run_pair(parent.image(), probe.image()), [1, 1])
+
+    def test_virtual_ignore_discards_blocked_notifications(self):
+        for number in (13, 20):
+            with self.subTest(signal=number):
+                probe = Program()
+                probe.emit(f"2f3c000000013f3c{number:04x}3f3c01124e414fef0008")  # IGN
+                probe.emit(f"2f3c{1 << number:08x}3f3c01164e415c8f")  # block
+                send = f"3f3c{number:04x}42673f3c01114e415c8f"  # Pkill(self, signal)
+                probe.emit(send)
+                probe.emit("3f3c01234e41548f")  # Psigpending()
+                probe.report()
+                probe.push("handler")
+                probe.emit(f"3f3c{number:04x}3f3c01124e414fef0008")
+                probe.emit("203900001090")
+                probe.report()
+                probe.emit(send)
+                probe.emit("203900001090")
+                probe.report()
+                probe.finish(23)
+                probe.label("handler")
+                probe.emit("52b9000010904e75")
+                self.assert_words(self.run_pair(probe.image(), child()), [0, 0, 1])
+
+    def test_staged_child_completion_notifies_before_supervisor_exit(self):
+        grandchild = Program()
+        grandchild.emit("4ab90000100467f8")  # The root releases this gate after Pause.
+        grandchild.finish()
+        (self.directory / "GRAND.TOS").write_bytes(grandchild.image())
+        child = Program()
+        child.shrink()
+        child.pexec(3)
+        child.emit("2840")
+        child.pexec(106, basepage=True)
+        child.finish(37)
+        child.label("child", b"GRAND.TOS\0")
+        child.label("tail", bytes(128))
+
+        parent = Program()
+        parent.shrink()
+        parent.push("sigchld")
+        parent.emit("3f3c00143f3c01124e414fef0008")  # Psignal(SIGCHLD, handler)
+        parent.emit("2f3c001000003f3c01164e415c8f")  # Block SIGCHLD before launch.
+        parent.pexec(3)
+        parent.emit("2840")
+        parent.pexec(106, basepage=True)
+        parent.emit("2c00")
+        parent.emit("42a73f3c01364e415c8f")  # Psigpause(0)
+        parent.emit("203900001090")
+        parent.report()
+        parent.wait()
+        parent.emit("0280000000ff")
+        parent.report()
+        parent.emit("42a73f3c01174e415c8f")  # Psigsetmask(0)
+        parent.emit("23fc0000000100001004")  # Let the grandchild exit.
+        parent.emit("2f3c000000c842a742a742a73f3c01944e414fef0012")  # Fpoll_time64(NULL,0,200)
+        parent.emit("203900001090")
+        parent.report()
+        parent.finish(23)
+        parent.label("sigchld")
+        parent.emit("52b9000010904e75")
+        parent.label("child", b"CHILD.TOS\0")
+        parent.label("tail", bytes(128))
+        self.assert_words(self.run_pair(parent.image(), child.image()), [1, 37, 1])
+
+    def test_killed_staged_child_notifies_blocked_parent_without_consuming_status(self):
+        parent = Program()
+        parent.shrink()
+        parent.push("sigchld")
+        parent.emit("3f3c00143f3c01124e414fef0008")
+        parent.emit("2f3c001000003f3c01164e415c8f")
+        parent.pexec(3)
+        parent.emit("2840")
+        parent.pexec(106, basepage=True)
+        parent.emit("2c003f3c00093f063f3c01114e415c8f")  # Pkill(D6, SIGKILL)
+        parent.emit("42a73f3c01364e415c8f")  # Psigpause(0)
+        parent.emit("203900001090")
+        parent.report()
+        parent.wait()
+        parent.emit("02800000ffff")
+        parent.report()
+        parent.finish(23)
+        parent.label("sigchld")
+        parent.emit("52b9000010904e75")
+        parent.label("child", b"CHILD.TOS\0")
+        parent.label("tail", bytes(128))
+        self.assert_words(self.run_pair(parent.image(), child(wait_gate=True)), [1, 9 << 8])
+
+    def test_bios_console_signal_unwinds_raw_terminal_before_delivery(self):
+        probe = Program()
+        probe.push("sigusr1")
+        probe.emit("3f3c001d3f3c01124e414fef0008")
+        probe.emit("3f3c00023f3c00024e4d588f")  # Bconin(2)
+        probe.report()
+        probe.emit("203900001090")
+        probe.report()
+        probe.finish(23)
+        probe.label("sigusr1")
+        probe.emit("52b9000010904e75")
+        (self.directory / "BIOS.TOS").write_bytes(probe.image())
+        master, slave = os.openpty()
+        try:
+            saved = termios.tcgetattr(slave)
+            self.assertTrue(saved[3] & termios.ICANON)
+            with subprocess.Popen([str(PARATOS), "BIOS.TOS"], cwd=self.directory,
+                                  stdin=slave, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE) as process:
+                try:
+                    deadline = time.monotonic() + 2
+                    while termios.tcgetattr(slave)[3] & termios.ICANON:
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(0.005)
+                    process.send_signal(signal.SIGUSR1)
+                    stdout, stderr = process.communicate(timeout=3)
+                    self.assert_words(subprocess.CompletedProcess(process.args, process.returncode,
+                                                                   stdout, stderr), [-128, 1])
+                    restored = termios.tcgetattr(slave)
+                    # Darwin sets PENDIN when returning to canonical mode.
+                    # This transient line-discipline flag is kernel-owned.
+                    restored[3] &= ~getattr(termios, "PENDIN", 0)
+                    saved[3] &= ~getattr(termios, "PENDIN", 0)
+                    self.assertEqual(restored, saved)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+        finally:
+            os.close(slave)
+            os.close(master)
+
+    def test_guest_terminal_read_preserves_native_interbyte_timer(self):
+        probe = Program()
+        probe.push("sigusr1")
+        probe.emit("3f3c001d3f3c01124e414fef0008")
+        probe.emit("4879000010082f3c000000043f3c00003f3c003f4e414fef000c")
+        probe.report()
+        probe.finish(23)
+        probe.label("sigusr1")
+        probe.emit("4e75")
+        (self.directory / "TIMED.TOS").write_bytes(probe.image())
+        master, slave = os.openpty()
+        try:
+            settings = termios.tcgetattr(slave)
+            settings[3] &= ~termios.ICANON
+            settings[6][termios.VMIN] = 0
+            settings[6][termios.VTIME] = 1
+            termios.tcsetattr(slave, termios.TCSANOW, settings)
+            start = time.monotonic()
+            result = subprocess.run([str(PARATOS), "TIMED.TOS"], cwd=self.directory,
+                                    stdin=slave, capture_output=True, timeout=3)
+            self.assert_words(result, [0])
+            self.assertGreaterEqual(time.monotonic() - start, 0.075)
+        finally:
+            os.close(slave)
+            os.close(master)
+
+    def test_ignored_sigchld_replace_preserves_owned_wait_status(self):
+        native = self.directory / "CHILD.SH"
+        native.write_text("#!/bin/sh\nexit 7\n")
+        native.chmod(0o755)
+        parent = Program()
+        parent.shrink()
+        parent.emit("2f3c000000013f3c00143f3c01124e414fef0008")
+        parent.pexec(100)
+        parent.emit("2c0042a7")
+        parent.push("tail")
+        parent.push("missing")
+        parent.emit("3f3c00c83f3c004b4e414fef0010")
+        parent.report()
+        parent.wait()
+        parent.emit("02800000ffff")
+        parent.report()
+        parent.finish(23)
+        parent.label("child", b"CHILD.SH\0")
+        parent.label("missing", b"MISSING.TOS\0")
+        parent.label("tail", bytes(128))
+        self.assert_words(self.run_pair(parent.image(), child()), [-32, 7])
+
     def test_exec_fifo_probe_does_not_block_peer_guest(self):
         for mode in (0, 3, 100, 200):
             with self.subTest(mode=mode):

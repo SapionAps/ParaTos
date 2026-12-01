@@ -17,8 +17,10 @@
 #include "memory.h"
 #include "guest.h"
 #include "tasks.h"
+#include "signals.h"
 #include "filesystem_contract.h"
 #include "vdi_contract.h"
+#include "../../tos_errors.h"
 
 static char output[8192];
 static size_t output_size;
@@ -53,7 +55,10 @@ static int32_t clone_error;
 static uint32_t shutdown_file;
 static int shutdown_fd;
 static int console_test;
-static int terminate_on_input;
+enum { EXIT_ON_INPUT = 1, EXIT_BEFORE_ENTRY, EXIT_WITH_CPU_LOCK };
+static int external_exit;
+static int signal_io_test;
+static uint32_t signal_io_mask;
 static int console_pipe[2];
 static int console_waiting;
 static int current_drive = 2;
@@ -100,6 +105,8 @@ static void capture(const void *data, size_t n)
 static void *run_clone(void *argument)
 {
 	native_self = argument;
+	if (external_exit == EXIT_BEFORE_ENTRY)
+		ptos_call(GEMDOS_OP_PTERM, -32, 0, 0, 0);
 	native_self->entry(native_self->argument);
 	return NULL;
 }
@@ -175,6 +182,16 @@ int32_t ptos_call(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d)
 	if (filesystem_test_native(fn, a, b, c, d, &filesystem_result)) return filesystem_result;
 	switch (fn)
 	{
+	case GEMDOS_OP_PSIGBLOCK:
+		return signal_io_test ? (int32_t)signal_io_mask : PTOS_ENOSYS;
+	case GEMDOS_OP_FPOLL_TIME64:
+		if (!signal_io_test) return PTOS_ENOSYS;
+		assert((uint32_t)c == (signal_io_mask ? UINT32_MAX : 0));
+		assert((uint32_t)d == (signal_io_mask ? UINT32_MAX : 0));
+		if (!b) return 0;
+		assert(b == 1 && a);
+		((uint16_t *)a)[3] = 2;
+		return 1;
 	case GEMDOS_OP_PCLONE: return fake_clone((const void *)a, b);
 	case GEMDOS_OP_MALLOC: {
 		stack_bytes = a;
@@ -202,9 +219,24 @@ int32_t ptos_call(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d)
 		pthread_cond_broadcast(&native_finished);
 		pthread_mutex_unlock(&native_lock);
 		pthread_exit(NULL);
-	case GEMDOS_OP_PWAITPID: return fake_wait(a, b);
+	case GEMDOS_OP_PWAITPID:
+		if (signal_io_test) { assert(b & 1); return 0; }
+		return fake_wait(a, b);
 	case GEMDOS_OP_SYIELD: return sched_yield();
-	case GEMDOS_OP_PGETPID: return native_self ? native_self->pid : 42;
+	case GEMDOS_OP_PGETPID:
+		if (native_self && external_exit == EXIT_WITH_CPU_LOCK)
+			return ptos_call(GEMDOS_OP_PTERM, -32, 0, 0, 0);
+		return native_self ? native_self->pid : 42;
+	case GEMDOS_OP_PKILL: {
+		if (b) return PTOS_ENOSYS;
+		if (a == 42) return 0;
+		int32_t result = TOS_EFILNF;
+		pthread_mutex_lock(&native_lock);
+		for (unsigned i = 0; i < sizeof(clones) / sizeof(clones[0]); i++)
+			if (clones[i].pid == a && !clones[i].done) result = 0;
+		pthread_mutex_unlock(&native_lock);
+		return result;
+	}
 	case GEMDOS_OP_PGETPPID: return native_self ? native_self->parent : 1;
 	case GEMDOS_OP_PEXECVE: {
 		const char *path = (const char *)b;
@@ -261,7 +293,7 @@ int32_t ptos_call(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d)
 		if (b == 0x466) return frclock;
 		return 0;
 	case GEMDOS_OP_CCONIN: {
-		if (terminate_on_input) return ptos_call(GEMDOS_OP_PTERM, -32, 0, 0, 0);
+		if (external_exit == EXIT_ON_INPUT) return ptos_call(GEMDOS_OP_PTERM, -32, 0, 0, 0);
 		assert(console_test);
 		__atomic_store_n(&console_waiting, 1, __ATOMIC_RELEASE);
 		struct pollfd input = { .fd = console_pipe[0], .events = POLLIN };
@@ -365,6 +397,33 @@ static void test_memory_requirements(void)
 		assert(ptos_memory_init() == PTOS_ENOSYS);
 	}
 	unavailable_read = 0;
+}
+
+static void test_late_signal_before_native_io(void)
+{
+	reset();
+	signal_io_test = 1;
+	guest_signals state = {0};
+	const int signal = 29;
+	const uint32_t poll = PTOS_ALLOC_START + 0x400;
+	ptos_signal_bind(&state, 42);
+	ptos_signal_init_root();
+	/* Model a native callback posted by a staging syscall after the
+	 * guest trap checkpoint. The kernel no longer has a pending bit. */
+	ptos_signal_post(42, signal);
+	assert(ptos_file_poll(0, 0, UINT32_MAX, UINT32_MAX) == TOS_EINTR);
+	assert(ptos_task_io(GEMDOS_OP_FREAD, 0, 1, 0, NULL) == TOS_EINTR);
+	assert(ptos_task_wait(-1, 0, 0) == TOS_EINTR);
+	m68k_write_memory_32(poll, 0);
+	m68k_write_memory_16(poll + 4, 2);
+	assert(ptos_file_poll(poll, 1, UINT32_MAX, UINT32_MAX) == 1);
+	assert(m68k_read_memory_16(poll + 6) == 2);
+	signal_io_mask = UINT32_C(1) << signal;
+	assert(ptos_file_poll(0, 0, UINT32_MAX, UINT32_MAX) == 0);
+	ptos_signal_forget(42);
+	ptos_signal_bind(NULL, 0);
+	signal_io_mask = 0;
+	signal_io_test = 0;
 }
 
 static void test_memory(void)
@@ -898,7 +957,7 @@ static void test_blocking_console(void)
 	close(console_pipe[1]);
 }
 
-static void test_native_console_exit(int asynchronous)
+static void test_native_exit(int asynchronous, int outcome)
 {
 	reset();
 	unsigned char caller[] = {
@@ -918,12 +977,17 @@ static void test_native_console_exit(int asynchronous)
 	uint32_t code = m68k_read_memory_32(bp + BP_TEXT);
 	m68k_write_memory_32(code + 4, child);
 	if (asynchronous) m68k_write_memory_16(code + 12, 106);
+	if (outcome == EXIT_WITH_CPU_LOCK)
+	{
+		uint32_t entry = m68k_read_memory_32(child + BP_TEXT);
+		m68k_write_memory_16(entry + 2, GEMDOS_OP_PGETPID);
+	}
 
-	terminate_on_input = 1;
+	external_exit = outcome;
 	alarm(5);
 	int32_t result = ptos_run_program(bp);
 	alarm(0);
-	terminate_on_input = 0;
+	external_exit = 0;
 	if (asynchronous)
 	{
 		assert(result >= FAKE_PID);
@@ -1036,6 +1100,7 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	test_memory();
+	test_late_signal_before_native_io();
 	test_counter_wrap();
 	test_arguments();
 	test_file_lifetimes();
@@ -1054,8 +1119,11 @@ int main(int argc, char **argv)
 	test_async_go(106, 0);
 	test_async_go(104, PTOS_ENSMEM);
 	test_blocking_console();
-	test_native_console_exit(0);
-	test_native_console_exit(1);
+	test_native_exit(0, EXIT_ON_INPUT);
+	test_native_exit(1, EXIT_ON_INPUT);
+	test_native_exit(1, EXIT_BEFORE_ENTRY);
+	test_native_exit(0, EXIT_WITH_CPU_LOCK);
+	test_native_exit(1, EXIT_WITH_CPU_LOCK);
 	test_root_and_child_bindings();
 	clone_enabled = 0;
 	test_bad_images();

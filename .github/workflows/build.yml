@@ -46,7 +46,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: b13562bb46de94c973f37221773d3db838fac16b
+          ref: efedf3ee864ae735e7cd1d86ead68922acd88297
           submodules: recursive
       - name: Check out the native vector CRT
         uses: actions/checkout@v4

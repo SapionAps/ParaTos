@@ -50,27 +50,26 @@ make -C "$kernel" CROSS_COMPILE="$guest_prefix" \
 cp "$kernel/test-hd.img" "$build/m68k-test-hd.img"
 
 make -C "$kernel" "${config}_defconfig"
-if [ "$arch" = x32 ] || [ "${PTOS_USE_SDK:-0}" = 1 ]; then
-    (cd "$kernel"
-     CONFIG_= python3 - "$arch" "${PTOS_USE_SDK:-0}" <<'PY'
+(cd "$kernel"
+ CONFIG_= python3 - "$arch" <<'PY'
 import sys
 
 import kconfiglib
 
 config = kconfiglib.Kconfig()
 config.load_config()
+config.syms["CONF_WITH_XFS"].set_value(2)
+# The guest overlay fixture uses eight cursors while its parent's two are live.
+config.syms["CONF_XFS_MAX_SEARCHES"].set_value("16")
 if sys.argv[1] == "x32":
     config.syms["CONF_WITH_MMAP"].set_value(2)
     config.syms["CONF_WITH_X32_VDI"].set_value(2)
     config.syms["CONF_WITH_X86_64_MEMTEST"].set_value(0)
-if sys.argv[2] == "1" and config.syms["CONF_WITH_PLUGGABLE_FS"].tri_value:
-    # The filesystem fixture holds two parent cursors while exercising
-    # the child's full eight-slot budget. PFS has a separate global pool.
-    config.syms["CONF_PFS_MAX_SEARCHES"].set_value("16")
+for symbol in ("CONF_WITH_FPIPE", "CONF_WITH_FPOLL_TIME64", "CONF_WITH_SIGNALS"):
+    assert config.syms[symbol].tri_value == 2, symbol
 config.write_config()
 PY
-    )
-fi
+)
 make -C "$kernel" CROSS_COMPILE="$prefix" -j4
 vdi_library=
 if [ "$arch" = x32 ]; then

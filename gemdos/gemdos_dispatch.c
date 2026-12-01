@@ -2,11 +2,13 @@
 #include "m68k.h"
 #include "m68kcpu.h"
 #include "gemdos.h"
+#include "host/posix/signals.h"
 
 void dispatch_gemdos_trap()
 {
 	uint32_t sp = m68k_get_reg(NULL, M68K_REG_SP);
 	uint16_t num = m68k_read_memory_16(sp);
+	uint32_t pause_mask = 0;
 	int32_t retval = 0;
 	switch (num) {
 	case    0	:
@@ -265,7 +267,8 @@ void dispatch_gemdos_trap()
 		retval = Pdomain(m68k_read_memory_16(sp+2));
 		break;
 	case  282	:
-		Psigreturn();
+		retval = PosixSignalReturn();
+		if (retval == 1) return;
 		break;
 	case  283	:
 		retval = Pfork();
@@ -286,7 +289,7 @@ void dispatch_gemdos_trap()
 		retval = Talarm(m68k_read_memory_32(sp+2));
 		break;
 	case  289	:
-		Pause();
+		retval = Pause();
 		break;
 	case  290	:
 		retval = Sysconf(m68k_read_memory_16(sp+2));
@@ -350,7 +353,8 @@ void dispatch_gemdos_trap()
 		break;
 	case  310	:
 		// note we return a value here (usually TOS_EINTR) even though tos.hyp specifies void
-		retval = Psigpause(m68k_read_memory_32(sp+2));
+		pause_mask = m68k_read_memory_32(sp+2);
+		retval = Psigpause(pause_mask);
 		break;
 	case  311	:
 		retval = Psigaction(m68k_read_memory_16(sp+2), m68k_read_memory_32(sp+4), m68k_read_memory_32(sp+8));
@@ -445,6 +449,10 @@ void dispatch_gemdos_trap()
 	case  346	:
 		retval = Fpoll(m68k_read_memory_32(sp+2), m68k_read_memory_32(sp+6), m68k_read_memory_32(sp+10));
 		break;
+	case 0x194:
+		retval = Fpoll_time64(m68k_read_memory_32(sp+2), m68k_read_memory_32(sp+6),
+			(int64_t)((uint64_t)m68k_read_memory_32(sp+10) << 32 | m68k_read_memory_32(sp+14)));
+		break;
 	case 349:
 		retval = Ffstat64(m68k_read_memory_16(sp+2), m68k_read_memory_32(sp+4));
 		break;
@@ -456,4 +464,6 @@ void dispatch_gemdos_trap()
 	}
 	//fprintf(stderr,"GEMDOS %x -> %x\n", num, retval);
 	m68k_set_reg(M68K_REG_D0, retval);
+	if (num == 310 && !retval) PosixSignalDeliverAfterPause(pause_mask);
+	else if (num != 0 && num != 76) PosixSignalDeliver();
 }

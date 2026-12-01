@@ -41,7 +41,14 @@ ptos_executable(ptos_native_child 0x00400000)
 # Kernel options independently control the replacement fixture and the guest's
 # staged PROCESSes.
 file(STRINGS "${PTOS_KERNEL_DIR}/obj/autoconf.h" PTOS_KERNEL_OPTIONS
-	REGEX "^#define CONF_WITH_(MULTITHREADING|EXEC_REPLACE|PEXEC200|PCLONE|PROCESS_FILES|NATIVE_SCHED) [01]$")
+	REGEX "^#define CONF_WITH_(MULTITHREADING|EXEC_REPLACE|PEXEC200|PCLONE|PROCESS_FILES|NATIVE_SCHED|FPIPE|FPOLL_TIME64|SIGNALS) [01]$")
+if("#define CONF_WITH_SIGNALS 1" IN_LIST PTOS_KERNEL_OPTIONS
+	AND "#define CONF_WITH_FPIPE 1" IN_LIST PTOS_KERNEL_OPTIONS
+	AND "#define CONF_WITH_FPOLL_TIME64 1" IN_LIST PTOS_KERNEL_OPTIONS)
+	set(PTOS_MINT_CALLS ON)
+	target_compile_definitions(ptos_kernel_launcher PRIVATE PTOS_TEST_MINT_CALLS=1)
+	target_compile_definitions(ptos_native_child PRIVATE PTOS_TEST_MINT_CALLS=1)
+endif()
 if("#define CONF_WITH_EXEC_REPLACE 1" IN_LIST PTOS_KERNEL_OPTIONS AND
 	NOT "#define CONF_WITH_PEXEC200 0" IN_LIST PTOS_KERNEL_OPTIONS)
 	set(PTOS_EXEC_REPLACEMENT ON)
@@ -65,9 +72,12 @@ set(PTOS_GUEST_OUTPUTS)
 foreach(fixture IN LISTS PTOS_FIXTURES)
 	set(fixture_definitions)
 	if(PTOS_EXEC_REPLACEMENT AND (fixture STREQUAL "semantics" OR fixture STREQUAL "cli"))
-		set(fixture_definitions -DPTOS_TEST_EXEC_REPLACEMENT=1)
+		list(APPEND fixture_definitions -DPTOS_TEST_EXEC_REPLACEMENT=1)
 	elseif(PTOS_CLONED_GUESTS AND fixture STREQUAL "fs_overlay")
 		set(fixture_definitions -DPTOS_TEST_CLONED_GUESTS=1)
+	endif()
+	if(PTOS_MINT_CALLS AND (fixture STREQUAL "semantics" OR fixture STREQUAL "pclone_guest"))
+		list(APPEND fixture_definitions -DPTOS_TEST_MINT_CALLS=1)
 	endif()
 	set(output ${PTOS_FIXTURES_DIR}/${fixture}.tos)
 	add_custom_command(OUTPUT ${output}
@@ -79,6 +89,7 @@ foreach(fixture IN LISTS PTOS_FIXTURES)
 			${PTOS_GUEST_LIBCMINI_DIR}/libcmini.a -lgcc -o ${output}
 		DEPENDS ${PROJECT_SOURCE_DIR}/tests/ptos/${fixture}.c
 			${PROJECT_SOURCE_DIR}/tests/ptos/vdi_fixture.h
+			${PROJECT_SOURCE_DIR}/tests/ptos/mint_calls.h
 			${PTOS_GUEST_LIBCMINI_DIR}/objs/crt0.o ${PTOS_GUEST_LIBCMINI_DIR}/libcmini.a
 		VERBATIM)
 	list(APPEND PTOS_GUEST_OUTPUTS ${output})
