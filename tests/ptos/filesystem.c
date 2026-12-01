@@ -73,7 +73,7 @@ int main(void)
 	if (Fgetdta() != &second) return 7;
 	Fsetdta(&first);
 	XATTR metadata;
-	if (!same_native('x', Fxattr(0, "C:/FSCOMP/A.TXT", &metadata)) ||
+	if (!same_native('d', 0) || !same_native('x', Fxattr(0, "C:/FSCOMP/A.TXT", &metadata)) ||
 		!same_native('p', Dpathconf("C:/FSCOMP/A.TXT", -1)) ||
 		!same_native('s', trap_1_w(0x150))) return 8;
 	if (Fsnext() || !valid(&first) || !strcmp(first.dta_name, saved.dta_name)) return 9;

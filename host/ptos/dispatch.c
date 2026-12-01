@@ -237,6 +237,11 @@ void dispatch_gemdos_trap(void)
 		free(buffer);
 		break;
 	}
+	case GEMDOS_OP_FSYNC: {
+		int32_t handle = ptos_file_handle((int16_t)word(sp, 2));
+		r = handle == PTOS_EIHNDL ? handle : ptos_call(fn, handle, 0, 0, 0);
+		break;
+	}
 	case GEMDOS_OP_FSEEK: {
 		int32_t handle = ptos_file_handle(word(sp, 6));
 		r = handle == PTOS_EIHNDL ? handle : ptos_call(fn, (int32_t)lng(sp, 2), handle, word(sp, 8), 0); break;
@@ -256,6 +261,16 @@ void dispatch_gemdos_trap(void)
 	case GEMDOS_OP_DFREE: r = ptos_disk_free(lng(sp, 2), word(sp, 6)); break;
 	case GEMDOS_OP_FSFIRST: r = ptos_search(fn, (const char *)path(lng(sp, 2), p1), word(sp, 6)); break;
 	case GEMDOS_OP_FSNEXT: r = ptos_search(fn, NULL, 0); break;
+	case GEMDOS_OP_DOPENDIR:
+		r = ptos_directory_open((const char *)path(lng(sp, 2), p1), word(sp, 6)); break;
+	case GEMDOS_OP_DREWINDDIR:
+	case GEMDOS_OP_DCLOSEDIR:
+		r = ptos_directory_control(fn, lng(sp, 2)); break;
+	case GEMDOS_OP_DREADDIR:
+	case GEMDOS_OP_DXREADDIR:
+		r = ptos_directory_read(fn, word(sp, 2), lng(sp, 4), lng(sp, 8),
+			fn == GEMDOS_OP_DXREADDIR ? lng(sp, 12) : 0,
+			fn == GEMDOS_OP_DXREADDIR ? lng(sp, 16) : 0); break;
 	case GEMDOS_OP_FXATTR: r = ptos_xattr(word(sp, 2), (const char *)path(lng(sp, 4), p1), lng(sp, 8)); break;
 	case GEMDOS_OP_DPATHCONF: r = ptos_call(fn, path(lng(sp, 2), p1), (int16_t)word(sp, 6), 0, 0); break;
 	case GEMDOS_OP_FCHMOD: r = ptos_call(fn, path(lng(sp, 2), p1), word(sp, 6), 0, 0); break;

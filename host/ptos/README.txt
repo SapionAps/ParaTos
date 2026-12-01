@@ -136,36 +136,26 @@ directory get/set/create/delete; guest Malloc/Mfree/Mshrink and ST-RAM
 Mxalloc; guest basepages, PRG loading/relocation, Sysconf and selected Ssystem calls.
 BIOS device calls use native BIOS traps and bypass GEMDOS stream redirection.
 CLI filesystem forwarding also covers Fsfirst/Fsnext, Dfree, Dgetcwd,
-Dpathconf, Dlock, Dchroot, links/readlink, chmod/chown, Fxattr and Ssync.
+Dpathconf, Dlock, Dchroot, links/readlink, chmod/chown, Fxattr, Sync and Fsync.
 Additional process calls forward effective/audit IDs, audit-ID setting,
 priority queries/updates, nice/umask and Prusage.
 
 Native output structures are marshalled into the 68k ABI: the 48-byte
 native DTA becomes a 44-byte guest DTA, the 56-byte native XATTR becomes
 52 bytes, and disk information/resource usage use big-endian 32-bit values.
-Search buffers belong to a guest basepage and DTA address, so switching DTAs
-or running an internal overlay preserves the parent's search. Each search
-temporarily selects its native DTA and restores the original native pointer.
-Native search state remains private; guest reserved DTA bytes are not native
-pointers. Each native PROCESS has its own eight search slots. In-place
-legacy overlays share that PROCESS's slots. A ninth live search in one
-PROCESS returns ENSMEM before starting, so pressure cannot silently evict
-a live cursor. Restarting an
-existing search reuses its slot; EOF or guest termination releases it.
-Unfinished native searches are exhausted through Fsnext before their buffers are
-freed at guest
-termination (including retained PE_GO images) and on emulator cleanup. If native
-DTA restoration fails, the buffer stays alive with a retired owner until pointer
-restoration and cleanup can be retried. Non-EOF cleanup errors also retain the
-context for retry. Later search calls retry retired contexts before enforcing
-the cursor limit, so a temporary failure cannot permanently consume the slots.
-Failed or exhausted searches release their inactive bookkeeping immediately when
-restoration succeeds; pending restoration retires the record for later cleanup.
-Restarting a DTA first exhausts its previous search, so a path
-error cannot leave a pluggable filesystem directory cookie behind. Cleanup may
-therefore scan the remaining matching entries before releasing a search.
-Copying reserved DTA bytes does not clone a native search: pTOS itself keys
-its protected search state by DTA address.
+On ARM and x32, ParaTOS implements guest Fsfirst/Fsnext with libcmini's
+DOS search cursor. It opens a native directory in short-name mode and
+reads the DOS attributes, timestamp and size with each matching alias.
+Each guest basepage and DTA address owns its cursor. Switching DTAs or
+running an overlay preserves the parent's position. Replacing a search,
+reaching EOF, or terminating its guest closes the directory handle. A failed
+search leaves the guest DTA untouched. Copying its bytes does not duplicate
+the cursor. The native PROCESS reclaims its handles when it exits.
+
+Guests can also open, read, rewind and close MiNT directory handles directly.
+Mode 0 supplies the native filesystem name and a four-byte big-endian guest
+index. Mode 1 supplies the short alias. Dxreaddir converts the XATTR fields
+and metadata status to the guest layout. An overlay owns its own handles.
 
 Forwarding does not require a kernel implementation of the syscall. Native
 errors, including ENOSYS, return unchanged in guest D0. Signed non-positive

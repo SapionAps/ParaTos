@@ -59,8 +59,6 @@ import kconfiglib
 config = kconfiglib.Kconfig()
 config.load_config()
 config.syms["CONF_WITH_XFS"].set_value(2)
-# The guest overlay fixture uses eight cursors while its parent's two are live.
-config.syms["CONF_XFS_MAX_SEARCHES"].set_value("16")
 if sys.argv[1] == "x32":
     config.syms["CONF_WITH_MMAP"].set_value(2)
     config.syms["CONF_WITH_X32_VDI"].set_value(2)

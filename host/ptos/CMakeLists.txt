@@ -31,7 +31,7 @@ endfunction()
 set(PTOS_VDI_LIBRARY "" CACHE FILEPATH "Optional pTOS x32 libptos-vdi.a userspace client")
 add_executable(paratos main.c native.c ${PTOS_ARCH_SOURCE} ${PTOS_VDI_SOURCE}
 	${PROJECT_SOURCE_DIR}/guest_launch.c ${PROJECT_SOURCE_DIR}/guest_launch_options.c
-	memory.c loader.c process.c files.c filesystem.c vdi.c signals.c
+	memory.c loader.c process.c files.c filesystem.c native_search.c vdi.c signals.c
 	${PROJECT_SOURCE_DIR}/guest_signals.c
 	${PROJECT_SOURCE_DIR}/vdi/vdi.c dispatch.c runtime.c)
 target_include_directories(paratos PRIVATE ${PROJECT_SOURCE_DIR}/mushashi)

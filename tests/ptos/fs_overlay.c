@@ -8,30 +8,16 @@ int main(void)
 	Fsetdta(&dta);
 	if (Fsfirst("C:/FSCOMP/A.TXT", 0) || strcmp(dta.dta_name, "A.TXT") || dta.dta_size != 7) return 1;
 	if (Fsnext() != -49L) return 2;
-	/* A cloned PROCESS can start more searches than an in-place overlay
-	 * sharing the parent's two active cursors. Fill the available budget
-	 * and leave it occupied so the parent can check its cursors on exit. */
-#ifdef PTOS_TEST_CLONED_GUESTS
-	enum { capacity = 8 };
-#else
-	enum { capacity = 6 };
-#endif
-	_DTA unfinished[capacity + 1];
-	for (unsigned int i = 0; i < sizeof(unfinished) / sizeof(*unfinished); i++)
-	{
-		memset(&unfinished[i], 0x5a, sizeof(unfinished[i]));
+	/* Leave each cursor open on the second match. The owner teardown
+	 * must close all of them while preserving the parent's position. */
+	_DTA unfinished[12];
+	for (unsigned int i = 0; i < 12; i++) {
 		Fsetdta(&unfinished[i]);
-		long result = Fsfirst("C:/FSCOMP/*.TXT", 0);
-		if (i < capacity && !result) continue;
-		if (i < capacity || result != -39L)
-		{
-			printf("filesystem cursor %u: %ld\n", i + 1, result);
-			return 3;
-		}
-		const unsigned char *bytes = (const unsigned char *)&unfinished[i];
-		for (unsigned int j = 0; j < sizeof(unfinished[i]); j++)
-			if (bytes[j] != 0x5a) return 5;
-		return 31;
+		if (Fsfirst("C:/FSCOMP/*.TXT", 0)) return 3;
 	}
-	return 4;
+	for (unsigned int i = 0; i < 12; i++) {
+		Fsetdta(&unfinished[i]);
+		if (Fsnext()) return 4;
+	}
+	return 31;
 }

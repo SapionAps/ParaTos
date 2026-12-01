@@ -23,10 +23,8 @@ _Static_assert(sizeof(ptos_clone_args) == 32 && offsetof(ptos_clone_args, child_
 enum {
 	SUPER_STACK_BYTES = 4096,
 	SUPER_SLOTS = PTOS_SUPER_STACK_BYTES / SUPER_STACK_BYTES,
-	NATIVE_STACK_BYTES = 64 * 1024,
-	NATIVE_STACK_PREFIX = 64 /* aligned space for the initial native DTA */
+	NATIVE_STACK_BYTES = 64 * 1024
 };
-_Static_assert(sizeof(ptos_native_dta) <= NATIVE_STACK_PREFIX, "native DTA prefix");
 
 typedef struct task {
 	struct task *next, *parent;
@@ -312,14 +310,11 @@ static void run(task *t)
 		if (t != root)
 		{
 			ptos_signal_reset_child();
-			/* Descriptor-only Pclone starts without a DTA. Keep an idle
-			 * native DTA available for restoring after guest search calls. */
-			int32_t dta = ptos_call(GEMDOS_OP_FSETDTA, t->stack, 0, 0, 0);
 			int32_t dirs = ptos_restore_directories(&t->dirs);
 			int32_t files = ptos_clone_streams_install(t->streams);
 			free(t->streams);
 			t->streams = NULL;
-			if (dta < 0 || dirs < 0 || files < 0)
+			if (dirs < 0 || files < 0)
 				ptos_fault(t->bp, "cannot initialize native guest resources");
 		}
 		m68k_pulse_reset();
@@ -396,7 +391,7 @@ int32_t ptos_task_go(uint32_t bp, int take_ownership, int asynchronous)
 	if (result >= 0) result = ptos_clone_streams_prepare(bp, &t->streams);
 	if (result >= 0)
 	{
-		result = ptos_call(GEMDOS_OP_MALLOC, NATIVE_STACK_PREFIX + NATIVE_STACK_BYTES, 0, 0, 0);
+		result = ptos_call(GEMDOS_OP_MALLOC, NATIVE_STACK_BYTES, 0, 0, 0);
 		if (result > 0) t->stack = result;
 		else if (!result) result = PTOS_ENSMEM;
 	}
@@ -406,7 +401,7 @@ int32_t ptos_task_go(uint32_t bp, int take_ownership, int asynchronous)
 		ptos_clone_args clone = {
 			.flags = PTOS_CLONE_VM | PTOS_CLONE_COPY_ALL_HANDLES | PTOS_CLONE_COPY_CWD,
 			.entry = process_main, .argument = t,
-			.stack_base = (void *)(uintptr_t)(t->stack + NATIVE_STACK_PREFIX),
+			.stack_base = (void *)(uintptr_t)t->stack,
 			.stack_size = NATIVE_STACK_BYTES, .child_pid = &pid
 		};
 		result = ptos_call(GEMDOS_OP_PCLONE, (intptr_t)&clone, sizeof(clone), 0, 0);
