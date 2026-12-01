@@ -200,7 +200,7 @@ static void *wake_transfer(void *argument)
 	{
 		/* The first kick can still precede entry into read/write. Retry
 		 * until the caller has observed the result and disarmed the wait. */
-		pthread_kill(wake->caller, PosixSignalWakeNumber());
+		pthread_kill(wake->caller, PosixSignalIoInterruptNumber());
 		nanosleep(&delay, NULL);
 	}
 	return NULL;
@@ -236,7 +236,7 @@ static int arm_transfer(transfer_interrupt *wake)
 static void disarm_transfer(transfer_interrupt *wake)
 {
 	int error = errno;
-	int number = PosixSignalWakeNumber();
+	int number = PosixSignalIoInterruptNumber();
 	sigset_t wake_set, previous, queued;
 	sigemptyset(&wake_set);
 	sigaddset(&wake_set, number);
@@ -247,12 +247,11 @@ static void disarm_transfer(transfer_interrupt *wake)
 	pthread_join(wake->worker, NULL);
 	close(wake->channel[0]);
 	/* Drain thread-directed kicks before a future exec can replace the
-	 * wake disposition. A staged child's wake can share the signal. */
+	 * private interrupt disposition. */
 	while (!sigpending(&queued) && sigismember(&queued, number) == 1)
 	{
 		int received;
 		if (sigwait(&wake_set, &received)) break;
-		PosixSignalMarkChildExit();
 	}
 	pthread_sigmask(SIG_SETMASK, &previous, NULL);
 	errno = error;

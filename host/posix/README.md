@@ -99,7 +99,9 @@ without sending another guest notification for the same completion.
 
 Signal-aware blocking reads and writes keep the original file status flags
 and terminal settings. A private notification pipe wakes a short-lived host
-worker that interrupts the transfer when a guest signal is posted.
+worker that interrupts the transfer when a guest signal is posted. The
+worker uses SIGRTMIN+1 on Linux and SIGEMT on macOS, leaving the child-exit
+wake signal restartable for unrelated host operations.
 
 Fpoll_time64 takes a signed 64-bit timeout in milliseconds. Use -1 to wait
 indefinitely or 0 to query readiness immediately. Descriptor binding tokens

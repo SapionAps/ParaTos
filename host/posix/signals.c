@@ -27,14 +27,24 @@ static guest_signals state;
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "signal notification must be lock-free");
 static _Atomic unsigned int pending;
 static _Atomic unsigned int child_exit_hint;
+static _Atomic unsigned int caught_sigchld;
 static volatile sig_atomic_t poll_wakeup = -1;
 
-int PosixSignalWakeNumber(void)
+static int stage_exit_signal(void)
 {
 #ifdef __APPLE__
 	return SIGINFO;
 #else
 	return SIGRTMIN;
+#endif
+}
+
+int PosixSignalIoInterruptNumber(void)
+{
+#ifdef __APPLE__
+	return SIGEMT;
+#else
+	return SIGRTMIN + 1;
 #endif
 }
 
@@ -92,16 +102,11 @@ static void notify(int native)
 	wake_signal_wait();
 }
 
-void PosixSignalMarkChildExit(void)
-{
-	atomic_store_explicit(&child_exit_hint, 1, memory_order_relaxed);
-}
-
 static void stage_exit_hint(int native)
 {
 	(void)native;
-	PosixSignalMarkChildExit();
-	wake_signal_wait();
+	atomic_store_explicit(&child_exit_hint, 1, memory_order_relaxed);
+	if (atomic_load_explicit(&caught_sigchld, memory_order_relaxed)) wake_signal_wait();
 }
 
 static void child_exit_notice(int native, siginfo_t *info, void *context)
@@ -118,7 +123,7 @@ static void child_exit_notice(int native, siginfo_t *info, void *context)
 
 void PosixSignalStageExit(pid_t parent)
 {
-	if (parent == getppid()) kill(parent, PosixSignalWakeNumber());
+	if (parent == getppid()) kill(parent, stage_exit_signal());
 }
 
 void PosixSignalChildComplete(void)
@@ -150,11 +155,17 @@ int PosixSignalInit(void)
 	 * can precede the host supervisor's SIGCHLD by an arbitrary interval. */
 	struct sigaction stage = {0};
 	stage.sa_handler = stage_exit_hint;
+	stage.sa_flags = SA_RESTART;
 	sigemptyset(&stage.sa_mask);
-	if (sigaction(PosixSignalWakeNumber(), &stage, NULL) < 0) return -1;
+	if (sigaction(stage_exit_signal(), &stage, NULL) < 0) return -1;
+	struct sigaction interrupt = {0};
+	interrupt.sa_handler = discard_signal;
+	sigemptyset(&interrupt.sa_mask);
+	if (sigaction(PosixSignalIoInterruptNumber(), &interrupt, NULL) < 0) return -1;
 	sigset_t wake;
 	sigemptyset(&wake);
-	sigaddset(&wake, PosixSignalWakeNumber());
+	sigaddset(&wake, stage_exit_signal());
+	sigaddset(&wake, PosixSignalIoInterruptNumber());
 	if (sigprocmask(SIG_UNBLOCK, &wake, NULL) < 0) return -1;
 	for (int sig = 1; sig < GUEST_NSIG; sig++)
 	{
@@ -211,12 +222,15 @@ static int32_t install(int signal, const guest_signal_action *action)
 				PosixObserveNativeExits();
 			}
 			host_action.sa_sigaction = child_exit_notice;
-			host_action.sa_flags |= SA_SIGINFO;
+			host_action.sa_flags |= SA_SIGINFO | SA_RESTART;
 		}
 		else host_action.sa_handler = notify;
 	}
 	else if (signal == GUEST_SIGPIPE || (signal == GUEST_SIGCHLD && action->handler == 1))
+	{
 		host_action.sa_handler = discard_signal;
+		host_action.sa_flags |= SA_RESTART;
+	}
 	else host_action.sa_handler = action->handler ? SIG_IGN : SIG_DFL;
 	if (action->flags & GUEST_SA_NOCLDSTOP) host_action.sa_flags |= SA_NOCLDSTOP;
 	if (sigaction(native, &host_action, NULL) < 0)
@@ -227,6 +241,8 @@ static int32_t install(int signal, const guest_signal_action *action)
 		return MapErrno();
 	}
 	if (action->handler <= 1) atomic_fetch_and_explicit(&pending, ~bit(signal), memory_order_relaxed);
+	if (signal == GUEST_SIGCHLD)
+		atomic_store_explicit(&caught_sigchld, action->handler > 1, memory_order_relaxed);
 	if (!drain_ignored && sigprocmask(SIG_UNBLOCK, &set, NULL) < 0) return MapErrno();
 	return 0;
 }
