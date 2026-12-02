@@ -33,26 +33,26 @@ RAM. main() refuses low relocation, and guest mapping uses FIXED_NOREPLACE.
 
 Build
 -----
-Requires CMake >= 3.13, the pTOS fork of libcmini, and GCC/binutils for the
+Requires CMake >= 3.13, pt/libc, and GCC/binutils for the
 selected target: x32-capable native GCC or arm-none-eabi-gcc for ARM.
-Set LIBCMINI to an absolute path. The startup and archive must match the
+Set PT_LIBC to an absolute path. The startup and archive must match the
 target architecture.
-The libcmini build changes its ignored .config; do not build different
-libcmini architectures concurrently in one checkout. Library outputs stay
+The pt/libc build changes its ignored .config; do not build different
+pt/libc architectures concurrently in one checkout. Library outputs stay
 in separate directories below build/.
 
-  LIBCMINI=/absolute/path/to/libcmini
-  mkdir -p build/ptos/libcmini
-  make -C "$LIBCMINI" BUILDDIR="$PWD/build/ptos/libcmini" \
+  PT_LIBC=/absolute/path/to/pt-libc
+  mkdir -p build/ptos/pt-libc
+  make -C "$PT_LIBC" BUILDDIR="$PWD/build/ptos/pt-libc" \
       CROSSPREFIX= ptos_x86_64_defconfig
-  make -C "$LIBCMINI" BUILDDIR="$PWD/build/ptos/libcmini" \
+  make -C "$PT_LIBC" BUILDDIR="$PWD/build/ptos/pt-libc" \
       CROSSPREFIX= ARCH_CFLAGS="-march=x86-64 -fno-pie -fno-stack-protector -fcf-protection=none -fno-unwind-tables -fno-asynchronous-unwind-tables" \
       -j4 dirs libs startups
   cmake -S . -B build/ptos/native \
       -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/ptos-x32.cmake" \
-      -DPTOS_LIBCMINI_ROOT="$LIBCMINI" \
-      -DPTOS_LIBCMINI_ARCHIVE="$PWD/build/ptos/libcmini/libcmini.a" \
-      -DPTOS_ELF_CRT0="$PWD/build/ptos/libcmini/objs/elfcrt0.o" \
+      -DPTOS_LIBCMINI_ROOT="$PT_LIBC" \
+      -DPTOS_LIBCMINI_ARCHIVE="$PWD/build/ptos/pt-libc/libc.a" \
+      -DPTOS_ELF_CRT0="$PWD/build/ptos/pt-libc/objs/elfcrt0.o" \
       -DCMAKE_BUILD_TYPE=Release
   cmake --build build/ptos/native -j4
   readelf -h -l build/ptos/native/host/ptos/paratos.prg
@@ -63,18 +63,18 @@ host compiler defaults to x86-64-v3: pTOS preserves x87/SSE, not AVX state.
 The library must also disable host stack-protector/TLS instrumentation.
 Use fresh build directories when changing compiler or ABI flags.
 
-For ARM, use a separate libcmini build and the ARM toolchain file:
+For ARM, use a separate pt/libc build and the ARM toolchain file:
 
-  mkdir -p build/ptos/arm-libcmini
-  make -C "$LIBCMINI" BUILDDIR="$PWD/build/ptos/arm-libcmini" \
+  mkdir -p build/ptos/arm-pt-libc
+  make -C "$PT_LIBC" BUILDDIR="$PWD/build/ptos/arm-pt-libc" \
       ptos_arm_defconfig
-  make -C "$LIBCMINI" BUILDDIR="$PWD/build/ptos/arm-libcmini" \
+  make -C "$PT_LIBC" BUILDDIR="$PWD/build/ptos/arm-pt-libc" \
       -j4 dirs libs startups
   cmake -S . -B build/ptos/arm-native \
       -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/ptos-arm.cmake" \
-      -DPTOS_LIBCMINI_ROOT="$LIBCMINI" \
-      -DPTOS_LIBCMINI_ARCHIVE="$PWD/build/ptos/arm-libcmini/libcmini.a" \
-      -DPTOS_ELF_CRT0="$PWD/build/ptos/arm-libcmini/objs/elfcrt0.o" \
+      -DPTOS_LIBCMINI_ROOT="$PT_LIBC" \
+      -DPTOS_LIBCMINI_ARCHIVE="$PWD/build/ptos/arm-pt-libc/libc.a" \
+      -DPTOS_ELF_CRT0="$PWD/build/ptos/arm-pt-libc/objs/elfcrt0.o" \
       -DCMAKE_BUILD_TYPE=Release
   cmake --build build/ptos/arm-native -j4
   arm-none-eabi-readelf -h -l build/ptos/arm-native/host/ptos/paratos.prg
@@ -143,7 +143,7 @@ priority queries/updates, nice/umask and Prusage.
 Native output structures are marshalled into the 68k ABI: the 48-byte
 native DTA becomes a 44-byte guest DTA, the 56-byte native XATTR becomes
 52 bytes, and disk information/resource usage use big-endian 32-bit values.
-On ARM and x32, ParaTOS implements guest Fsfirst/Fsnext with libcmini's
+On ARM and x32, ParaTOS implements guest Fsfirst/Fsnext with pt/libc's
 DOS search cursor. It opens a native directory in short-name mode and
 reads the DOS attributes, timestamp and size with each matching alias.
 Each guest basepage and DTA address owns its cursor. Switching DTAs or
@@ -251,7 +251,7 @@ continuation through a real 68k guest.
 Validation
 ----------
 The real-kernel tests build native Paratos and a native test launcher, plus
-ordinary 68k PRGs compiled against libcmini. They boot pTOS under QEMU,
+ordinary 68k PRGs compiled against pt/libc. They boot pTOS under QEMU,
 using a real FAT disk image and boot-drive PTOS.INI, and run 48 top-level
 launches per architecture:
 
@@ -294,14 +294,13 @@ From the Paratos checkout:
   sh tests/ptos/build_kernel_test.sh x32 /absolute/path/to/pTOS
 
 The kernel must include native Pexecve and ELF vector startup from pTOS #1065.
-Set PTOS_NATIVE_LIBCMINI_ROOT to
-the vector CRT checkout if the kernel submodule lacks libcmini PR #28.
-The same libcmini revision builds the native CRT and the guest fixtures.
+The kernel pins pt/libc for both the native CRT and the guest fixtures.
+Set PTOS_NATIVE_LIBCMINI_ROOT to override the source checkout for local testing.
 The guest fixture exercises the m68k Pexecve fallback through emulated Pexec.
 
 These commands select and build the kernel configuration, build guest and
-native libcmini archives in separate output directories, and run CTest.
-They change the kernel/libcmini ignored configurations: run architectures
+native pt/libc archives in separate output directories, and run CTest.
+They change the kernel and pt/libc ignored configurations: run architectures
 sequentially and finish testing one before selecting the next kernel.
 OVMF_DIR and QEMU_DATA_DIR override firmware locations when needed.
 
@@ -324,8 +323,8 @@ The input image is never modified. serial.log, disk.log, kernel.json and the
 adapted disk.img remain in host/ptos/m68k-disk-test for inspection.
 
 To use an already built kernel instead, configure the native Paratos build
-with PTOS_KERNEL_DIR and PTOS_GUEST_LIBCMINI_DIR (a m68k libcmini directory
-containing libcmini.a and objs/crt0.o). The native boot drivers use
+with PTOS_KERNEL_DIR and PTOS_GUEST_LIBCMINI_DIR (a m68k pt/libc directory
+containing libc.a and objs/crt0.o). The native boot drivers use
 PTOS_ELF_CRT0 and require a kernel with vector-based AUTO startup.
 Then build and run just the boot test:
 
@@ -386,13 +385,13 @@ boot; the separate ptos_kernel test covers the real kernel boundary.
 
 Optional compiled 68k CLI integration (m68k-atari-mintelf toolchain required):
 
-  make -C "$LIBCMINI" BUILDDIR="$PWD/build/ptos/guest-libcmini" \
+  make -C "$PT_LIBC" BUILDDIR="$PWD/build/ptos/guest-pt-libc" \
       mintelf_defconfig
-  make -C "$LIBCMINI" BUILDDIR="$PWD/build/ptos/guest-libcmini" \
+  make -C "$PT_LIBC" BUILDDIR="$PWD/build/ptos/guest-pt-libc" \
       ONLY_68K=y -j4 dirs libs startups
   m68k-atari-mintelf-gcc -std=c11 -m68000 -Os -nostdlib \
-      -I"$LIBCMINI/include" build/ptos/guest-libcmini/objs/crt0.o \
-      tests/ptos/cli.c build/ptos/guest-libcmini/libcmini.a -lgcc \
+      -I"$PT_LIBC/include" build/ptos/guest-pt-libc/objs/crt0.o \
+      tests/ptos/cli.c build/ptos/guest-pt-libc/libc.a -lgcc \
       -o build/ptos/cli.tos
   (cd build/tests/ptos && ./ptos_contract ../../ptos/cli.tos)
 

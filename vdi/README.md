@@ -98,5 +98,5 @@ sh tests/ptos/build_kernel_test.sh x32 /path/to/pTOS
 sh tests/ptos/build_kernel_test.sh arm /path/to/pTOS
 ```
 
-Run architectures sequentially: these scripts change ignored kernel/libcmini
+Run architectures sequentially: these scripts change ignored kernel and pt/libc
 configurations. The x32 script enables the VDI service and links its user client.

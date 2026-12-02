@@ -20,7 +20,7 @@ static long native_vdi(void)
 }
 #endif
 
-/* Run the native libcmini interfaces in the same directory as the guest. */
+/* Run the native pt/libc interfaces in the same directory as the guest. */
 static int native_search(void)
 {
 	_DTA a, b;
