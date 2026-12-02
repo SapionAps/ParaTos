@@ -1,5 +1,6 @@
 /* Native comparison process: Pterm preserves the low 16 result bits. */
 #include <dirent.h>
+#include <stdio.h>
 #include <string.h>
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
@@ -34,13 +35,21 @@ static int native_search(void)
 	Fsetdta(&a);
 	if (Fsnext() || !strcmp(first, a.dta_name) || Fsnext() != -49L) return 3;
 	Fsetdta(old);
-	DIR *dir = opendir("C:/FSCOMP");
+	if (Dsetpath("C:/FSCOMP")) return 4;
+	DIR *dir = opendir(".");
 	if (!dir) return 4;
 	for (int pass = 0; pass < 2; pass++) {
 		unsigned int found = 0;
 		struct dirent *entry;
 		while ((entry = readdir(dir))) {
-			if (!strcmp(entry->d_name, "A.TXT")) found |= 1;
+			if (!strcmp(entry->d_name, "A.TXT")) {
+				char bytes[7];
+				FILE *file = fopen(entry->d_name, "rb");
+				if (!file) return 7;
+				size_t n = fread(bytes, 1, sizeof(bytes), file);
+				if (fclose(file) || n != sizeof(bytes) || memcmp(bytes, "1234567", n)) return 8;
+				found |= 1;
+			}
 			if (!strcmp(entry->d_name, "B.TXT")) found |= 2;
 		}
 		if (found != 3) return 5;
