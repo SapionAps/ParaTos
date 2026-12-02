@@ -46,7 +46,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: 38a19694091f8f07636b1eacb17b92f97935df65
+          ref: c7748cf329b400c0f88cdb074f65bb6a8463e516
           submodules: recursive
       - name: Check out Paratos
         uses: actions/checkout@v4
