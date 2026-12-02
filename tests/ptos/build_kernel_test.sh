@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build both sides and run the real-kernel tests. Requires installed tools;
-# changes the ignored kernel/libcmini configurations, sequentially.
+# changes the ignored kernel and pt/libc configurations, sequentially.
 set -eu
 if [ "$#" -ne 2 ]; then
     echo "usage: $0 arm|x32 /path/to/pTOS" >&2
@@ -10,7 +10,7 @@ arch=$1
 kernel=$(cd "$2" && pwd)
 top=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 build=$top/build/ptos/kernel-$arch
-libcmini=$(cd "${PTOS_NATIVE_LIBCMINI_ROOT:-$kernel/lib/libcmini}" && pwd)
+pt_libc=$(cd "${PTOS_NATIVE_LIBCMINI_ROOT:-$kernel/lib/pt-libc}" && pwd)
 case $arch in
     arm)
         config=virt-arm-aspace
@@ -60,18 +60,18 @@ PY
 
 # Build pTOS's own m68k regression disk, with its existing CLI suites and
 # full TOS startup. The native minicrt0 used by other pTOS tests emits ELF.
-make -C "$libcmini" BUILDDIR="$build/guest-libcmini" CROSSPREFIX="$guest_prefix" mintelf_defconfig
-if [ -d "$build/guest-libcmini/objs" ]; then
-    make -C "$libcmini" BUILDDIR="$build/guest-libcmini" CROSSPREFIX="$guest_prefix" clean
+make -C "$pt_libc" BUILDDIR="$build/guest-pt-libc" CROSSPREFIX="$guest_prefix" mintelf_defconfig
+if [ -d "$build/guest-pt-libc/objs" ]; then
+    make -C "$pt_libc" BUILDDIR="$build/guest-pt-libc" CROSSPREFIX="$guest_prefix" clean
 fi
-make -C "$libcmini" BUILDDIR="$build/guest-libcmini" CROSSPREFIX="$guest_prefix" ONLY_68K=y -j4 dirs libs startups
+make -C "$pt_libc" BUILDDIR="$build/guest-pt-libc" CROSSPREFIX="$guest_prefix" ONLY_68K=y -j4 dirs libs startups
 make -C "$kernel" atari512_defconfig
 # The guest is an Atari PRG, but its filesystem calls run on the native
 # XFS FAT provider. Build the matching stock FAT/VFAT assertions and fixtures.
 configure_xfs guest
 make -C "$kernel" CROSS_COMPILE="$guest_prefix" \
     TEST_SUITES="cookie_values fseek_rewind open_unlink process_calls sysconf" \
-    TEST_STARTUP="$build/guest-libcmini/objs/crt0.o" -j4 test-hd
+    TEST_STARTUP="$build/guest-pt-libc/objs/crt0.o" -j4 test-hd
 cp "$kernel/test-hd.img" "$build/m68k-test-hd.img"
 
 make -C "$kernel" "${config}_defconfig"
@@ -87,20 +87,20 @@ case $arch in
     arm) libc_config=ptos_arm_defconfig ;;
     x32) libc_config=ptos_x86_64_defconfig ;;
 esac
-make -C "$libcmini" BUILDDIR="$build/libcmini" CROSSPREFIX="$prefix" "$libc_config"
-if [ -d "$build/libcmini/objs" ]; then
-    make -C "$libcmini" BUILDDIR="$build/libcmini" CROSSPREFIX="$prefix" clean
+make -C "$pt_libc" BUILDDIR="$build/pt-libc" CROSSPREFIX="$prefix" "$libc_config"
+if [ -d "$build/pt-libc/objs" ]; then
+    make -C "$pt_libc" BUILDDIR="$build/pt-libc" CROSSPREFIX="$prefix" clean
 fi
-make -C "$libcmini" BUILDDIR="$build/libcmini" CROSSPREFIX="$prefix" \
+make -C "$pt_libc" BUILDDIR="$build/pt-libc" CROSSPREFIX="$prefix" \
     ARCH_CFLAGS="$native_flags" -j4 dirs libs startups
 cmake -S "$top" -B "$build/native" \
     -DCMAKE_C_COMPILER="${prefix}gcc" -DCMAKE_ASM_COMPILER="${prefix}gcc" \
     -DPTOS_M68K_CC="$(command -v "${guest_prefix}gcc")" \
     -DCMAKE_TOOLCHAIN_FILE="$top/cmake/$toolchain" -DCMAKE_BUILD_TYPE=Release \
-    -DPTOS_LIBCMINI_ROOT="$libcmini" -DPTOS_LIBCMINI_ARCHIVE="$build/libcmini/libcmini.a" \
+    -DPTOS_LIBCMINI_ROOT="$pt_libc" -DPTOS_LIBCMINI_ARCHIVE="$build/pt-libc/libc.a" \
     -DPTOS_KERNEL_DIR="$kernel" \
-    -DPTOS_ELF_CRT0="$build/libcmini/objs/elfcrt0.o" \
-    -DPTOS_GUEST_LIBCMINI_DIR="$build/guest-libcmini" \
+    -DPTOS_ELF_CRT0="$build/pt-libc/objs/elfcrt0.o" \
+    -DPTOS_GUEST_LIBCMINI_DIR="$build/guest-pt-libc" \
     -DPTOS_M68K_TEST_DISK="$build/m68k-test-hd.img" \
     -DPTOS_VDI_LIBRARY="$vdi_library" \
     -DPTOS_OVMF_DIR="${OVMF_DIR:-/usr/share/OVMF}" \

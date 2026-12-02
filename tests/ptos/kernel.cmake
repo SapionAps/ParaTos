@@ -1,12 +1,12 @@
 # Optional integration with a separately built pTOS kernel. No kernel or
 # toolchain downloads, and no changes to the kernel checkout, during CTest.
-set(PTOS_GUEST_LIBCMINI_DIR "" CACHE PATH "Built m68k libcmini (libcmini.a and objs/crt0.o)")
+set(PTOS_GUEST_LIBCMINI_DIR "" CACHE PATH "Built m68k pt/libc (libc.a and objs/crt0.o)")
 set(PTOS_OVMF_DIR "/usr/share/OVMF" CACHE PATH "OVMF firmware directory for x32 tests")
 set(PTOS_QEMU_DATA_DIR "" CACHE PATH "Optional QEMU firmware/ROM search directory")
 set(PTOS_M68K_TEST_DISK "" CACHE FILEPATH "Optional pTOS m68k test-hd.img to run through Paratos")
-if(NOT EXISTS "${PTOS_GUEST_LIBCMINI_DIR}/libcmini.a" OR
+if(NOT EXISTS "${PTOS_GUEST_LIBCMINI_DIR}/libc.a" OR
 	NOT EXISTS "${PTOS_GUEST_LIBCMINI_DIR}/objs/crt0.o")
-	message(FATAL_ERROR "Set PTOS_GUEST_LIBCMINI_DIR to a built m68k libcmini; see host/ptos/README.txt")
+	message(FATAL_ERROR "Set PTOS_GUEST_LIBCMINI_DIR to a built m68k pt/libc; see host/ptos/README.txt")
 endif()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 find_program(PTOS_M68K_CC NAMES m68k-atari-mintelf-gcc m68k-unknown-ptos-prgelf-gcc)
@@ -86,11 +86,11 @@ foreach(fixture IN LISTS PTOS_FIXTURES)
 			-Wall -Wextra -Werror -nostdlib ${PTOS_M68K_LINK_FORMAT} -I${PTOS_LIBCMINI_ROOT}/include
 			${PTOS_GUEST_LIBCMINI_DIR}/objs/crt0.o
 			${PROJECT_SOURCE_DIR}/tests/ptos/${fixture}.c
-			${PTOS_GUEST_LIBCMINI_DIR}/libcmini.a -lgcc -o ${output}
+			${PTOS_GUEST_LIBCMINI_DIR}/libc.a -lgcc -o ${output}
 		DEPENDS ${PROJECT_SOURCE_DIR}/tests/ptos/${fixture}.c
 			${PROJECT_SOURCE_DIR}/tests/ptos/vdi_fixture.h
 			${PROJECT_SOURCE_DIR}/tests/ptos/mint_calls.h
-			${PTOS_GUEST_LIBCMINI_DIR}/objs/crt0.o ${PTOS_GUEST_LIBCMINI_DIR}/libcmini.a
+			${PTOS_GUEST_LIBCMINI_DIR}/objs/crt0.o ${PTOS_GUEST_LIBCMINI_DIR}/libc.a
 		VERBATIM)
 	list(APPEND PTOS_GUEST_OUTPUTS ${output})
 endforeach()

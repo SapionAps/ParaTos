@@ -5,7 +5,7 @@ if(NOT CMAKE_C_COMPILER)
 endif()
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 if(NOT PTOS_LIBCMINI_ROOT)
-	message(FATAL_ERROR "PTOS_LIBCMINI_ROOT must name a pTOS-capable libcmini checkout")
+	message(FATAL_ERROR "PTOS_LIBCMINI_ROOT must name a pTOS-capable pt/libc checkout")
 endif()
 execute_process(COMMAND ${CMAKE_C_COMPILER} -print-file-name=include
 	OUTPUT_VARIABLE GCC_BUILTIN_INCLUDE OUTPUT_STRIP_TRAILING_WHITESPACE)

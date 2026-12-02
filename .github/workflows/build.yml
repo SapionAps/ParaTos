@@ -46,14 +46,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: 5362c16f95ec9529a84fe4efdba30f4845405e64
+          ref: 38a19694091f8f07636b1eacb17b92f97935df65
           submodules: recursive
-      - name: Check out the native vector CRT
-        uses: actions/checkout@v4
-        with:
-          repository: kelihlodversson/libcmini
-          ref: e619bed2ae5860f3f2d245e99c344bd8a33f7fa4
-          path: native-libcmini
       - name: Check out Paratos
         uses: actions/checkout@v4
         with:
@@ -68,7 +62,6 @@ jobs:
       - name: Build and boot the kernel and emulator
         env:
           PTOS_USE_SDK: '1'
-          PTOS_NATIVE_LIBCMINI_ROOT: ${{ github.workspace }}/native-libcmini
         run: sh paratos/tests/ptos/build_kernel_test.sh '${{ matrix.arch }}' "$GITHUB_WORKSPACE"
       # The POSIX fixtures depend on MiNTLib's headers and startup code.
       - name: Set up MiNT ELF for the POSIX syscall suite

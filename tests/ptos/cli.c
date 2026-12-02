@@ -1,4 +1,4 @@
-/* A real 68k CLI program; link with libcmini for the integration check in
+/* A real 68k CLI program; link with pt/libc for the integration check in
  * host/ptos/README.txt. No Paratos-specific guest API is used. */
 #include <stdio.h>
 #include <stdlib.h>
