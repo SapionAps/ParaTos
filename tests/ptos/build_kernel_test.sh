@@ -36,22 +36,9 @@ if [ "${PTOS_USE_SDK:-0}" = 1 ]; then
 fi
 native_flags="$native_flags -fno-pie -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables"
 
-# Build pTOS's own m68k regression disk, with its existing CLI suites and
-# full TOS startup. The native minicrt0 used by other pTOS tests emits ELF.
-make -C "$libcmini" BUILDDIR="$build/guest-libcmini" CROSSPREFIX="$guest_prefix" mintelf_defconfig
-if [ -d "$build/guest-libcmini/objs" ]; then
-    make -C "$libcmini" BUILDDIR="$build/guest-libcmini" CROSSPREFIX="$guest_prefix" clean
-fi
-make -C "$libcmini" BUILDDIR="$build/guest-libcmini" CROSSPREFIX="$guest_prefix" ONLY_68K=y -j4 dirs libs startups
-make -C "$kernel" atari512_defconfig
-make -C "$kernel" CROSS_COMPILE="$guest_prefix" \
-    TEST_SUITES="cookie_values fseek_rewind open_unlink process_calls sysconf" \
-    TEST_STARTUP="$build/guest-libcmini/objs/crt0.o" -j4 test-hd
-cp "$kernel/test-hd.img" "$build/m68k-test-hd.img"
-
-make -C "$kernel" "${config}_defconfig"
-(cd "$kernel"
- CONFIG_= python3 - "$arch" <<'PY'
+configure_xfs() (
+ cd "$kernel"
+ CONFIG_= python3 - "$1" <<'PY'
 import sys
 
 import kconfiglib
@@ -63,11 +50,32 @@ if sys.argv[1] == "x32":
     config.syms["CONF_WITH_MMAP"].set_value(2)
     config.syms["CONF_WITH_X32_VDI"].set_value(2)
     config.syms["CONF_WITH_X86_64_MEMTEST"].set_value(0)
-for symbol in ("CONF_WITH_FPIPE", "CONF_WITH_FPOLL_TIME64", "CONF_WITH_SIGNALS"):
-    assert config.syms[symbol].tri_value == 2, symbol
+assert config.syms["CONF_WITH_XFS"].tri_value == 2
+if sys.argv[1] != "guest":
+    for symbol in ("CONF_WITH_FPIPE", "CONF_WITH_FPOLL_TIME64", "CONF_WITH_SIGNALS"):
+        assert config.syms[symbol].tri_value == 2, symbol
 config.write_config()
 PY
 )
+
+# Build pTOS's own m68k regression disk, with its existing CLI suites and
+# full TOS startup. The native minicrt0 used by other pTOS tests emits ELF.
+make -C "$libcmini" BUILDDIR="$build/guest-libcmini" CROSSPREFIX="$guest_prefix" mintelf_defconfig
+if [ -d "$build/guest-libcmini/objs" ]; then
+    make -C "$libcmini" BUILDDIR="$build/guest-libcmini" CROSSPREFIX="$guest_prefix" clean
+fi
+make -C "$libcmini" BUILDDIR="$build/guest-libcmini" CROSSPREFIX="$guest_prefix" ONLY_68K=y -j4 dirs libs startups
+make -C "$kernel" atari512_defconfig
+# The guest is an Atari PRG, but its filesystem calls run on the native
+# XFS FAT provider. Build the matching stock FAT/VFAT assertions and fixtures.
+configure_xfs guest
+make -C "$kernel" CROSS_COMPILE="$guest_prefix" \
+    TEST_SUITES="cookie_values fseek_rewind open_unlink process_calls sysconf" \
+    TEST_STARTUP="$build/guest-libcmini/objs/crt0.o" -j4 test-hd
+cp "$kernel/test-hd.img" "$build/m68k-test-hd.img"
+
+make -C "$kernel" "${config}_defconfig"
+configure_xfs "$arch"
 make -C "$kernel" CROSS_COMPILE="$prefix" -j4
 vdi_library=
 if [ "$arch" = x32 ]; then

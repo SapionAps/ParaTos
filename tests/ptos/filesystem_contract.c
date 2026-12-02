@@ -144,6 +144,7 @@ int filesystem_test_native(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intp
 	case GEMDOS_OP_FLINK:
 	case GEMDOS_OP_FSYMLINK:
 	case GEMDOS_OP_FREADLINK:
+	case GEMDOS_OP_FSYNC:
 	case GEMDOS_OP_SSYNC: break;
 	case GEMDOS_OP_DOPENDIR:
 		assert(!strcmp((char *)a, "C:\\SEARCH") && b == 0);
@@ -305,6 +306,12 @@ void test_filesystem(void)
 	m68k_write_memory_16(sp + 2, 1); m68k_write_memory_16(sp + 4, 2);
 	assert(invoke(sp, GEMDOS_OP_DLOCK) == PTOS_ENOSYS && arguments[0] == 1 && arguments[1] == 2);
 	assert(invoke(sp, GEMDOS_OP_SSYNC) == PTOS_ENOSYS);
+	m68k_write_memory_16(sp + 2, (uint16_t)-4);
+	error = -10; /* native write fault */
+	assert(invoke(sp, GEMDOS_OP_FSYNC) == error && arguments[0] == -4);
+	error = 0;
+	assert(invoke(sp, GEMDOS_OP_FSYNC) == 0 && arguments[0] == -4);
+	error = PTOS_ENOSYS;
 	const uint16_t process_calls[] = {GEMDOS_OP_PGETEUID, GEMDOS_OP_PGETEGID,
 		GEMDOS_OP_PGETAUID, GEMDOS_OP_PSETAUID, GEMDOS_OP_PGETPRIORITY,
 		GEMDOS_OP_PSETPRIORITY, GEMDOS_OP_PNICE, GEMDOS_OP_PUMASK};

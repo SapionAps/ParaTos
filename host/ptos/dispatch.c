@@ -237,11 +237,7 @@ void dispatch_gemdos_trap(void)
 		free(buffer);
 		break;
 	}
-	case GEMDOS_OP_FSYNC: {
-		int32_t handle = ptos_file_handle((int16_t)word(sp, 2));
-		r = handle == PTOS_EIHNDL ? handle : ptos_call(fn, handle, 0, 0, 0);
-		break;
-	}
+	case GEMDOS_OP_FSYNC: r = ptos_call(fn, (int16_t)word(sp, 2), 0, 0, 0); break;
 	case GEMDOS_OP_FSEEK: {
 		int32_t handle = ptos_file_handle(word(sp, 6));
 		r = handle == PTOS_EIHNDL ? handle : ptos_call(fn, (int32_t)lng(sp, 2), handle, word(sp, 8), 0); break;
@@ -273,6 +269,14 @@ void dispatch_gemdos_trap(void)
 			fn == GEMDOS_OP_DXREADDIR ? lng(sp, 16) : 0); break;
 	case GEMDOS_OP_FXATTR: r = ptos_xattr(word(sp, 2), (const char *)path(lng(sp, 4), p1), lng(sp, 8)); break;
 	case GEMDOS_OP_DPATHCONF: r = ptos_call(fn, path(lng(sp, 2), p1), (int16_t)word(sp, 6), 0, 0); break;
+	case GEMDOS_OP_DREADLABEL: {
+		int16_t size = word(sp, 10);
+		char scratch;
+		void *buffer = size > 0 ? ptos_guest_buffer(lng(sp, 6), size) : &scratch;
+		r = ptos_call(fn, path(lng(sp, 2), p1), (intptr_t)buffer, size, 0); break;
+	}
+	case GEMDOS_OP_DWRITELABEL:
+		r = ptos_call(fn, path(lng(sp, 2), p1), (intptr_t)ptos_guest_string(lng(sp, 6), 1024), 0, 0); break;
 	case GEMDOS_OP_FCHMOD: r = ptos_call(fn, path(lng(sp, 2), p1), word(sp, 6), 0, 0); break;
 	case GEMDOS_OP_FCHOWN: r = ptos_call(fn, path(lng(sp, 2), p1), (int16_t)word(sp, 6), (int16_t)word(sp, 8), 0); break;
 	case GEMDOS_OP_DLOCK: r = ptos_call(fn, (int16_t)word(sp, 2), (int16_t)word(sp, 4), 0, 0); break;
