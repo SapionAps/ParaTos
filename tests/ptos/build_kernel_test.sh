@@ -8,6 +8,12 @@ if [ "$#" -ne 2 ]; then
 fi
 arch=$1
 kernel=$(cd "$2" && pwd)
+# Current native kernels and the classic Atari guest disk have different build profiles.
+guest_source=${PTOS_GUEST_SOURCE:-$kernel}
+if [ ! -f "$guest_source/configs/atari512_defconfig" ]; then
+    echo "Set PTOS_GUEST_SOURCE to the pTOS last-non-mmu checkout for the classic PRG disk" >&2
+    exit 1
+fi
 top=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 build=$top/build/ptos/kernel-$arch
 pt_libc=$(cd "${PTOS_NATIVE_LIBCMINI_ROOT:-$kernel/lib/pt-libc}" && pwd)
@@ -37,7 +43,7 @@ fi
 native_flags="$native_flags -fno-pie -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables"
 
 configure_xfs() (
- cd "$kernel"
+ cd "$2"
  CONFIG_= python3 - "$1" <<'PY'
 import sys
 
@@ -65,17 +71,17 @@ if [ -d "$build/guest-pt-libc/objs" ]; then
     make -C "$pt_libc" BUILDDIR="$build/guest-pt-libc" CROSSPREFIX="$guest_prefix" clean
 fi
 make -C "$pt_libc" BUILDDIR="$build/guest-pt-libc" CROSSPREFIX="$guest_prefix" ONLY_68K=y -j4 dirs libs startups
-make -C "$kernel" atari512_defconfig
+make -C "$guest_source" atari512_defconfig
 # The guest is an Atari PRG, but its filesystem calls run on the native
 # XFS FAT provider. Build the matching stock FAT/VFAT assertions and fixtures.
-configure_xfs guest
-make -C "$kernel" CROSS_COMPILE="$guest_prefix" \
+configure_xfs guest "$guest_source"
+make -C "$guest_source" CROSS_COMPILE="$guest_prefix" \
     TEST_SUITES="cookie_values fseek_rewind open_unlink process_calls sysconf" \
     TEST_STARTUP="$build/guest-pt-libc/objs/crt0.o" -j4 test-hd
-cp "$kernel/test-hd.img" "$build/m68k-test-hd.img"
+cp "$guest_source/test-hd.img" "$build/m68k-test-hd.img"
 
 make -C "$kernel" "${config}_defconfig"
-configure_xfs "$arch"
+configure_xfs "$arch" "$kernel"
 make -C "$kernel" CROSS_COMPILE="$prefix" -j4
 vdi_library=
 if [ "$arch" = x32 ]; then
