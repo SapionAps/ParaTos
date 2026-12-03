@@ -107,9 +107,24 @@ stays writable. The stack is separately writable.
 Arguments use the original binfmt vectors when supplied. Loader errors after
 ELF startup terminate the interpreter process with a diagnostic.
 
-This target uses the static pt/libc ELF startup. The native boot fixture
-maps two TEXT pages starting at file offset 28, relocates a longword spanning
-both pages and runs a subroutine that writes to DATA on its own page.
-LD.SO/libcmpt startup, historical Mshrink/Mfree and staged Pexec semantics,
-accessory entry and qualification of the release images are pending. Track
-these gates in [pTOS #1104](https://github.com/kelihlodversson/pTOS/issues/1104).
+OrthoTOS registers the GEMDOS fallback with `Psetunimpl` before entering
+the guest. It handles these historical `Pexec` modes:
+
+| Modes | Operation | Ownership and result |
+| --- | --- | --- |
+| 0, 100, 200 | Launch by path through native `Pexecve` using the ParaTOS option codec. | Wait for the exit word, return the child PID, or replace the current image. |
+| 3 | Load and relocate a PRG. | The caller owns the returned basepage and environment. |
+| 5, 7 | Allocate a TPA and environment. | Mode 7 records the supplied flags. A loader can fill the basepage and its TEXT. |
+| 4, 104 | Start a distinct child sharing the address space. | The caller keeps both blocks and can free them after the child exits. Mode 4 waits and 104 returns the PID. |
+| 6, 106 | Start a child with a private snapshot. | Successful publication consumes both source blocks. Mode 6 waits and 106 returns the PID. These modes require kernel private-clone support. |
+
+The native boot test runs all ten modes from actual PRGs, including the
+MiNTLib `tfork` entry convention, live-child reclamation checks, and
+`Mshrink` after switching to a guest stack. It also checks the child entry
+registers, a relocation across two pages, writable DATA on the last TEXT
+page, and PID preservation on replacement. Companion CI runs the fixture
+on standard and fastcall virt-m68k kernels.
+
+This target currently uses static pt/libc ELF startup. Runtime-linker and
+libcmpt integration, accessory entry and release-image qualification are
+tracked in [pTOS #1104](https://github.com/kelihlodversson/pTOS/issues/1104).

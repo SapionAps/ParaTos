@@ -12,6 +12,7 @@ int prg_decode(const unsigned char h[PRG_HEADER_SIZE], struct prg_image *image)
 	image->data = be32(h + 6);
 	image->bss = be32(h + 10);
 	image->symbols = be32(h + 14);
+	image->flags = be32(h + 22);
 	image->absolute = h[26] || h[27];
 	if (image->text < 2 || image->text > INT32_MAX - PRG_HEADER_SIZE ||
 		image->data > INT32_MAX - PRG_HEADER_SIZE - image->text ||

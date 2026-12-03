@@ -224,3 +224,82 @@ int32_t guest_decode_options(int argc, char **argv, char tail[128], char **envir
 	free(raw);
 	return TOS_EINVAL;
 }
+
+#define PTOS_VECTOR_MAX 1024
+#define PTOS_VECTOR_BYTES 65536u
+
+static int prg_vectors_fit(char **argv, char **envp)
+{
+	size_t entries = 0, bytes = 2 * sizeof(uint32_t);
+	char **vectors[] = {argv, envp};
+	for (size_t i = 0; i < sizeof(vectors) / sizeof(*vectors); i++)
+		for (char **entry = vectors[i]; *entry; entry++)
+		{
+			entries++;
+			bytes += sizeof(uint32_t) + strlen(*entry) + 1;
+		}
+	return entries <= PTOS_VECTOR_MAX && bytes <= PTOS_VECTOR_BYTES;
+}
+
+static int32_t exec_prg(uint16_t mode, const char *interpreter, const char *path,
+	const guest_launch_args *args, guest_exec_fn execute)
+{
+	char *empty_env[] = {NULL};
+	char **envp = args->environment ? empty_env : args->envp;
+	char **options;
+	int32_t result = guest_encode_options(interpreter, path, args, &options);
+	if (result < 0) return result;
+	if (prg_vectors_fit(options, envp))
+	{
+		result = execute(mode, interpreter, options, envp);
+		free(options);
+		return result;
+	}
+	free(options);
+
+	/* Carry the complete guest block as one Base64 option. It fits within
+	 * the native byte budget even when the guest uses every vector slot. */
+	guest_launch_args compact = {
+		.environment = args->environment, .environment_size = args->environment_size
+	};
+	memcpy(compact.tail, args->tail, sizeof(compact.tail));
+	char *environment = NULL;
+	if (!compact.environment)
+	{
+		environment = guest_build_environment(args->argc, args->argv, args->argv[0],
+			args->envp, 32766u, &compact.environment_size);
+		if (!environment) return TOS_EBADARG;
+		compact.environment = environment;
+	}
+	result = guest_encode_options(interpreter, path, &compact, &options);
+	free(environment);
+	if (result < 0) return result;
+	result = execute(mode, interpreter, options, empty_env);
+	free(options);
+	return result;
+}
+
+int32_t guest_exec_path(uint16_t mode, const char *interpreter, const char *filename,
+	const char command[128], const char *environment, size_t env_size, int explicit_env,
+	int32_t (*is_prg)(const char *), guest_exec_fn execute)
+{
+	guest_launch_args args;
+	int32_t result = guest_capture_launch(filename, command, environment, env_size, explicit_env, &args);
+	if (result < 0) return result;
+	/* Native Pexecve uses ILP32 slots and a bounded vector copy. */
+	size_t count = (size_t)args.envc + args.argc;
+	size_t path_size = args.argv_offset ? 0 : strlen(filename) + 1;
+	if (count > PTOS_VECTOR_MAX ||
+		(count + 2) * 4 + env_size + path_size + sizeof(args.tail) > PTOS_VECTOR_BYTES)
+	{
+		free(args.envp);
+		return TOS_EBADARG;
+	}
+	result = is_prg(filename);
+	if (!result)
+		result = execute(mode, filename, args.argv, args.envp);
+	else if (result > 0)
+		result = exec_prg(mode, interpreter, filename, &args, execute);
+	free(args.envp);
+	return result;
+}

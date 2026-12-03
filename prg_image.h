@@ -4,7 +4,7 @@
 enum { PRG_HEADER_SIZE = 28, PRG_BAD_FORMAT = -66 };
 
 struct prg_image {
-	uint32_t text, data, bss, symbols;
+	uint32_t text, data, bss, symbols, flags;
 	int absolute;
 };
 

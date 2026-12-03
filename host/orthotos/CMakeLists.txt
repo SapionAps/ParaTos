@@ -6,8 +6,8 @@ foreach(file "${PTOS_KERNEL_DIR}/include/mman.h" "${PTOS_KERNEL_DIR}/lib/ldso/la
 		message(FATAL_ERROR "Missing native pTOS build input: ${file}")
 	endif()
 endforeach()
-add_executable(orthotos main.c entry.S ${PROJECT_SOURCE_DIR}/prg_image.c
-	${PROJECT_SOURCE_DIR}/guest_launch.c "${PTOS_LIBC_BUILD_DIR}/objs/elfcrt0.o")
+add_executable(orthotos main.c image.c pexec.c entry.S ${PROJECT_SOURCE_DIR}/prg_image.c
+	${PROJECT_SOURCE_DIR}/guest_launch.c ${PROJECT_SOURCE_DIR}/guest_launch_options.c "${PTOS_LIBC_BUILD_DIR}/objs/elfcrt0.o")
 target_compile_features(orthotos PRIVATE c_std_11)
 target_include_directories(orthotos PRIVATE "${PROJECT_SOURCE_DIR}" "${PTOS_KERNEL_DIR}/lib/ldso"
 	"${PTOS_KERNEL_DIR}/lib/pt-libc/include")

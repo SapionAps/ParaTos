@@ -42,6 +42,17 @@ text:
 	tst.l (%a1)
 	bne failed
 	move.l #1,(%a1)
+	lea raw_tail(%pc),%a1
+	move.b #'?',126(%a1)
+	clr.l -(%sp)
+	move.l %a1,-(%sp)
+	pea staged_path(%pc)
+	clr.w -(%sp)
+	move.w #0x4b,-(%sp)
+	trap #1
+	lea 16(%sp),%sp
+	cmp.l #0x1234,%d0
+	bne failed
 	move.l message_ptr(%pc),-(%sp)
 	bra print
 failed:
@@ -80,6 +91,9 @@ success:
 failure:
 	.asciz "OrthoTOS native PRG entry and relocation: FAIL\r\n"
 	.space 8192-(.-text)
+staged_path: .asciz "C:\\STAGED.PRG"
+	.even
+raw_tail: .space 128
 mixed_code:
 	addq.l #1,(%a1)
 	rts
