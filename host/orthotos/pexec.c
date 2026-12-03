@@ -34,7 +34,7 @@ long ortho_set_interpreter(const char *path)
 	char *directory = cwd + (*cwd == '/' || *cwd == '\\');
 	int n = snprintf(interpreter, sizeof(interpreter), "%c:\\%s%s%s", 'A'+drive,
 		directory, *directory ? "\\" : "", path);
-	if (n < 0 || (size_t)n >= sizeof(interpreter)) return TOS_ERANGE;
+	if (n < 0 || (size_t)n >= sizeof(interpreter)) return TOS_EBADARG;
 	for (char *p = interpreter; *p; ++p) if (*p == '/') *p = '\\';
 	return 0;
 }
@@ -166,7 +166,7 @@ static long string_bytes(const char *s, size_t limit, int environment)
 			zero = !s[used];
 		}
 	}
-	return TOS_ERANGE;
+	return TOS_EBADARG;
 }
 
 struct __attribute__((packed, aligned(2))) trap_args {

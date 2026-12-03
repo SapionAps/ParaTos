@@ -58,7 +58,7 @@ int main(int argc, char **argv, char **envp)
 		int extended = options || tail[0] == 127;
 		environment = guest_build_environment(extended ? count : 0, guest, guest[0],
 			envp, ORTHO_ENV_MAX, &bytes);
-		if (!environment) { rc = TOS_ERANGE; goto failed; }
+		if (!environment) { rc = TOS_EBADARG; goto failed; }
 	}
 	BASEPAGE *bp;
 	rc = ortho_image(path, 0, 1, _base->p_parent, tail, environment, bytes, &bp);
