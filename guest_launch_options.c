@@ -297,11 +297,11 @@ int32_t guest_exec_path(uint16_t mode, const char *interpreter, const char *file
 	}
 	result = is_prg(filename);
 	if (!result) {
-		/* An ELF target needs a complete vector for an extended tail. */
-		if ((unsigned char)command[0] == 127 && !args.argv_offset) result = TOS_EPLFMT;
+		/* An explicitly supplied extended environment must carry its own ARGV.
+		 * With an inherited environment ParaTOS can still parse the current tail. */
+		if (explicit_env && (unsigned char)command[0] == 127 && !args.argv_offset) result = TOS_EPLFMT;
 		else result = execute(mode, filename, args.argv, args.envp);
-	}
-	else if (result > 0)
+	} else if (result > 0)
 		result = exec_prg(mode, interpreter, filename, &args, execute);
 	free(args.envp);
 	return result;
