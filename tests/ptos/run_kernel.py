@@ -51,7 +51,10 @@ def run(args):
     def enabled(name):
         return re.search(r"^#define\s+" + name + r"\s+1\s*$", config, re.M) is not None
 
-    for name in ("CONF_WITH_MMAP", "CONF_WITH_ELF_LOADER", "CONF_WITH_BINFMT", "CONF_EXTERNAL_CLI"):
+    # Older kernels have a separate switch for booting the shell from disk.
+    shell_option = ("CONF_EXTERNAL_CLI" if re.search(r"^#define\s+CONF_EXTERNAL_CLI\b", config, re.M)
+                    else "CONF_WITH_CLI")
+    for name in ("CONF_WITH_MMAP", "CONF_WITH_ELF_LOADER", "CONF_WITH_BINFMT", shell_option):
         if not enabled(name):
             raise ValueError("The prepared kernel must enable " + name)
     machine = "MACHINE_VIRT_ARM" if args.arch == "arm" else "MACHINE_PC_X86_64"
