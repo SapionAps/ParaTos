@@ -1,7 +1,7 @@
 /* A classic PRG, including a real relocation at 'message_ptr'. */
 	.section .text
 	.word 0x601a
-	.long end_text - text,0,0,0,0,0
+	.long end_text - text,4,4,0,0,0
 	.word 0
 text:
 	cmpa.l #0,%a0
@@ -20,6 +20,14 @@ text:
 	bsr map_page
 	cmp.l #-40,%d0
 	bne failed
+	move.l 4(%sp),%a0
+	move.l 16(%a0),%a1
+	cmp.l #0x51525354,(%a1)
+	bne failed
+	move.l 24(%a0),%a1
+	tst.l (%a1)
+	bne failed
+	move.l #1,(%a1)
 	move.l message_ptr(%pc),-(%sp)
 	bra print
 failed:
@@ -41,13 +49,16 @@ map_page:
 	trap #1
 	lea 26(%sp),%sp
 	rts
+| This longword crosses two independently faulted file pages.
+	.space 4094-(.-text)
 message_ptr:
 	.long success-text
 success:
 	.asciz "OrthoTOS native PRG entry and relocation: PASS\r\n"
 failure:
 	.asciz "OrthoTOS native PRG entry and relocation: FAIL\r\n"
-	.even
+	.space 8192-(.-text)
 end_text:
+	.long 0x51525354
 	.long message_ptr-text
 	.byte 0
