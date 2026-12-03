@@ -3,6 +3,7 @@
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 #include <mint/basepage.h>
+#include "../../tos_errors.h"
 #define STR_(n) #n
 #define STR(n) STR_(n)
 #define CHECK(expr) do { if (!(expr)) { Cconws("OrthoTOS Pexec FAIL line " STR(__LINE__) "\r\n"); Pterm(1); } } while (0)
@@ -113,11 +114,24 @@ void staged_test(BASEPAGE *bp)
 	CHECK(Pexec(6, 0, invalid, 0) < 0);
 	CHECK(Mfree(invalid->p_env) == 0 && Mfree(invalid) == 0);
 	CHECK(Pexec(200, "C:\\ABSENT.PRG", tail, env) < 0);
-	BASEPAGE *shared = (BASEPAGE *)Pexec(5, 0, tail, env);
-	CHECK((long)shared > 0);
-	shared->p_tbase = (char *)tfork_entry;
-	CHECK(Pexec(4, 0, shared, 0) == 0x152 && seen == shared);
-	CHECK(Mfree(shared->p_env) == 0 && Mfree(shared) == 0);
+	for (int create = 5; create <= 7; create += 2) {
+		BASEPAGE *shared = (BASEPAGE *)Pexec(create, 0, tail, env);
+		CHECK((long)shared > 0);
+		CHECK(Pexec(4, 0, shared, 0) == TOS_EIMBA);
+		CHECK(Pexec(104, 0, shared, 0) == TOS_EIMBA);
+		shared->p_tbase = (char *)0x80000000UL;
+		CHECK(Pexec(104, 0, shared, 0) == TOS_EIMBA);
+		seen = 0;
+		shared->p_tbase = (char *)tfork_entry;
+		if (create == 5) {
+			CHECK(Pexec(4, 0, shared, 0) == 0x152);
+		} else {
+			long child = Pexec(104, 0, shared, 0);
+			CHECK(child > 0 && (Pwaitpid(child, 0, 0) & 255) == 0x52);
+		}
+		CHECK(seen == shared);
+		CHECK(Mfree(shared->p_env) == 0 && Mfree(shared) == 0);
+	}
 	CHECK(Pexec(0x8005, 0, tail, env) == -32);
 	stage(5, 4);
 	stage(7, 104);

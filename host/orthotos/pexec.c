@@ -90,7 +90,10 @@ static long go(BASEPAGE *parent, BASEPAGE *bp, int consume, int async)
 	if (in_tpa) {
 		if (bp->p_tlen < 0 || (uint32_t)bp->p_tlen > end - entry ||
 			(bp->p_tlen && Maccess((void *)entry, bp->p_tlen, 1))) return TOS_EIMBA;
-	} else if (!stage->manual || consume || bp->p_tlen) return TOS_EIMBA;
+	} else if (!stage->manual || consume || bp->p_tlen ||
+		entry < PTOS_MMAP_FIXED_MIN || Maccess((void *)entry, sizeof(uint16_t), 1)) {
+		return TOS_EIMBA;
+	}
 	char *original_top = bp->p_hitpa;
 	uintptr_t top = (uintptr_t)original_top;
 	if (top > end) top = end;
