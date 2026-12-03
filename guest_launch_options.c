@@ -296,8 +296,11 @@ int32_t guest_exec_path(uint16_t mode, const char *interpreter, const char *file
 		return TOS_EBADARG;
 	}
 	result = is_prg(filename);
-	if (!result)
-		result = execute(mode, filename, args.argv, args.envp);
+	if (!result) {
+		/* An ELF target needs a complete vector for an extended tail. */
+		if ((unsigned char)command[0] == 127 && !args.argv_offset) result = TOS_EPLFMT;
+		else result = execute(mode, filename, args.argv, args.envp);
+	}
 	else if (result > 0)
 		result = exec_prg(mode, interpreter, filename, &args, execute);
 	free(args.envp);

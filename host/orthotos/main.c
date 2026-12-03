@@ -42,7 +42,8 @@ int main(int argc, char **argv, char **envp)
 	size_t bytes = 0;
 	long rc = ortho_set_interpreter(redirected ? argv[0] : executable);
 	if (rc < 0) goto failed;
-	if (!redirected && !strcmp(path, "--guest-prg")) {
+	int options = !redirected && !strcmp(path, "--guest-prg");
+	if (options) {
 		rc = guest_decode_options(argc, argv, tail, &environment, ORTHO_ENV_MAX, &bytes);
 		if (rc < 0) goto failed;
 		guest = argv + rc;
@@ -50,10 +51,13 @@ int main(int argc, char **argv, char **envp)
 		path = argv[2];
 	} else {
 		guest_command_tail(tail, count ? count - 1 : 0, count ? guest + 1 : guest);
-		if (count) tail[0] = 127;
+		/* Classic startup already supplies an empty argv[0]. */
+		if (count && *guest[0]) tail[0] = 127;
 	}
 	if (!environment) {
-		environment = guest_build_environment(count, guest, guest[0], envp, ORTHO_ENV_MAX, &bytes);
+		int extended = options || tail[0] == 127;
+		environment = guest_build_environment(extended ? count : 0, guest, guest[0],
+			envp, ORTHO_ENV_MAX, &bytes);
 		if (!environment) { rc = TOS_ERANGE; goto failed; }
 	}
 	BASEPAGE *bp;
