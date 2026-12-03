@@ -100,13 +100,16 @@ interpreter=/BIN/ORTHOTOS.TOS
 The interpreter reserves the page at 0x6000, places the basepage at 0x6f00
 and enters TEXT at 0x7000 with the basepage at 4(SP) and A0 clear. Image
 pages are private. It reads a final partial file page into zero-filled
-memory, applies relocations, seals TEXT RX and keeps the stack writable.
+memory and applies relocations. Complete TEXT pages are write-protected.
+If TEXT ends on a page that also contains DATA or BSS, that page is
+published with the native m68k `Mprot(PROT_M68K_TEXTDATA)` selector and
+stays writable. The stack is separately writable.
 Arguments use the original binfmt vectors when supplied. Loader errors after
 ELF startup terminate the interpreter process with a diagnostic.
 
-This first-stage target uses the static pt/libc ELF startup. The boot fixture
-covers a sub-page relocatable application. Whole file pages request a mapping
-at offset 28, which needs pTOS #1103. TEXT sharing a page with mutable DATA or
-BSS is rejected. LD.SO/libcmpt startup, historical Mshrink/Mfree and staged
-Pexec semantics, accessory entry and release packaging are pending. Track
+This target uses the static pt/libc ELF startup. The native boot fixture
+maps two TEXT pages starting at file offset 28, relocates a longword spanning
+both pages and runs a subroutine that writes to DATA on its own page.
+LD.SO/libcmpt startup, historical Mshrink/Mfree and staged Pexec semantics,
+accessory entry and qualification of the release images are pending. Track
 these gates in [pTOS #1104](https://github.com/kelihlodversson/pTOS/issues/1104).

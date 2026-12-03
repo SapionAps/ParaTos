@@ -52,8 +52,9 @@ static long load(int fd, BASEPAGE *bp)
 	if (image_size > INT32_MAX - TEXT - STACK_SIZE - PAGE) return PRG_BAD_FORMAT;
 	uint32_t high = TEXT + ((image_size + PAGE - 1) & ~(PAGE - 1)) + STACK_SIZE;
 	uint32_t file_pages = initialized & ~(PAGE - 1);
-	/* A single page containing both code and mutable data would require WX. */
-	if ((image.text & (PAGE - 1)) && (image.data || image.bss)) return -307;
+	uint32_t code_bytes = image.text;
+	int mixed = (image.text & (PAGE - 1)) && (image.data || image.bss);
+	if (mixed) code_bytes &= ~(PAGE - 1);
 	long end = Fseek(0L, fd, 2);
 	uint32_t reloc = PRG_HEADER_SIZE + initialized + image.symbols;
 	if (end < 0) return end;
@@ -80,8 +81,14 @@ static long load(int fd, BASEPAGE *bp)
 		rc = prg_relocate((unsigned char *)TEXT, initialized, TEXT, fd, read_exact);
 		if (rc < 0) return rc;
 	}
-	rc = trap_1_wlll(GEMDOS_MPROT, TEXT, image.text, PROT_READ | PROT_EXEC);
-	if (rc < 0) return rc;
+	if (code_bytes) {
+		rc = trap_1_wlll(GEMDOS_MPROT, TEXT, code_bytes, PROT_READ | PROT_EXEC);
+		if (rc < 0) return rc;
+	}
+	if (mixed) {
+		rc = trap_1_wlll(GEMDOS_MPROT, TEXT + code_bytes, PAGE, PROT_M68K_TEXTDATA);
+		if (rc < 0) return rc;
+	}
 	bp->p_lowtpa = (char *)bp;
 	bp->p_hitpa = (char *)high;
 	bp->p_tbase = (char *)TEXT;

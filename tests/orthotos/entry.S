@@ -20,9 +20,23 @@ text:
 	bsr map_page
 	cmp.l #-40,%d0
 	bne failed
+	| The explicit mixed-page selector doesn't change ordinary W+X admission.
+	move.l #7,%d1
+	move.l #4096,%d2
+	bsr protect_text
+	cmp.l #-36,%d0
+	bne failed
+	move.l #0x100,%d1
+	move.l #8192,%d2
+	bsr protect_text
+	cmp.l #-25,%d0
+	bne failed
 	move.l 4(%sp),%a0
 	move.l 16(%a0),%a1
 	cmp.l #0x51525354,(%a1)
+	bne failed
+	bsr mixed_code
+	cmp.l #0x51525355,(%a1)
 	bne failed
 	move.l 24(%a0),%a1
 	tst.l (%a1)
@@ -49,6 +63,14 @@ map_page:
 	trap #1
 	lea 26(%sp),%sp
 	rts
+protect_text:
+	move.l %d1,-(%sp)
+	move.l %d2,-(%sp)
+	move.l #0x7000,-(%sp)
+	move.w #0x17c,-(%sp)
+	trap #1
+	lea 14(%sp),%sp
+	rts
 | This longword crosses two independently faulted file pages.
 	.space 4094-(.-text)
 message_ptr:
@@ -58,6 +80,9 @@ success:
 failure:
 	.asciz "OrthoTOS native PRG entry and relocation: FAIL\r\n"
 	.space 8192-(.-text)
+mixed_code:
+	addq.l #1,(%a1)
+	rts
 end_text:
 	.long 0x51525354
 	.long message_ptr-text
