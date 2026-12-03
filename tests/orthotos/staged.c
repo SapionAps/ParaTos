@@ -101,6 +101,7 @@ void staged_test(BASEPAGE *bp)
 {
 	tail[126] = '!';
 	CHECK(bp->p_cmdlin[126] == '?');
+	CHECK(Mshrink(bp->p_env, 1) < 0);
 	CHECK(Pexec(3, "C:\\ABSENT.PRG", tail, env) < 0);
 	BASEPAGE *loaded = (BASEPAGE *)Pexec(3, "C:\\RETURN.PRG", tail, env);
 	CHECK((long)loaded > 0 && loaded->p_tbase == (char *)(loaded + 1));

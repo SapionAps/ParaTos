@@ -8,7 +8,7 @@
 #include "mman.h"
 #include "tos_errors.h"
 
-enum { PAGE = ORTHO_PAGE, STACK = 65536, STAGED_TPA = 1024 * 1024 };
+enum { PAGE = ORTHO_PAGE, TPA_WORKSPACE = 256 * 1024, STAGED_TPA = 1024 * 1024 };
 _Static_assert(sizeof(BASEPAGE) == 256, "classic 68k basepage layout");
 extern const unsigned char ortho_stub[], ortho_stub_end[];
 
@@ -84,8 +84,10 @@ long ortho_image(const char *path, uint32_t flags, int initial, BASEPAGE *parent
 		}
 	}
 	uint32_t size = image.text + image.data + image.bss;
-	if (size > INT32_MAX - STACK - 2 * PAGE - ORTHO_TEXT) { rc = TOS_ENSMEM; goto failed; }
-	uint32_t extent = PAGE + ((size + PAGE - 1) & ~(PAGE - 1)) + STACK;
+	if (size > INT32_MAX - TPA_WORKSPACE - 2 * PAGE - ORTHO_TEXT) { rc = TOS_ENSMEM; goto failed; }
+	/* A classic CRT builds argv past BSS and carves its stack out of
+	 * the TPA. The anonymous workspace is faulted in as the guest uses it. */
+	uint32_t extent = PAGE + ((size + PAGE - 1) & ~(PAGE - 1)) + TPA_WORKSPACE;
 	if (!initial && extent < STAGED_TPA) extent = STAGED_TPA;
 	uint32_t file_pages = (image.text + image.data) & ~(PAGE - 1);
 	/* Ask the VM for a gap large enough for every segment. Reacquire each
@@ -123,8 +125,11 @@ long ortho_image(const char *path, uint32_t flags, int initial, BASEPAGE *parent
 		if (rc < 0) goto failed;
 	}
 	if (initial) {
-		environment = (char *)Malloc(env_size);
-		if (!environment) { rc = TOS_ENSMEM; goto failed; }
+		/* The running program inherits this environment for its lifetime.
+		 * Only a staged environment is a separately freeable allocation. */
+		rc = map(0, env_pages, -1, 0);
+		if (rc < 0) goto failed;
+		environment = (char *)rc;
 	}
 	memcpy(environment, env, env_size);
 	BASEPAGE *bp = (BASEPAGE *)(text - sizeof(BASEPAGE));
@@ -159,10 +164,7 @@ long ortho_image(const char *path, uint32_t flags, int initial, BASEPAGE *parent
 	return 0;
 failed:
 	if (fd >= 0) Fclose(fd);
-	if (environment) {
-		if (initial) Mfree(environment);
-		else trap_1_wll(GEMDOS_MUNMAP, environment, env_pages);
-	}
+	if (environment) trap_1_wll(GEMDOS_MUNMAP, environment, env_pages);
 	if (bound) Mfree((void *)(start + PAGE - sizeof(BASEPAGE)));
 	else if (mapped) trap_1_wll(GEMDOS_MUNMAP, start, mapped);
 	return rc;
