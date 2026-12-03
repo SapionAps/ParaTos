@@ -14,6 +14,35 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  orthotos:
+    name: OrthoTOS native m68k PRG
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: kelihlodversson/pTOS
+          ref: 96fecd469e57674f8bdd3b514541b60e5d0e9ee0
+          submodules: recursive
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          path: paratos
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          arch: m68k
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: qemu-system-misc mtools dosfstools
+      - name: Boot the native ELF interpreter from a 601A binfmt rule
+        run: |
+          make virt-m68k-aspace_defconfig
+          make -j2
+          make "$PWD/obj/pt-libc-build/./objs/elfcrt0.o"
+          cmake -S paratos -B orthotos-build -DCMAKE_TOOLCHAIN_FILE=cmake/ptos-m68k.cmake \
+            -DPTOS_KERNEL_DIR="$PWD" -DPTOS_LIBC_BUILD_DIR="$PWD/obj/pt-libc-build"
+          cmake --build orthotos-build --target orthotos
+          paratos/tests/orthotos/boot.sh "$PWD" orthotos-build/host/orthotos/ORTHOTOS.TOS
+
   posix:
     name: POSIX (${{ matrix.os }})
     strategy:

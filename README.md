@@ -72,3 +72,41 @@ a MIT-like license.
 
 The function definitions for the emulated system calls contain documentation comments extracted from
 http://toshyp.atari.org/en/index.html, which is also licensed under the GNU GPL.
+
+## OrthoTOS on native m68k pTOS
+
+OrthoTOS runs classic PRG code on the m68k CPU inside the interpreter's own
+process. Build the first-stage ELF with the pTOS SDK and the matched m68k
+pt/libc build from the kernel tree. The kernel must provide the low-address
+mapping changes in [pTOS #1109](https://github.com/kelihlodversson/pTOS/pull/1109).
+
+```sh
+cmake -S . -B build-orthotos -DCMAKE_TOOLCHAIN_FILE=cmake/ptos-m68k.cmake \
+    -DPTOS_KERNEL_DIR=/path/to/ptos \
+    -DPTOS_LIBC_BUILD_DIR=/path/to/ptos/obj/pt-libc-build
+cmake --build build-orthotos --target orthotos
+tests/orthotos/boot.sh /path/to/ptos build-orthotos/host/orthotos/ORTHOTOS.TOS
+```
+
+Install the ELF as `BIN/ORTHOTOS.TOS` on a test disk and put this rule in
+`PTOS.INI` on the boot drive.
+
+```ini
+[binfmt.tos68k]
+magic=601a
+interpreter=/BIN/ORTHOTOS.TOS
+```
+
+The interpreter reserves the page at 0x6000, places the basepage at 0x6f00
+and enters TEXT at 0x7000 with the basepage at 4(SP) and A0 clear. Image
+pages are private. It reads a final partial file page into zero-filled
+memory, applies relocations, seals TEXT RX and keeps the stack writable.
+Arguments use the original binfmt vectors when supplied. Loader errors after
+ELF startup terminate the interpreter process with a diagnostic.
+
+This first-stage target uses the static pt/libc ELF startup. The boot fixture
+covers a sub-page relocatable application. Whole file pages request a mapping
+at offset 28, which needs pTOS #1103. TEXT sharing a page with mutable DATA or
+BSS is rejected. LD.SO/libcmpt startup, historical Mshrink/Mfree and staged
+Pexec semantics, accessory entry and release packaging are pending. Track
+these gates in [pTOS #1104](https://github.com/kelihlodversson/pTOS/issues/1104).

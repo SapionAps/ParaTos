@@ -1,0 +1,53 @@
+/* A classic PRG, including a real relocation at 'message_ptr'. */
+	.section .text
+	.word 0x601a
+	.long end_text - text,0,0,0,0,0
+	.word 0
+text:
+	cmpa.l #0,%a0
+	bne failed
+	move.l 4(%sp),%a0
+	cmpa.l #0x6f00,%a0
+	bne failed
+	cmp.l #0x7000,8(%a0)
+	bne failed
+	| Exact requests cannot replace the basepage, or expose supervisor memory.
+	move.l #0x6000,%d3
+	bsr map_page
+	cmp.l #-36,%d0
+	bne failed
+	move.l #0x5000,%d3
+	bsr map_page
+	cmp.l #-40,%d0
+	bne failed
+	move.l message_ptr(%pc),-(%sp)
+	bra print
+failed:
+	pea failure(%pc)
+print:
+	move.w #9,-(%sp)
+	trap #1
+	addq.l #6,%sp
+	clr.w -(%sp)
+	trap #1
+map_page:
+	clr.l -(%sp)
+	move.l #-1,-(%sp)
+	move.l #0x100022,-(%sp)
+	move.l #3,-(%sp)
+	move.l #4096,-(%sp)
+	move.l %d3,-(%sp)
+	move.w #0x17e,-(%sp)
+	trap #1
+	lea 26(%sp),%sp
+	rts
+message_ptr:
+	.long success-text
+success:
+	.asciz "OrthoTOS native PRG entry and relocation: PASS\r\n"
+failure:
+	.asciz "OrthoTOS native PRG entry and relocation: FAIL\r\n"
+	.even
+end_text:
+	.long message_ptr-text
+	.byte 0
