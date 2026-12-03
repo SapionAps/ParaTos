@@ -23,3 +23,8 @@ int32_t guest_encode_options(const char *executable, const char *path,
 /* The returned index can equal argc when environment carries the guest argv. */
 int32_t guest_decode_options(int argc, char **argv, char tail[128], char **environment,
 	size_t limit, size_t *length);
+
+typedef int32_t (*guest_exec_fn)(uint16_t mode, const char *path, char *const argv[], char *const envp[]);
+int32_t guest_exec_path(uint16_t mode, const char *interpreter, const char *filename,
+	const char command[128], const char *environment, size_t env_size, int explicit_env,
+	int32_t (*is_prg)(const char *), guest_exec_fn execute);

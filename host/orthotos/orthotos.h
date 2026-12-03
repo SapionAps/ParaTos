@@ -1,0 +1,23 @@
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include <mint/basepage.h>
+
+enum { ORTHO_PAGE = 4096, ORTHO_TEXT = 0x7000, ORTHO_ENV_MAX = 32766 };
+/* Private padding between the per-image trap entry and the clone stack. */
+struct ortho_stage {
+	volatile unsigned char launching;
+	unsigned char manual;
+	char *environment;
+	void *entry;
+	void *top;
+};
+static inline struct ortho_stage *ortho_stage(BASEPAGE *bp)
+{
+	return (struct ortho_stage *)(((uintptr_t)bp & ~(ORTHO_PAGE-1)) + 64);
+}
+long ortho_image(const char *path, uint32_t flags, int initial, BASEPAGE *parent,
+	const char tail[128], const char *env, size_t env_size, BASEPAGE **output);
+long ortho_set_interpreter(const char *path);
+long ortho_register(BASEPAGE *bp);
+void orthotos_enter(BASEPAGE *bp, void *entry, void *top) __attribute__((noreturn));

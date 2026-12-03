@@ -14,6 +14,49 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  orthotos:
+    name: OrthoTOS native m68k PRG (${{ matrix.kernel }})
+    strategy:
+      fail-fast: false
+      matrix:
+        kernel: [standard, fastcall]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: kelihlodversson/pTOS
+          ref: 171eb767931992be4e34066ec8994e145f5f3f9e
+          submodules: recursive
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          path: paratos
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          arch: m68k
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: qemu-system-misc mtools dosfstools
+      - name: Boot the native ELF interpreter from a 601A binfmt rule
+        run: |
+          make virt-m68k-aspace_defconfig
+          if [ "${{ matrix.kernel }}" = fastcall ]; then
+            CONFIG_= python3 - <<'PYCONFIG'
+          import kconfiglib
+          config = kconfiglib.Kconfig()
+          config.load_config()
+          config.syms["CONF_WITH_MFASTCALL"].set_value(2)
+          assert config.syms["CONF_WITH_MFASTCALL"].str_value == "y"
+          config.write_config()
+          PYCONFIG
+          fi
+          make -j2
+          make "$PWD/obj/pt-libc-build/./objs/elfcrt0.o"
+          cmake -S paratos -B orthotos-build -DCMAKE_TOOLCHAIN_FILE=cmake/ptos-m68k.cmake \
+            -DPTOS_KERNEL_DIR="$PWD" -DPTOS_LIBC_BUILD_DIR="$PWD/obj/pt-libc-build"
+          cmake --build orthotos-build --target orthotos
+          paratos/tests/orthotos/boot.sh "$PWD" orthotos-build/host/orthotos/ORTHOTOS.TOS
+
   posix:
     name: POSIX (${{ matrix.os }})
     strategy:

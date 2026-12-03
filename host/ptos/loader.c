@@ -4,6 +4,7 @@
 #include "memory.h"
 #include "guest.h"
 #include "tasks.h"
+#include "../../prg_image.h"
 
 typedef struct block {
 	struct block *next;
@@ -168,11 +169,6 @@ int32_t ptos_basepage(const char *tail, const char *environment)
 	return bp;
 }
 
-static uint32_t be32(const unsigned char *p)
-{
-	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
-}
-
 static int32_t read_exact(int32_t handle, void *buffer, uint32_t count)
 {
 	unsigned char *out = buffer;
@@ -200,16 +196,17 @@ int32_t ptos_is_prg(const char *path)
 
 int32_t ptos_load(const char *path, const char *tail, const char *environment)
 {
-	unsigned char hdr[28], fix[4];
+	unsigned char hdr[PRG_HEADER_SIZE];
+	struct prg_image image;
 	int32_t result = PTOS_EPLFMT, bp = 0;
 	int32_t handle = ptos_call(GEMDOS_OP_FOPEN, (intptr_t)path, 0, 0, 0);
 	if (handle < 0) return handle;
 	result = read_exact(handle, hdr, sizeof(hdr));
 	if (result < 0) goto done;
 	result = PTOS_EPLFMT;
-	if (hdr[0] != 0x60 || hdr[1] != 0x1a) goto done;
-	uint32_t text = be32(hdr + 2), data = be32(hdr + 6), bss = be32(hdr + 10), symbols = be32(hdr + 14);
-	if (text < 2 || text > PTOS_RAM_END || data > PTOS_RAM_END - text || bss > PTOS_RAM_END - text - data) goto done;
+	if (prg_decode(hdr, &image) < 0) goto done;
+	uint32_t text = image.text, data = image.data, bss = image.bss;
+	if (text + data + bss > PTOS_RAM_END) goto done;
 	bp = ptos_basepage(tail, environment);
 	if (bp < 0) { result = bp; bp = 0; goto done; }
 	uint32_t base = bp + BP_SIZE, high = m68k_read_memory_32(bp + BP_HIGH);
@@ -220,29 +217,13 @@ int32_t ptos_load(const char *path, const char *tail, const char *environment)
 	result = read_exact(handle, ptos_guest_buffer(base, text + data), text + data);
 	if (result < 0) goto done;
 	result = PTOS_EPLFMT;
-	if (!(hdr[26] || hdr[27]))
+	if (!image.absolute)
 	{
-		if (symbols > INT32_MAX) goto done;
-		result = ptos_call(GEMDOS_OP_FSEEK, symbols, handle, 1, 0);
+		result = ptos_call(GEMDOS_OP_FSEEK, image.symbols, handle, 1, 0);
 		if (result < 0) goto done;
-		result = read_exact(handle, fix, 4);
+		result = prg_relocate(ptos_guest_buffer(base, text + data), text + data,
+			base, handle, read_exact);
 		if (result < 0) goto done;
-		result = PTOS_EPLFMT;
-		uint32_t offset = be32(fix);
-		while (offset)
-		{
-			if (text + data < 4 || offset > text + data - 4 || (offset & 1)) goto done;
-			m68k_write_memory_32(base + offset, m68k_read_memory_32(base + offset) + base);
-			unsigned char delta;
-			do {
-				int32_t r = read_exact(handle, &delta, 1);
-				if (r < 0) { result = r; goto done; }
-				uint32_t step = delta == 1 ? 254 : (uint32_t)delta;
-				if (offset > UINT32_MAX - step) goto done;
-				offset += step;
-			} while (delta == 1);
-			if (!delta) break;
-		}
 	}
 	result = bp;
 done:

@@ -72,3 +72,59 @@ a MIT-like license.
 
 The function definitions for the emulated system calls contain documentation comments extracted from
 http://toshyp.atari.org/en/index.html, which is also licensed under the GNU GPL.
+
+## OrthoTOS on native m68k pTOS
+
+OrthoTOS runs classic PRG code on the m68k CPU inside the interpreter's own
+process. Build the first-stage ELF with the pTOS SDK and the matched m68k
+pt/libc build from the kernel tree. The kernel must provide the low-address
+mapping changes in [pTOS #1109](https://github.com/kelihlodversson/pTOS/pull/1109).
+
+```sh
+cmake -S . -B build-orthotos -DCMAKE_TOOLCHAIN_FILE=cmake/ptos-m68k.cmake \
+    -DPTOS_KERNEL_DIR=/path/to/ptos \
+    -DPTOS_LIBC_BUILD_DIR=/path/to/ptos/obj/pt-libc-build
+cmake --build build-orthotos --target orthotos
+tests/orthotos/boot.sh /path/to/ptos build-orthotos/host/orthotos/ORTHOTOS.TOS
+```
+
+Install the ELF as `BIN/ORTHOTOS.TOS` on a test disk and put this rule in
+`PTOS.INI` on the boot drive.
+
+```ini
+[binfmt.tos68k]
+magic=601a
+interpreter=/BIN/ORTHOTOS.TOS
+```
+
+The interpreter reserves the page at 0x6000, places the basepage at 0x6f00
+and enters TEXT at 0x7000 with the basepage at 4(SP) and A0 clear. Image
+pages are private. It reads a final partial file page into zero-filled
+memory and applies relocations. Complete TEXT pages are write-protected.
+If TEXT ends on a page that also contains DATA or BSS, that page is
+published with the native m68k `Mprot(PROT_M68K_TEXTDATA)` selector and
+stays writable. The stack is separately writable.
+Arguments use the original binfmt vectors when supplied. Loader errors after
+ELF startup terminate the interpreter process with a diagnostic.
+
+OrthoTOS registers the GEMDOS fallback with `Psetunimpl` before entering
+the guest. It handles these historical `Pexec` modes:
+
+| Modes | Operation | Ownership and result |
+| --- | --- | --- |
+| 0, 100, 200 | Launch by path through native `Pexecve` using the ParaTOS option codec. | Wait for the exit word, return the child PID, or replace the current image. |
+| 3 | Load and relocate a PRG. | The caller owns the returned basepage and environment. |
+| 5, 7 | Allocate a TPA and environment. | Mode 7 records the supplied flags. A loader can fill the basepage and its TEXT. |
+| 4, 104 | Start a distinct child sharing the address space. | The caller keeps both blocks and can free them after the child exits. Mode 4 waits and 104 returns the PID. |
+| 6, 106 | Start a child with a private snapshot. | Successful publication consumes both source blocks. Mode 6 waits and 106 returns the PID. These modes require kernel private-clone support. |
+
+The native boot test runs all ten modes from actual PRGs, including the
+MiNTLib `tfork` entry convention, live-child reclamation checks, and
+`Mshrink` after switching to a guest stack. It also checks the child entry
+registers, a relocation across two pages, writable DATA on the last TEXT
+page, and PID preservation on replacement. Companion CI runs the fixture
+on standard and fastcall virt-m68k kernels.
+
+This target currently uses static pt/libc ELF startup. Runtime-linker and
+libcmpt integration, accessory entry and release-image qualification are
+tracked in [pTOS #1104](https://github.com/kelihlodversson/pTOS/issues/1104).

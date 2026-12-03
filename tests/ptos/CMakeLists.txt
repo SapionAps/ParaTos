@@ -15,6 +15,7 @@ add_executable(ptos_contract contract.c filesystem_contract.c vdi_contract.c
 	${PROJECT_SOURCE_DIR}/guest_launch_options.c
 	${PROJECT_SOURCE_DIR}/guest_signals.c
 	${PROJECT_SOURCE_DIR}/host/ptos/memory.c
+	${PROJECT_SOURCE_DIR}/prg_image.c
 	${PROJECT_SOURCE_DIR}/host/ptos/loader.c
 	${PROJECT_SOURCE_DIR}/host/ptos/process.c
 	${PROJECT_SOURCE_DIR}/host/ptos/files.c
