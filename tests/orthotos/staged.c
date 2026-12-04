@@ -167,7 +167,7 @@ static void legacy_calls(BASEPAGE *bp)
     CHECK(Psetunimpl(1, handler) == 0);
     cursor = trap_1_wlw(0x128, (long)"C:\\", 0);
     CHECK(cursor >= 0);
-    CHECK(Fcntl(cursor & PTOS_DIR_FDMASK, 0, F_GETFD) == FD_CLOEXEC);
+    CHECK(cursor == (uint16_t)cursor && Fcntl(cursor, 0, F_GETFD) == FD_CLOEXEC);
     CHECK(trap_1_wwll(0x129, 2, cursor, (long)entry) == -64);
     CHECK(trap_1_wwll(0x129, sizeof(entry), cursor, (long)entry) == 0);
     CHECK(entry[4]);

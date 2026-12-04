@@ -19,7 +19,7 @@ typedef struct ptos_native_xattr {
 	uint32_t reserved2[2];
 } ptos_native_xattr;
 
-int32_t ptos_native_dir_open(const char *path, int16_t mode, int16_t *fd);
+int32_t ptos_native_dir_open(const char *path, int16_t mode);
 int32_t ptos_native_dir_close(int32_t handle);
 int32_t ptos_native_dir_rewind(int32_t handle);
 int32_t ptos_native_dir_read(int16_t size, int32_t handle, void *record,

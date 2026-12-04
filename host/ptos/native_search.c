@@ -22,7 +22,7 @@ int32_t ptos_search_read(ptos_search_record *record, ptos_native_dta *out,
 	long status = first ? cmpt_fsfirst_private(&search->cursor, &result, path, attribute) :
 		cmpt_fsnext(&search->cursor, &result);
 	record->active = search->cursor.active;
-	if (record->active) record->fd = search->cursor.handle & PTOS_DIR_FDMASK;
+	if (record->active) record->fd = search->cursor.handle;
 	if (!status) {
 		out->attribute = result.dta_attribute;
 		out->time = result.dta_time;
@@ -39,12 +39,9 @@ void ptos_search_close(ptos_search_record *record)
 	cmpt_search_close(&search->cursor);
 }
 
-int32_t ptos_native_dir_open(const char *path, int16_t mode, int16_t *fd)
+int32_t ptos_native_dir_open(const char *path, int16_t mode)
 {
-	long token = cmpt_dopendir_private(path, mode);
-	if (token < 0) return token;
-	*fd = token & PTOS_DIR_FDMASK;
-	return token;
+	return cmpt_dopendir_private(path, mode);
 }
 
 int32_t ptos_native_dir_close(int32_t handle)

@@ -45,7 +45,8 @@ static int directory_calls(void)
 	long status, rc;
 	long dir = trap_1_wlw(0x128, (long)"C:/FSCOMP", 0);
 	if (dir < 0) return 1;
-	short backing = dir & PTOS_DIR_FDMASK;
+	if (dir != (uint16_t)dir) return 17;
+	short backing = (short)dir;
 	if (Fdup(backing) != -37) return 5;
 	if (Fclose(backing) != -37) return 6;
 	if (Fsync(backing) != 0) return 7;

@@ -168,10 +168,9 @@ int filesystem_test_native(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intp
 	return 1;
 }
 
-int32_t ptos_native_dir_open(const char *path, int16_t mode, int16_t *fd)
+int32_t ptos_native_dir_open(const char *path, int16_t mode)
 {
 	assert(!strcmp(path, "C:\\SEARCH") && mode == 0);
-	*fd = 91;
 	return 91;
 }
 
