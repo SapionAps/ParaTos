@@ -65,7 +65,7 @@ static int32_t is_prg(const char *path)
 	return n == 2 && magic[0] == 0x60 && magic[1] == 0x1a;
 }
 
-static void start(void *argument)
+static void __CDECL start(void *argument)
 {
 	BASEPAGE *bp = argument;
 	if (ortho_register(bp) < 0) Pterm(1);

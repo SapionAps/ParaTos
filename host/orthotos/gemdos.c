@@ -21,7 +21,7 @@ struct __attribute__((packed, aligned(2))) gemdos_frame {
 _Static_assert(offsetof(struct gemdos_frame, args) == 2, "GEMDOS argument offset");
 _Static_assert(offsetof(struct gemdos_frame, args.select.read) == 4, "Fselect mask offset");
 
-long ortho_gemdos(BASEPAGE *bp, const struct gemdos_frame *frame)
+long __CDECL ortho_gemdos(BASEPAGE *bp, const struct gemdos_frame *frame)
 {
 	switch (frame->opcode) {
 	case 0x4b:

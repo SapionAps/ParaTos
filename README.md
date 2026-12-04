@@ -89,8 +89,16 @@ tests/orthotos/boot.sh /path/to/ptos build-orthotos/host/orthotos/ORTHOTOS.TOS \
     /path/to/ptos/obj/pt-libc-build/cmpt/m68k-unknown-ptos-prgelf/libcmpt.so
 ```
 
-Install the ELF as `BIN/ORTHOTOS.TOS` and install `LD.SO` and `LIBCMPT.SO`
-under `GEMSYS/LIB/M68K` on the same disk. Put this rule in
+By default OrthoTOS calls C functions with stack arguments and links
+`libcmpt.so`. Set `-DORTHOTOS_FASTCALL=ON` to compile with register arguments.
+That build links `mfastcall/libcmptf.so` and uses the SDK's matching fastcall
+`libc.a` and startup object. The pTOS target builds and boots either pair
+with `make ORTHOTOS_FASTCALL=OFF orthotos-boot-test` or
+`make ORTHOTOS_FASTCALL=ON orthotos-boot-test`. Both work on either kernel ABI.
+PRGs use the same WORD-aligned GEMDOS stack in all four combinations.
+
+Install the ELF as `BIN/ORTHOTOS.TOS` and put `LD.SO` and its required
+`LIBCMPT.SO` or `LIBCMPTF.SO` in `GEMSYS/LIB/M68K`. Put this rule in
 `PTOS.INI` on the boot drive.
 
 ```ini
@@ -112,7 +120,7 @@ ELF startup terminate the interpreter process with a diagnostic.
 OrthoTOS registers the GEMDOS fallback with `Psetunimpl` before entering
 the guest. The handler runs in the calling PRG's address space and reads
 arguments directly from its WORD-aligned user stack. It dispatches `Fsetdta`,
-`Fgetdta`, `Fsfirst`, `Fsnext`, `Fpoll` and `Fselect` to `libcmpt.so`. Each staged PRG supplies
+`Fgetdta`, `Fsfirst`, `Fsnext`, `Fpoll` and `Fselect` to the matching compatibility library. Each staged PRG supplies
 its own basepage and search cursors. A raw shared-VM child uses its own
 userspace runtime record for DTA selection and subsequent searches.
 
