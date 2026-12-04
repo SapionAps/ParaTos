@@ -110,13 +110,15 @@ Arguments use the original binfmt vectors when supplied. Loader errors after
 ELF startup terminate the interpreter process with a diagnostic.
 
 OrthoTOS registers the GEMDOS fallback with `Psetunimpl` before entering
-the guest. OrthoTOS decodes the original WORD-aligned trap frames for
-`Fsetdta`, `Fgetdta`, `Fsfirst`, `Fsnext`, `Fpoll` and `Fselect` and calls
-the corresponding implementations in `libcmpt.so`. Each staged PRG supplies
+the guest. The handler runs in the calling PRG's address space and reads
+arguments directly from its WORD-aligned user stack. It dispatches `Fsetdta`,
+`Fgetdta`, `Fsfirst`, `Fsnext`, `Fpoll` and `Fselect` to `libcmpt.so`. Each staged PRG supplies
 its own basepage and search cursors. A raw shared-VM child uses its own
 userspace runtime record for DTA selection and subsequent searches.
 
-OrthoTOS handles the following historical `Pexec` modes locally.
+OrthoTOS handles the following historical `Pexec` modes locally. Launch
+and staging modes accept a null command tail or the full 128-byte GEMDOS
+tail buffer, including bytes after the declared command length.
 
 | Modes | Operation | Ownership and result |
 | --- | --- | --- |

@@ -139,6 +139,9 @@ static void legacy_calls(BASEPAGE *bp)
     _DTA a, b;
     char name[sizeof(a.dta_name)];
     CHECK(trap_1_w(0x2f) == (long)bp->p_cmdlin);
+    /* Fsetdta only selects a pointer. Fsnext consumes the selection. */
+    CHECK(trap_1_wl(0x1a, 0) == 0 && trap_1_w(0x2f) == 0);
+    CHECK(trap_1_w(0x4f) == TOS_EIMBA);
     CHECK(trap_1_wl(0x1a, (long)&a) == 0 && bp->p_dta == (char *)&a);
     CHECK(trap_1_wlw(0x4e, (long)"C:\\*.PRG", 0) == 0);
     for (unsigned i = 0; i < sizeof(name); i++) name[i] = a.dta_name[i];

@@ -22,6 +22,10 @@ long ortho_image(const char *path, uint32_t flags, int initial, BASEPAGE *parent
 long ortho_set_interpreter(const char *path);
 long ortho_register(BASEPAGE *bp);
 void orthotos_enter(BASEPAGE *bp, void *entry, void *top) __attribute__((noreturn));
-long ortho_string_bytes(const char *s, size_t limit, int environment);
-struct trap_args;
-long ortho_pexec(BASEPAGE *bp, const struct trap_args *args);
+struct __attribute__((packed, aligned(2))) ortho_pexec_args {
+	uint16_t mode;
+	const char *path;
+	void *tail;
+	const char *env;
+};
+long ortho_pexec(BASEPAGE *bp, const struct ortho_pexec_args *args);

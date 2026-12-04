@@ -82,7 +82,7 @@ static long go(BASEPAGE *parent, BASEPAGE *bp, int consume, int async)
 		return TOS_EIMBA;
 	long size = trap_1_wlll(GEMDOS_MBINDALLOC, base, MBLOCK_IDLE_SIZE, 0);
 	if (size < 0) return size;
-	if ((size_t)size < sizeof(*bp) + 0x28 || Maccess(bp, sizeof(*bp), 0) ||
+	if ((size_t)size < sizeof(*bp) + 0x28 ||
 		bp->p_lowtpa != (char *)bp || bp->p_parent != parent ||
 		memcmp((const void *)page, ortho_stub, (uintptr_t)ortho_stub_end - (uintptr_t)ortho_stub))
 		return TOS_EIMBA;
@@ -158,68 +158,40 @@ unlock:
 	return rc;
 }
 
-/* Read in page-sized checked spans. The block ends at a double NUL, which
- * may straddle a page, and the pathname ends at a single NUL. */
-long ortho_string_bytes(const char *s, size_t limit, int environment)
+static long environment_bytes(const char *env)
 {
-	size_t used = 0;
-	int zero = 0;
-	if (!s) return TOS_EIMBA;
-	while (used < limit) {
-		size_t n = ORTHO_PAGE - (((uintptr_t)s + used) & (ORTHO_PAGE - 1));
-		if (n > limit - used) n = limit - used;
-		if (Maccess(s + used, n, 1)) return TOS_EIMBA;
-		for (size_t i = 0; i < n; i++, used++) {
-			if (!s[used] && (!environment || zero)) return used + 1;
-			zero = !s[used];
-		}
+	if (!env) return TOS_EIMBA;
+	for (size_t i = 1; i < ORTHO_ENV_MAX; i++) {
+		if (!env[i - 1] && !env[i]) return i + 1;
 	}
 	return TOS_EBADARG;
 }
 
-struct __attribute__((packed, aligned(2))) trap_args {
-	uint16_t mode;
-	const char *path;
-	void *tail;
-	const char *env;
-};
-
-long ortho_pexec(BASEPAGE *current, const struct trap_args *packed)
+long ortho_pexec(BASEPAGE *current, const struct ortho_pexec_args *args)
 {
-	if (Maccess(packed, sizeof(*packed), 1)) return TOS_EIMBA;
-	struct trap_args args = *packed;
-	uint16_t mode = args.mode;
+	uint16_t mode = args->mode;
 	if (mode & 0x8000) return TOS_EINVFN;
 	int consume, async;
-	if (guest_go_mode(mode, &consume, &async)) return go(current, args.tail, consume, async);
+	if (guest_go_mode(mode, &consume, &async)) return go(current, args->tail, consume, async);
 	int stage = mode == 3 || mode == 5 || mode == 7;
 	if (!stage && mode != 0 && mode != 100 && mode != 200) return TOS_EINVFN;
-	char tail[128] = {0};
-	if (args.tail) {
-		size_t bytes = sizeof(tail);
-		if (Maccess(args.tail, bytes, 1)) {
-			if (Maccess(args.tail, 1, 1)) return TOS_EIMBA;
-			unsigned length = *(const unsigned char *)args.tail;
-			if (length > 127) return TOS_EBADARG;
-			bytes = length + 1;
-			if (Maccess(args.tail, bytes, 1)) return TOS_EIMBA;
-		}
-		memcpy(tail, args.tail, bytes);
-		if ((unsigned char)tail[0] > 127) return TOS_EBADARG;
-	}
-	const char *env = args.env ? args.env : current->p_env;
-	long n = ortho_string_bytes(env, ORTHO_ENV_MAX, 1);
+	static const char empty_tail[128];
+	const char *tail = args->tail ? args->tail : empty_tail;
+	if ((unsigned char)tail[0] > 127) return TOS_EBADARG;
+	const char *env = args->env ? args->env : current->p_env;
+	long n = environment_bytes(env);
 	if (n < 0) return n;
-	const char *path = mode == 5 || mode == 7 ? NULL : args.path;
+	const char *path = NULL;
 	if (mode != 5 && mode != 7) {
-		long rc = ortho_string_bytes(path, PEXECVE_PATH_MAX, 0);
-		if (rc < 0) return rc;
+		path = args->path;
+		if (!path) return TOS_EIMBA;
+		if (strnlen(path, PEXECVE_PATH_MAX) == PEXECVE_PATH_MAX) return TOS_EBADARG;
 	}
 	if (stage) {
 		BASEPAGE *bp;
-		long rc = ortho_image(path, mode == 7 ? (uintptr_t)args.path : 0,
+		long rc = ortho_image(path, mode == 7 ? (uintptr_t)args->path : 0,
 			0, current, tail, env, n, &bp);
 		return rc < 0 ? rc : (long)bp;
 	}
-	return guest_exec_path(mode, interpreter, path, tail, env, n, args.env != NULL, is_prg, execute);
+	return guest_exec_path(mode, interpreter, path, tail, env, n, args->env != NULL, is_prg, execute);
 }
