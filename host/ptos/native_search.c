@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
-#include <mint/dossearch.h>
+#include <mint/cmpt.h>
+#include <mint/mintbind.h>
 #include "filesystem.h"
 
 typedef struct {
@@ -18,9 +19,10 @@ int32_t ptos_search_read(ptos_search_record *record, ptos_native_dta *out,
 {
 	native_search *search = (native_search *)record;
 	_DTA result;
-	long status = first ? mint_dos_first(&search->cursor, &result, path, attribute) :
-		mint_dos_next(&search->cursor, &result);
+	long status = first ? cmpt_fsfirst_private(&search->cursor, &result, path, attribute) :
+		cmpt_fsnext(&search->cursor, &result);
 	record->active = search->cursor.active;
+	if (record->active) record->fd = search->cursor.handle;
 	if (!status) {
 		out->attribute = result.dta_attribute;
 		out->time = result.dta_time;
@@ -34,5 +36,36 @@ int32_t ptos_search_read(ptos_search_record *record, ptos_native_dta *out,
 void ptos_search_close(ptos_search_record *record)
 {
 	native_search *search = (native_search *)record;
-	mint_dos_close(&search->cursor);
+	cmpt_search_close(&search->cursor);
+}
+
+int32_t ptos_native_dir_open(const char *path, int16_t mode)
+{
+	return cmpt_dopendir_private(path, mode);
+}
+
+int32_t ptos_native_dir_close(int32_t handle)
+{
+	return cmpt_dclosedir(handle);
+}
+
+int32_t ptos_native_dir_rewind(int32_t handle)
+{
+	return cmpt_drewinddir(handle);
+}
+
+int32_t ptos_native_dir_read(int16_t size, int32_t handle, void *record,
+	ptos_native_xattr *metadata, int32_t *status)
+{
+	if (!metadata) return cmpt_dreaddir(size, handle, record);
+
+	XATTR attr;
+	long xret;
+	long result = cmpt_dxreaddir(size, handle, record, &attr, &xret);
+	if (!result) {
+		_Static_assert(sizeof(attr) == sizeof(*metadata), "native XATTR representation");
+		if (!xret) memcpy(metadata, &attr, sizeof(attr));
+		*status = xret;
+	}
+	return result;
 }

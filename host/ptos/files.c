@@ -3,6 +3,7 @@
 #include "guest.h"
 #include "memory.h"
 #include "tasks.h"
+#include "filesystem.h"
 
 enum { FILE_LIMIT = 256, STANDARD_FILES = 6 };
 /* The in-place GO path is only used on legacy kernels. Its overlays share
@@ -84,8 +85,9 @@ void ptos_files_drop(uint32_t bp)
 	}
 }
 
-static int private_stream(int32_t handle)
+static int private_handle(int16_t handle)
 {
+	if (ptos_filesystem_private_fd(handle)) return 1;
 	for (loaded_streams *s = loaded; s; s = s->next)
 	{
 		if (s->owner != ptos_process) continue;
@@ -127,7 +129,7 @@ int32_t ptos_files_init(void)
 	char scratch;
 	for (int i = STANDARD_FILES; i < FILE_LIMIT; i++)
 	{
-		if (private_stream(i)) continue;
+		if (private_handle(i)) continue;
 		int32_t r = ptos_call(GEMDOS_OP_FREAD, i, 0, (intptr_t)&scratch, 0);
 		if (r == PTOS_EIHNDL) continue;
 		if (r < 0 && r != -36) { release(&root); return r; }
@@ -141,7 +143,7 @@ int32_t ptos_files_init(void)
 int32_t ptos_file_handle(int16_t handle)
 {
 	if (handle >= -3 && handle < STANDARD_FILES) return handle;
-	if (handle < STANDARD_FILES || private_stream(handle)) return PTOS_EIHNDL;
+	if (handle < STANDARD_FILES || private_handle(handle)) return PTOS_EIHNDL;
 	if (!legacy) return handle;
 	if (handle >= FILE_LIMIT || !current->handles[handle]) return PTOS_EIHNDL;
 	return handle;

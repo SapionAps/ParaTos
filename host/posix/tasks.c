@@ -163,12 +163,12 @@ int16_t PosixTaskPid(void) { return guest_pid ? guest_pid : (int16_t)getpid(); }
 int16_t PosixTaskParentPid(void) { return guest_pid ? guest_parent_pid : (int16_t)getppid(); }
 int16_t PosixRuntimeRootPid(void) { return runtime_root_id ? runtime_root_id : PosixTaskPid(); }
 
-int PosixHostFd(int fd) { return fd == family_fd ? -1 : fd; }
+int PosixHostFd(int fd) { return fd == family_fd || PosixSearchFd(fd) ? -1 : fd; }
 int PosixClose(int fd) { return close(PosixHostFd(fd)); }
 
 int PosixForce(int target, int source)
 {
-	if (target == family_fd) { errno = EBADF; return -1; }
+	if (PosixHostFd(target) < 0) { errno = EBADF; return -1; }
 	return dup2(PosixHostFd(source), target);
 }
 
@@ -685,6 +685,7 @@ static _Noreturn void run_staged(uint16_t slot, int16_t parent, pid_t host_paren
 	guest_pid = slot;
 	guest_parent_pid = parent;
 	discard_inherited_children();
+	PosixCloseInheritedSearches();
 	PosixResume();
 	if (!family->entries[slot].retained) _exit(1);
 	PosixSignalExec();
@@ -854,7 +855,8 @@ int PosixRunRoot(emuptr32_t basepage)
 	struct sigaction broken_pipe = {0};
 	broken_pipe.sa_handler = broken_pipe_handler;
 	sigemptyset(&broken_pipe.sa_mask);
-	if (PosixSignalInit() < 0 || sigaction(SIGPIPE, &broken_pipe, NULL) < 0 || new_family(basepage) < 0)
+	if (PosixSignalInit() < 0 || sigaction(SIGPIPE, &broken_pipe, NULL) < 0 ||
+		new_family(basepage) < 0 || PosixInitSearchCookies() < 0)
 	{
 		perror("initializing POSIX guest runtime");
 		return 1;

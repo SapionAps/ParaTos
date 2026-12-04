@@ -28,12 +28,12 @@ prefix=${CROSS_COMPILE:-m68k-unknown-ptos-prgelf-}
 "${prefix}readelf" -dW "$interpreter" | grep -F '(NEEDED)' | grep -F "[$soname]"
 "${prefix}readelf" -dW "$interpreter" | grep -F '(NEEDED)' | grep -F "[$libc_name]"
 "${prefix}readelf" -dW "$libc" | grep -F '(SONAME)' | grep -F "[$libc_name]"
-for api in cmpt_fgetdta cmpt_fsetdta cmpt_dta_first cmpt_dta_next cmpt_fselect cmpt_fpoll; do
+for api in cmpt_dopendir cmpt_dreaddir cmpt_dxreaddir cmpt_drewinddir cmpt_dclosedir cmpt_fgetdta cmpt_fsetdta cmpt_dta_first cmpt_dta_next cmpt_fselect cmpt_fpoll; do
     "${prefix}nm" -Du "$interpreter" | grep -q " U $api$"
 done
 src=$(dirname "$0")
 "${prefix}gcc" -m68000 -Os -ffreestanding -fno-builtin -nostdlib -no-pie \
-	-I"$kernel/lib/pt-libc/include" -iquote "$kernel/include" -Wl,-m,m68kmintelf,-e,_start,--build-id=none \
+	-include "$kernel/obj/autoconf.h" -I"$kernel/lib/pt-libc/include" -iquote "$kernel/include" -Wl,-m,m68kmintelf,-e,_start,--build-id=none \
 	"$src/staged.S" "$src/staged.c" -o "$work/STAGED.PRG"
 "${prefix}gcc" -m68000 -c "$src/return.S" -o "$work/return.o"
 "${prefix}objcopy" -O binary -j .text "$work/return.o" "$work/RETURN.PRG"
@@ -51,7 +51,10 @@ pid=$!
 for i in $(seq 1 40); do
 	grep -Fq "FAIL" "$work/serial" 2>/dev/null && break
 	if grep -Fq 'OrthoTOS native PRG entry and relocation: PASS' "$work/serial" 2>/dev/null; then
+		grep -Fq 'OrthoTOS raw directory traps through libcmpt: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS raw libcmpt traps: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+		grep -E 'OrthoTOS (raw Pfork wildcard inheritance|unavailable Pfork preserves wildcard search): PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+		grep -F 'OrthoTOS staged Pexec with a full file table and active Fsfirst: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS native staged Pexec: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS raw shared-VM DTA isolation: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		echo 'OrthoTOS raw libcmpt traps: PASS'

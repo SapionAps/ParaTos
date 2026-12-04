@@ -45,7 +45,11 @@ static void child(void)
 	{
 		/* Binding the parent's guest DTA address cannot import its cursor. */
 		Fsetdta(&search_dta);
-		if (Fsnext() != -49L || Fsfirst(pattern, 0) || Fsnext() || Fsnext() != -49L)
+		if (Fsnext() != -49L) Pterm(96);
+		/* Guest memory is shared. Start the child's own search in its own DTA. */
+		_DTA child_dta;
+		Fsetdta(&child_dta);
+		if (Fsfirst(pattern, 0) || Fsnext() || Fsnext() != -49L)
 			Pterm(96);
 		char command[128] = {0}, parent[16] = {0};
 		long fd = Fcreate("C:\\PCSTATE\\PID.TMP", 0);

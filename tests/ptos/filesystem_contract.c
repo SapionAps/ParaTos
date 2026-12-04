@@ -88,6 +88,7 @@ int32_t ptos_search_read(ptos_search_record *record, ptos_native_dta *value,
 		return error;
 	}
 	if (first) {
+		record->fd = 80 + open_cursors;
 		record->active = 1;
 		open_cursors++;
 	}
@@ -146,10 +147,6 @@ int filesystem_test_native(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intp
 	case GEMDOS_OP_FREADLINK:
 	case GEMDOS_OP_FSYNC:
 	case GEMDOS_OP_SSYNC: break;
-	case GEMDOS_OP_DOPENDIR:
-		assert(!strcmp((char *)a, "C:\\SEARCH") && b == 0);
-		*result = 91; last_function = fn; return 1;
-	case GEMDOS_OP_DCLOSEDIR: assert(a == 91); break;
 	default: return 0;
 	}
 	last_function = fn;
@@ -171,16 +168,33 @@ int filesystem_test_native(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intp
 	return 1;
 }
 
-int32_t ptos_native_call6(uint16_t fn, intptr_t a, intptr_t b, intptr_t c,
-	intptr_t d, intptr_t e, intptr_t f)
+int32_t ptos_native_dir_open(const char *path, int16_t mode)
 {
-	assert(fn == GEMDOS_OP_DXREADDIR && a == 32 && b == 91 && !f);
+	assert(!strcmp(path, "C:\\SEARCH") && mode == 0);
+	return 91;
+}
+
+int32_t ptos_native_dir_close(int32_t handle)
+{
+	assert(handle == 91);
+	return 0;
+}
+
+int32_t ptos_native_dir_rewind(int32_t handle)
+{
+	assert(handle == 91);
+	return 0;
+}
+
+int32_t ptos_native_dir_read(int16_t size, int32_t handle, void *record,
+	ptos_native_xattr *metadata, int32_t *status)
+{
+	assert(size == 32 && handle == 91);
 	uint32_t ino = 0xfe1289ab;
-	memcpy((void *)c, &ino, 4);
-	strcpy((char *)c + 4, "Long name.txt");
-	ptos_native_xattr *metadata = (ptos_native_xattr *)d;
+	memcpy(record, &ino, 4);
+	strcpy((char *)record + 4, "Long name.txt");
 	*metadata = (ptos_native_xattr){.index = ino, .size = 19};
-	*(int32_t *)e = error;
+	*status = error;
 	return 0;
 }
 
@@ -244,7 +258,10 @@ void test_filesystem(void)
 	assert(invoke(sp, GEMDOS_OP_FSFIRST) == 0);
 	assert(m68k_read_memory_32(out + 26) == 0x12345678 && !strcmp((char *)ptos_guest_buffer(out + 30, 14), "ONE.TXT"));
 	assert(m68k_read_memory_32(out + 22) == 0x12345678);
-	for (unsigned int j = 0; j < 21; j++) assert(m68k_read_memory_8(out + j) == 0);
+	assert(m68k_read_memory_64(out) != 0);
+	for (unsigned int j = 8; j < 21; j++) assert(m68k_read_memory_8(out + j) == 0);
+	uint32_t copy = dta2 + 64;
+	memcpy(ptos_guest_buffer(copy, 44), ptos_guest_buffer(out, 44), 44);
 	m68k_write_memory_32(bp + BP_DTA, dta2);
 	assert(invoke(sp, GEMDOS_OP_FSFIRST) == 0);
 	m68k_write_memory_32(bp + BP_DTA, out);
@@ -252,9 +269,13 @@ void test_filesystem(void)
 	assert(invoke(sp, GEMDOS_OP_FSNEXT) == -49);
 	assert(invoke(sp, GEMDOS_OP_FSFIRST) == 0);
 	ptos_filesystem_drop(other);
-	assert(open_cursors == 2);
+	assert(open_cursors == 2 && ptos_file_handle(80) == PTOS_EIHNDL);
 	ptos_process = bp;
-	assert(invoke(sp, GEMDOS_OP_FSNEXT) == 0 && m68k_read_memory_32(out + 26) == 0x12345679);
+	assert(invoke(sp, GEMDOS_OP_FSNEXT) == PTOS_ENMFIL); /* child's expired cookie */
+	m68k_write_memory_32(bp + BP_DTA, copy);
+	assert(invoke(sp, GEMDOS_OP_FSNEXT) == 0 && m68k_read_memory_32(copy + 26) == 0x12345679);
+	memcpy(ptos_guest_buffer(out, 44), ptos_guest_buffer(copy, 44), 44);
+	m68k_write_memory_32(bp + BP_DTA, out);
 	assert(invoke(sp, GEMDOS_OP_FSNEXT) == -49);
 	m68k_write_memory_32(bp + BP_DTA, dta2);
 	assert(invoke(sp, GEMDOS_OP_FSNEXT) == 0); /* independent search cursor */
@@ -264,7 +285,7 @@ void test_filesystem(void)
 
 	/* A guest-endian index and independently marshalled metadata. */
 	int32_t dir = ptos_directory_open("C:\\SEARCH", 0);
-	assert(dir == 91);
+	assert(dir == 91 && ptos_file_dup(91) == PTOS_EIHNDL && ptos_file_close(91) == PTOS_EIHNDL);
 	uint32_t metadata = out + 64, status = out + 120;
 	assert(ptos_directory_read(GEMDOS_OP_DXREADDIR, 32, dir, out, out, status) == PTOS_EINVAL);
 	assert(!ptos_directory_read(GEMDOS_OP_DXREADDIR, 32, dir, out, metadata, status));
@@ -277,6 +298,7 @@ void test_filesystem(void)
 	error = 0;
 	ptos_process = other;
 	assert(ptos_directory_control(GEMDOS_OP_DCLOSEDIR, dir) == PTOS_EIHNDL);
+	assert(ptos_file_handle(91) == PTOS_EIHNDL);
 	ptos_process = bp;
 	assert(!ptos_directory_control(GEMDOS_OP_DCLOSEDIR, dir));
 	assert(ptos_directory_control(GEMDOS_OP_DCLOSEDIR, dir) == PTOS_EIHNDL);

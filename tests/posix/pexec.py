@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 import os
+import resource
 import termios
 import time
 import signal
@@ -181,9 +182,227 @@ class PexecTests(unittest.TestCase):
         self.assertEqual(result.stderr, b"")
         self.assertEqual(result.stdout, b"".join(struct.pack(">I", x & 0xffffffff) for x in expected))
 
+    def test_copied_dta_shares_search_until_retired(self):
+        directory = self.directory / "SEARCH"
+        directory.mkdir()
+        for name in ("ONE.TXT", "TWO.TXT"):
+            (directory / name).touch()
+        (directory / "GONE").symlink_to("absent")  # no metadata, skip this entry
+        p = Program()
+
+        def select(label):
+            p.push(label)
+            p.emit("3f3c001a4e415c8f")  # Fsetdta(label)
+
+        def first():
+            p.emit("4267")
+            p.push("pattern")
+            p.emit("3f3c004e4e41508f")  # Fsfirst(pattern, 0)
+            p.report()
+
+        def advance(label):
+            select(label)
+            p.emit("3f3c004f4e41548f")  # Fsnext()
+            p.report()
+
+        select("original")
+        first()
+        p.emit("41f9")
+        p.address("original")
+        p.emit("43f9")
+        p.address("copy")
+        p.emit("22d8" * 11)  # memcpy the 44-byte guest DTA
+        advance("copy")
+        advance("original")
+        first()
+        advance("copy")  # expired reference survives in the copied DTA
+        advance("original")
+        advance("original")
+        p.finish(23)
+        p.label("pattern", b"SEARCH\\*.*\0")
+        p.label("original", bytes(44))
+        p.label("copy", bytes(44))
+        self.assert_words(self.run_pair(p.image(), child()), [0, 0, -49, 0, -49, 0, -49])
+
+    def test_wildcard_skips_unresolvable_symlinks(self):
+        directory = self.directory / "SEARCH"
+        directory.mkdir()
+        (directory / "LOOP").symlink_to("LOOP")
+        (directory / ".LOOP").symlink_to(".LOOP")
+        (directory / "BAD").symlink_to("FILE/subdir")
+        (directory / "FILE").touch()
+        (directory / "GOOD").symlink_to("FILE")
+        (directory / ".HIDDEN").touch()
+        p = Program()
+        p.push("dta")
+        p.emit("3f3c001a4e415c8f")  # Fsetdta
+
+        def first(label, attr):
+            p.emit(f"3f3c{attr:04x}")
+            p.push(label)
+            p.emit("3f3c004e4e41508f")
+            p.report()
+
+        expected = []
+        for attr, matches in ((0, 2), (2, 3)):
+            first("wildcard", attr)
+            for _ in range(matches):
+                p.emit("3f3c004f4e41548f")  # Fsnext through EOF
+                p.report()
+            expected.extend([0] * matches + [-49])
+        first("loop", 0)
+        first("bad", 0)
+        p.finish(23)
+        p.label("wildcard", b"SEARCH\\*.*\0")
+        p.label("loop", b"SEARCH\\LOOP\0")
+        p.label("bad", b"SEARCH\\BAD\0")
+        p.label("dta", bytes(44))
+        self.assert_words(self.run_pair(p.image(), child()), expected + [-80, -34])
+
+    def test_search_keeps_private_fd_out_of_guest_standard_handles(self):
+        p = Program()
+        p.emit("3f3c00013f3c00454e41588f2c00")  # D6 = Fdup(1), next free fd
+        p.emit("3f063f3c003e4e41588f")  # close it
+        p.emit("42673f3c003e4e41588f")  # leave stdin available
+        p.push("dta")
+        p.emit("3f3c001a4e415c8f")
+        def first():
+            p.emit("4267")
+            p.push("pattern")
+            p.emit("3f3c004e4e41508f")
+            p.report()
+        first()
+        p.emit("42673f3c00454e41588f")  # Fdup(0) still sees closed stdin
+        p.report()
+        p.emit("3f063f3c003e4e41588f")  # Fclose(private backing)
+        p.report()
+        p.emit("3f3c00013f063f3c00464e415c8f")  # Fforce(private backing, 1)
+        p.report()
+        p.emit("3f3c000142673f3c00464e415c8f")  # Fforce(0, 1)
+        p.report()
+        first()  # retiring the search must preserve reassigned stdin
+        p.emit("42673f3c003e4e41588f")
+        p.report()
+        p.finish(23)
+        p.label("pattern", b"*.*\0")
+        p.label("dta", bytes(44))
+        self.assert_words(self.run_pair(p.image(), child()), [0, -37, -37, -37, 0, 0, 0])
+
+    def test_search_reports_descriptor_exhaustion(self):
+        p = Program()
+        p.push("dta")
+        p.emit("3f3c001a4e415c8f")  # Fsetdta
+        p.emit("3f3c00013f3c00454e41588f4a806b042c0060ec")  # Fdup(1) until full, D6 = last fd
+        p.report()
+
+        def first(pattern):
+            p.emit("4267")
+            p.push(pattern)
+            p.emit("3f3c004e4e41508f")
+            p.report()
+
+        first("wildcard")
+        first("literal")
+        p.emit("42673f3c003e4e41588f")  # release stdin only
+        first("wildcard")
+        p.emit("42673f3c00454e41588f")  # guest stdin must still be closed
+        p.report()
+        p.emit("3f063f3c003e4e41588f")  # free a usable descriptor
+        first("wildcard")
+        first("absent")
+        first("bad_path")
+        p.finish(23)
+        p.label("wildcard", b"*.*\0")
+        p.label("literal", b"SEARCH.TOS\0")
+        p.label("absent", b"ABSENT.TOS\0")
+        p.label("bad_path", b"MISSING\\*.*\0")
+        p.label("dta", bytes(44))
+        path = self.directory / "SEARCH.TOS"
+        path.write_bytes(p.image())
+        result = subprocess.run([str(PARATOS), path.name], cwd=self.directory,
+                                capture_output=True, timeout=5,
+                                preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32)))
+        self.assert_words(result, [-35, -35, -35, -35, -37, 0, -33, -34])
+
+    def test_staged_child_releases_parent_search_handle(self):
+        directory = self.directory / "SEARCH"
+        directory.mkdir()
+        for name in ("ONE.TXT", "TWO.TXT"):
+            (directory / name).touch()
+        for mode in (4, 6):
+            with self.subTest(mode=mode):
+                parent = Program()
+                parent.shrink()
+                parent.pexec(3)
+                parent.emit("2840")  # A4 = staged basepage
+                duplicate_stdout = "3f3c00013f3c00454e41588f"
+                parent.emit(duplicate_stdout + "2c00")  # D6 = next free descriptor
+                parent.report()
+                parent.emit("3f063f3c003e4e41588f")  # release it for Fsfirst
+                parent.push("dta")
+                parent.emit("3f3c001a4e415c8f4267")
+                parent.push("pattern")
+                parent.emit("3f3c004e4e41508f")
+                parent.report()
+                parent.pexec(mode, basepage=True)
+                parent.report()
+                parent.emit("3f3c004f4e41548f")  # parent still owns its search
+                parent.report()
+                parent.finish(23)
+                parent.label("child", b"CHILD.TOS\0")
+                parent.label("tail", bytes(128))
+                parent.label("pattern", b"SEARCH\\*.*\0")
+                parent.label("dta", bytes(44))
+
+                child = Program()
+                child.emit(duplicate_stdout)  # can reuse the parent's private fd
+                child.report()
+                child.finish(37)
+                result = self.run_pair(parent.image(), child.image())
+                self.assertEqual(result.returncode, 23, result.stderr)
+                before, first, available, status, following = struct.unpack(">5i", result.stdout)
+                self.assertGreaterEqual(before, 3)
+                self.assertEqual((first, available, status, following), (0, before, 37, 0))
+
     def test_load_go_retains_image(self):
         self.assert_words(self.run_pair(parent(4), child()),
                           [37, 0x12345678, 0x55aa33cc, 37, 0, 0])
+
+    def test_retained_image_rejects_previous_search_cookie(self):
+        parent = Program()
+        parent.shrink()
+        parent.pexec(3)
+        parent.emit("2840")  # A4 = the same basepage for both launches
+        for _ in range(2):
+            parent.pexec(4, basepage=True)
+            parent.report()
+        parent.finish(23)
+        parent.label("child", b"CHILD.TOS\0")
+        parent.label("tail", bytes(128))
+
+        child = Program()
+        child.push("current")
+        child.emit("3f3c001a4e415c8f4267")  # Fsetdta, push Fsfirst attributes
+        child.push("pattern")
+        child.emit("3f3c004e4e41508f")
+        child.report()
+        for dta in ("saved", "current"):
+            child.push(dta)
+            child.emit("3f3c001a4e415c8f3f3c004f4e41548f")  # Fsetdta, Fsnext
+            child.report()
+        child.emit("41f9")
+        child.address("current")
+        child.emit("43f9")
+        child.address("saved")
+        child.emit("22d8" * 11)  # save the DTA for the next launch
+        child.finish(37)
+        child.label("pattern", b"*.*\0")  # PARENT.TOS and CHILD.TOS
+        child.label("current", bytes(44))
+        child.label("saved", bytes(44))
+
+        env = self.fault_env("reuse-stage-pid") if os.environ.get("PARATOS_TEST_INTERPOSER") else None
+        self.assert_words(self.run_pair(parent.image(), child.image(), env),
+                          [0, -49, 0, 37, 0, -49, 0, 37])
 
     def test_guest_observes_inherited_ignored_signal(self):
         probe = Program()

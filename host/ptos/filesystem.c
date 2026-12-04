@@ -14,6 +14,8 @@ _Static_assert(offsetof(ptos_native_xattr, size) == 20, "native XATTR size offse
 _Static_assert(offsetof(ptos_native_xattr, stamp) == 32, "native XATTR date offset");
 _Static_assert(sizeof(ptos_native_xattr) == 56, "native XATTR size");
 
+/* Guest trap dispatch is serialized by the emulator CPU lock. */
+static uint64_t last_search_cookie;
 static ptos_search_state initial;
 static ptos_search_state *current = &initial;
 
@@ -21,10 +23,15 @@ int32_t ptos_search(uint16_t function, const char *path, uint16_t attribute)
 {
 	uint32_t address = m68k_read_memory_32(ptos_process + BP_DTA);
 	ptos_guest_buffer(address, 44);
-	ptos_search_record **link = &current->searches;
-	while (*link && ((*link)->address != address || (*link)->owner != ptos_process))
-		link = &(*link)->next;
 	int first = function == GEMDOS_OP_FSFIRST;
+	uint64_t cookie = first ? 0 : m68k_read_memory_64(address);
+	if (first && last_search_cookie == UINT64_MAX) return PTOS_ENHNDL;
+	ptos_search_record **link = &current->searches;
+	while (*link) {
+		if ((*link)->owner == ptos_process &&
+		    (first ? (*link)->address == address : (*link)->cookie == cookie)) break;
+		link = &(*link)->next;
+	}
 	ptos_search_record *record = *link;
 	if (!record) {
 		if (!first) return PTOS_ENMFIL;
@@ -36,12 +43,19 @@ int32_t ptos_search(uint16_t function, const char *path, uint16_t attribute)
 	}
 	ptos_native_dta dta = {0};
 	int32_t result = ptos_search_read(record, &dta, path, attribute, first);
+	if (!result && first) {
+		cookie = record->active ? ++last_search_cookie : 0;
+		record->cookie = cookie;
+	}
 	if (!record->active) {
 		*link = record->next;
 		free(record);
 	}
 	if (result < 0) return result;
-	for (unsigned int i = 0; i < 21; i++) m68k_write_memory_8(address + i, 0);
+	if (first) {
+		m68k_write_memory_64(address, cookie);
+		for (unsigned int i = sizeof(cookie); i < 21; i++) m68k_write_memory_8(address + i, 0);
+	}
 	m68k_write_memory_8(address + 21, dta.attribute);
 	m68k_write_memory_16(address + 22, dta.time);
 	m68k_write_memory_16(address + 24, dta.date);
@@ -100,6 +114,17 @@ typedef struct directory_handle {
 	int16_t mode;
 } directory_handle;
 
+/* In-place overlays share their native descriptor table. Hide all cursors
+ * in that table, including those owned by a different guest basepage. */
+int ptos_filesystem_private_fd(int16_t fd)
+{
+	for (directory_handle *d = current->directories; d; d = d->next)
+		if (d->handle == fd) return 1;
+	for (ptos_search_record *s = current->searches; s; s = s->next)
+		if (s->active && s->fd == fd) return 1;
+	return 0;
+}
+
 static directory_handle **directory_slot(int32_t handle)
 {
 	directory_handle **p = &current->directories;
@@ -112,7 +137,7 @@ int32_t ptos_directory_open(const char *path, int16_t mode)
 {
 	directory_handle *entry = malloc(sizeof(*entry));
 	if (!entry) return PTOS_ENSMEM;
-	int32_t handle = ptos_call(GEMDOS_OP_DOPENDIR, (intptr_t)path, mode, 0, 0);
+	int32_t handle = ptos_native_dir_open(path, mode);
 	if (handle < 0) {
 		free(entry);
 		return handle;
@@ -127,11 +152,10 @@ int32_t ptos_directory_control(uint16_t fn, int32_t handle)
 	directory_handle **slot = directory_slot(handle);
 	directory_handle *entry = *slot;
 	if (!entry) return PTOS_EIHNDL;
-	int32_t result = ptos_call(fn, handle, 0, 0, 0);
-	if (fn == GEMDOS_OP_DCLOSEDIR) {
-		*slot = entry->next;
-		free(entry);
-	}
+	if (fn == GEMDOS_OP_DREWINDDIR) return ptos_native_dir_rewind(handle);
+	int32_t result = ptos_native_dir_close(handle);
+	*slot = entry->next;
+	free(entry);
 	return result;
 }
 
@@ -157,8 +181,8 @@ int32_t ptos_directory_read(uint16_t fn, int16_t size, int32_t handle,
 	void *record = ptos_guest_buffer(buffer, size);
 	ptos_native_xattr metadata;
 	int32_t xret = 0;
-	int32_t result = ptos_native_call6(fn, size, handle, (intptr_t)record,
-		extended ? (intptr_t)&metadata : 0, extended ? (intptr_t)&xret : 0, 0);
+	int32_t result = ptos_native_dir_read(size, handle, record,
+		extended ? &metadata : NULL, extended ? &xret : NULL);
 	if (result < 0) return result;
 	if (entry->mode == 0) {
 		uint32_t index;
@@ -178,7 +202,7 @@ void ptos_filesystem_drop(uint32_t owner)
 	while (*dir) {
 		directory_handle *entry = *dir;
 		if (entry->owner != owner) { dir = &entry->next; continue; }
-		ptos_call(GEMDOS_OP_DCLOSEDIR, entry->handle, 0, 0, 0);
+		ptos_native_dir_close(entry->handle);
 		*dir = entry->next;
 		free(entry);
 	}

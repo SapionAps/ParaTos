@@ -146,23 +146,36 @@ native DTA becomes a 44-byte guest DTA, the 56-byte native XATTR becomes
 On ARM and x32, ParaTOS implements guest Fsfirst/Fsnext with pt/libc's
 DOS search cursor. It opens a native directory in short-name mode and
 reads the DOS attributes, timestamp and size with each matching alias.
-Each guest basepage and DTA address owns its cursor. Switching DTAs or
-running an overlay preserves the parent's position. Replacing a search,
-reaching EOF, or terminating its guest closes the directory handle. A failed
-search leaves the guest DTA untouched. Copying its bytes does not duplicate
-the cursor. The native PROCESS reclaims its handles when it exits.
+Fsfirst stores an opaque search reference in the guest DTA's reserved bytes.
+Fsnext through a byte-for-byte copy advances the same cursor and writes only
+the selected DTA. A new Fsfirst on the copy starts an independent search.
+Replacing the originating search, reaching EOF or terminating the guest
+retires the reference for every copy. A stale copy returns ENMFIL. Each
+guest has its own search registry. A failed search leaves the DTA untouched.
+The native PROCESS reclaims its handles when it exits.
 
-Guests can also open, read, rewind and close MiNT directory handles directly.
+The ARM and x32 backends translate the five guest MiNT directory calls through
+pt/libc’s cmpt functions. These enumerate native directory descriptors with Dreadents.
 Mode 0 supplies the native filesystem name and a four-byte big-endian guest
 index. Mode 1 supplies the short alias. Dxreaddir converts the XATTR fields
 and metadata status to the guest layout. An overlay owns its own handles.
+
+Dopendir, Dreaddir, Dxreaddir, Drewinddir, Dclosedir and classic Fsfirst/Fsnext
+require Dreadents, managed process descriptors and FO_CLOFORK support in Fopen.
+ParaTOS passes FO_CLOFORK when opening its private cursors, so the descriptor
+is close-on-fork from the moment it becomes visible. Fcntl can set FD_CLOFORK
+on an already-open descriptor. Opening the cursor atomically lets a staged
+child start even when the parent has filled the system file table. An older
+kernel can launch ParaTOS and return an error when the guest opens a cursor.
+For a matching kernel and SDK, use the pTOS revision in the native kernel job
+of ../../.github/workflows/build.yml and its lib/pt-libc submodule.
 
 Forwarding does not require a kernel implementation of the syscall. Native
 errors, including ENOSYS, return unchanged in guest D0. Signed non-positive
 Dgetcwd/Freadlink lengths use a native scratch buffer and still reach the kernel,
 so native ERANGE/ENOSYS is preserved. Converted output is
 committed only on success. Unknown structure/command ABIs still need explicit
-adapters. Directory streams, stat64 and networking remain follow-ups.
+adapters. Stat64 and networking remain follow-ups.
 Full MiNT libc startup is not yet supported.
 
 Fpipe writes two guest-order WORD handles. Fpoll and Fpoll_time64 translate the

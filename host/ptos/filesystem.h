@@ -19,11 +19,19 @@ typedef struct ptos_native_xattr {
 	uint32_t reserved2[2];
 } ptos_native_xattr;
 
+int32_t ptos_native_dir_open(const char *path, int16_t mode);
+int32_t ptos_native_dir_close(int32_t handle);
+int32_t ptos_native_dir_rewind(int32_t handle);
+int32_t ptos_native_dir_read(int16_t size, int32_t handle, void *record,
+	ptos_native_xattr *metadata, int32_t *status);
+
 /* The native adapter appends its owned directory cursor to this record. */
 typedef struct ptos_search_record {
 	struct ptos_search_record *next;
 	uint32_t owner, address;
+	uint64_t cookie;
 	int active;
+	int16_t fd;  /* native backing while the search is active */
 } ptos_search_record;
 
 ptos_search_record *ptos_search_new(void);
@@ -36,6 +44,7 @@ typedef struct ptos_search_state {
 } ptos_search_state;
 
 int32_t ptos_search(uint16_t function, const char *path, uint16_t attribute);
+int ptos_filesystem_private_fd(int16_t fd);
 int32_t ptos_directory_open(const char *path, int16_t mode);
 int32_t ptos_directory_control(uint16_t fn, int32_t handle);
 int32_t ptos_directory_read(uint16_t fn, int16_t size, int32_t handle,

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include <time.h>
 
@@ -20,6 +21,15 @@ static int fault(const char *name)
 {
 	const char *requested = getenv("PARATOS_TEST_FAULT");
 	return requested && !strcmp(requested, name);
+}
+
+pid_t getpid(void)
+{
+	pid_t pid = syscall(SYS_getpid);
+	/* Model successive staged children being assigned the same host PID. */
+	if (initial_pid && pid != initial_pid && fault("reuse-stage-pid"))
+		return initial_pid;
+	return pid;
 }
 
 pid_t fork(void)
