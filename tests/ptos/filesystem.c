@@ -56,22 +56,40 @@ static int directory_calls(void)
 	BASEPAGE *child = (BASEPAGE *)Pexec(3, "C:/FSOVL.TOS", tail, 0);
 	if ((long)child <= 0) return 8;
 #ifdef PTOS_TEST_CLONED_GUESTS
-	/* Exhaust the SFT after loading the child. Copying any private cursor
-	 * during the clone would need a free slot that no longer exists. */
-	long pressure[128];
+	/* Fill the table with both kinds of private cursor. Each wildcard
+	 * search keeps its own DTA and has a second match pending. */
+	_DTA *original = Fgetdta();
+	static union { long dir; _DTA search; } pressure[128];
 	unsigned count = 0;
 	while (count < sizeof(pressure) / sizeof(*pressure)) {
-		long token = trap_1_wlw(0x128, (long)"C:/FSCOMP", 0);
-		if (token == -35) break;
-		if (token < 0) return 11;
-		pressure[count++] = token;
+		if (count & 1) {
+			Fsetdta(&pressure[count].search);
+			rc = trap_1_wlw(0x4e, (long)"C:/FSCOMP/*.TXT", 0);
+			if (!rc && !valid(&pressure[count].search)) return 15;
+		} else {
+			rc = trap_1_wlw(0x128, (long)"C:/FSCOMP", 0);
+			pressure[count].dir = rc;
+		}
+		if (rc == -35) break;
+		if (rc < 0) return 11;
+		count++;
 	}
-	if (!count || count == sizeof(pressure) / sizeof(*pressure)) return 12;
+	Fsetdta(original);
+	if (count < 2 || count == sizeof(pressure) / sizeof(*pressure)) return 12;
 #endif
 	long result = Pexec(6, "", child, 0);
 #ifdef PTOS_TEST_CLONED_GUESTS
-	while (count)
-		if (trap_1_wl(0x12b, pressure[--count])) return 13;
+	while (count) {
+		count--;
+		if (count & 1) {
+			_DTA *dta = &pressure[count].search;
+			long first_size = dta->dta_size;
+			Fsetdta(dta);
+			if (trap_1_w(0x4f) || !valid(dta) || dta->dta_size == first_size ||
+				trap_1_w(0x4f) != -49L) return 16;
+		} else if (trap_1_wl(0x12b, pressure[count].dir)) return 13;
+	}
+	Fsetdta(original);
 #endif
 	if (result != 32) {
 		printf("directory clone backing %d child result %ld\n", (int)backing, result);

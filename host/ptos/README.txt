@@ -158,12 +158,20 @@ Mode 0 supplies the native filesystem name and a four-byte big-endian guest
 index. Mode 1 supplies the short alias. Dxreaddir converts the XATTR fields
 and metadata status to the guest layout. An overlay owns its own handles.
 
+Dopendir, Dreaddir, Dxreaddir, Drewinddir, Dclosedir and classic Fsfirst/Fsnext
+require a kernel with Dreadents, managed process descriptors and FD_CLOFORK
+support in Fcntl. ParaTOS sets this flag on its private descriptors so a staged
+child can start even when the parent has filled the system file table. An older
+kernel can launch ParaTOS and return an error when the guest opens a cursor.
+For a matching kernel and SDK, use the pTOS revision in the native kernel job
+of ../../.github/workflows/build.yml and its lib/pt-libc submodule.
+
 Forwarding does not require a kernel implementation of the syscall. Native
 errors, including ENOSYS, return unchanged in guest D0. Signed non-positive
 Dgetcwd/Freadlink lengths use a native scratch buffer and still reach the kernel,
 so native ERANGE/ENOSYS is preserved. Converted output is
 committed only on success. Unknown structure/command ABIs still need explicit
-adapters. Directory streams, stat64 and networking remain follow-ups.
+adapters. Stat64 and networking remain follow-ups.
 Full MiNT libc startup is not yet supported.
 
 Fpipe writes two guest-order WORD handles. Fpoll and Fpoll_time64 translate the
