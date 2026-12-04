@@ -163,12 +163,12 @@ int16_t PosixTaskPid(void) { return guest_pid ? guest_pid : (int16_t)getpid(); }
 int16_t PosixTaskParentPid(void) { return guest_pid ? guest_parent_pid : (int16_t)getppid(); }
 int16_t PosixRuntimeRootPid(void) { return runtime_root_id ? runtime_root_id : PosixTaskPid(); }
 
-int PosixHostFd(int fd) { return fd == family_fd ? -1 : fd; }
+int PosixHostFd(int fd) { return fd == family_fd || PosixSearchFd(fd) ? -1 : fd; }
 int PosixClose(int fd) { return close(PosixHostFd(fd)); }
 
 int PosixForce(int target, int source)
 {
-	if (target == family_fd) { errno = EBADF; return -1; }
+	if (PosixHostFd(target) < 0) { errno = EBADF; return -1; }
 	return dup2(PosixHostFd(source), target);
 }
 

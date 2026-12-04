@@ -222,6 +222,35 @@ class PexecTests(unittest.TestCase):
         p.label("copy", bytes(44))
         self.assert_words(self.run_pair(p.image(), child()), [0, 0, -49, 0, -49, 0, -49])
 
+    def test_search_keeps_private_fd_out_of_guest_standard_handles(self):
+        p = Program()
+        p.emit("3f3c00013f3c00454e41588f2c00")  # D6 = Fdup(1), next free fd
+        p.emit("3f063f3c003e4e41588f")  # close it
+        p.emit("42673f3c003e4e41588f")  # leave stdin available
+        p.push("dta")
+        p.emit("3f3c001a4e415c8f")
+        def first():
+            p.emit("4267")
+            p.push("pattern")
+            p.emit("3f3c004e4e41508f")
+            p.report()
+        first()
+        p.emit("42673f3c00454e41588f")  # Fdup(0) still sees closed stdin
+        p.report()
+        p.emit("3f063f3c003e4e41588f")  # Fclose(private backing)
+        p.report()
+        p.emit("3f3c00013f063f3c00464e415c8f")  # Fforce(private backing, 1)
+        p.report()
+        p.emit("3f3c000142673f3c00464e415c8f")  # Fforce(0, 1)
+        p.report()
+        first()  # retiring the search must preserve reassigned stdin
+        p.emit("42673f3c003e4e41588f")
+        p.report()
+        p.finish(23)
+        p.label("pattern", b"*.*\0")
+        p.label("dta", bytes(44))
+        self.assert_words(self.run_pair(p.image(), child()), [0, -37, -37, -37, 0, 0, 0])
+
     def test_load_go_retains_image(self):
         self.assert_words(self.run_pair(parent(4), child()),
                           [37, 0x12345678, 0x55aa33cc, 37, 0, 0])

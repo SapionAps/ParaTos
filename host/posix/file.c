@@ -1311,6 +1311,28 @@ struct DTAPrivate
 static struct DTAPrivate *searches;
 static uint32_t search_sequence;
 
+bool PosixSearchFd(int fd)
+{
+	for (const struct DTAPrivate *search = searches; search; search = search->next)
+		if (dirfd(search->dirh) == fd) return true;
+	return false;
+}
+
+static DIR *open_search(const char *directory)
+{
+	int fd = open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0) return NULL;
+	if (fd <= STDERR_FILENO) {
+		int moved = fcntl(fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+		close(fd);
+		if (moved < 0) return NULL;
+		fd = moved;
+	}
+	DIR *stream = fdopendir(fd);
+	if (!stream) close(fd);
+	return stream;
+}
+
 static void close_search(struct DTAPrivate **link)
 {
 	struct DTAPrivate *search = *link;
@@ -1367,7 +1389,7 @@ int32_t Fsfirst ( emuptr32_t filename, int16_t attr )
 	strcpy(priv->pattern, pattern);
 	priv->attr = attr;
 	priv->glob = glob;
-	priv->dirh = opendir(dir);
+	priv->dirh = open_search(dir);
 
 	free(path);
 	if (!priv->dirh) {
