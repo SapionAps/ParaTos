@@ -136,6 +136,15 @@ static void test_clone_context(BASEPAGE *bp)
 /* Use the original packed trap frames even when built with a newer SDK. */
 static void legacy_calls(BASEPAGE *bp)
 {
+    char entry[260];
+    XATTR attr;
+    long status, cursor = trap_1_wlw(0x128, (long)"C:\\", 0);
+    CHECK(cursor >= 0);
+    CHECK(trap_1_wwll(0x129, 2, cursor, (long)entry) == -64);
+    CHECK(trap_1_wwll(0x129, sizeof(entry), cursor, (long)entry) == 0);
+    CHECK(trap_1_wl(0x12a, cursor) == 0);
+    CHECK(trap_1_wwllll(0x142, sizeof(entry), cursor, (long)entry, (long)&attr, (long)&status) == 0 && status == 0);
+    CHECK(trap_1_wl(0x12b, cursor) == 0 && trap_1_wl(0x12b, cursor) == -37);
     _DTA a, b;
     char name[sizeof(a.dta_name)];
     CHECK(trap_1_w(0x2f) == (long)bp->p_cmdlin);

@@ -10,6 +10,15 @@ struct __attribute__((packed, aligned(2))) gemdos_frame {
 	union {
 		_DTA *dta;
 		struct ortho_pexec_args pexec;
+		int32_t dir_handle;
+		struct __attribute__((packed)) { const char *path; int16_t mode; } dir_open;
+		struct __attribute__((packed)) {
+			int16_t size;
+			int32_t handle;
+			void *name;
+			XATTR *attr;
+			long *status;
+		} dir_read;
 		struct { const char *path; int16_t attr; } first;
 		struct { POLLFD *fds; uint32_t count; int32_t timeout; } poll;
 		struct __attribute__((packed)) {
@@ -21,9 +30,23 @@ struct __attribute__((packed, aligned(2))) gemdos_frame {
 _Static_assert(offsetof(struct gemdos_frame, args) == 2, "GEMDOS argument offset");
 _Static_assert(offsetof(struct gemdos_frame, args.select.read) == 4, "Fselect mask offset");
 
+_Static_assert(offsetof(struct gemdos_frame, args.dir_read.status) == 16, "Dxreaddir status offset");
+
 long __CDECL ortho_gemdos(BASEPAGE *bp, const struct gemdos_frame *frame)
 {
 	switch (frame->opcode) {
+	case 0x128:
+		return cmpt_dopendir(frame->args.dir_open.path, frame->args.dir_open.mode);
+	case 0x129:
+		return cmpt_dreaddir(frame->args.dir_read.size, frame->args.dir_read.handle,
+			frame->args.dir_read.name);
+	case 0x12a:
+		return cmpt_drewinddir(frame->args.dir_handle);
+	case 0x12b:
+		return cmpt_dclosedir(frame->args.dir_handle);
+	case 0x142:
+		return cmpt_dxreaddir(frame->args.dir_read.size, frame->args.dir_read.handle,
+			frame->args.dir_read.name, frame->args.dir_read.attr, frame->args.dir_read.status);
 	case 0x4b:
 		return ortho_pexec(bp, &frame->args.pexec);
 	case 0x15a:

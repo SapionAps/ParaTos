@@ -28,7 +28,7 @@ prefix=${CROSS_COMPILE:-m68k-unknown-ptos-prgelf-}
 "${prefix}readelf" -dW "$interpreter" | grep -F '(NEEDED)' | grep -F "[$soname]"
 "${prefix}readelf" -dW "$interpreter" | grep -F '(NEEDED)' | grep -F "[$libc_name]"
 "${prefix}readelf" -dW "$libc" | grep -F '(SONAME)' | grep -F "[$libc_name]"
-for api in cmpt_fgetdta cmpt_fsetdta cmpt_dta_first cmpt_dta_next cmpt_fselect cmpt_fpoll; do
+for api in cmpt_dopendir cmpt_dreaddir cmpt_dxreaddir cmpt_drewinddir cmpt_dclosedir cmpt_fgetdta cmpt_fsetdta cmpt_dta_first cmpt_dta_next cmpt_fselect cmpt_fpoll; do
     "${prefix}nm" -Du "$interpreter" | grep -q " U $api$"
 done
 src=$(dirname "$0")
