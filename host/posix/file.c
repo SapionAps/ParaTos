@@ -1351,12 +1351,20 @@ static DIR *open_search(const char *directory)
 	if (fd < 0) return NULL;
 	if (fd <= STDERR_FILENO) {
 		int moved = fcntl(fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+		int error = errno;
 		close(fd);
-		if (moved < 0) return NULL;
+		if (moved < 0) {
+			errno = error;
+			return NULL;
+		}
 		fd = moved;
 	}
 	DIR *stream = fdopendir(fd);
-	if (!stream) close(fd);
+	if (!stream) {
+		int error = errno;
+		close(fd);
+		errno = error;
+	}
 	return stream;
 }
 
@@ -1385,9 +1393,10 @@ int32_t Fsfirst ( emuptr32_t filename, int16_t attr )
 			break;
 		}
 	}
+	errno = 0;
 	char* path = read_path(filename);
-	if(!path)
-		return TOS_EPTHNF;
+	if (!path)
+		return !errno || errno == ENOENT ? TOS_EPTHNF : MapErrno();
 	int s=strlen(path);
 
 	char* dir = path;
@@ -1422,12 +1431,13 @@ int32_t Fsfirst ( emuptr32_t filename, int16_t attr )
 	priv->attr = attr;
 	priv->glob = glob;
 	priv->dirh = open_search(dir);
-
-	free(path);
 	if (!priv->dirh) {
+		int32_t error = errno == ENOENT ? TOS_EPTHNF : MapErrno();
+		free(path);
 		free(priv);
-		return TOS_EFILNF;
+		return error;
 	}
+	free(path);
 	priv->owner = current_process;
 	priv->origin = current_dta;
 	if (glob) {
@@ -1486,9 +1496,11 @@ static int16_t read_search(struct DTAPrivate **link, emuptr32_t current_dta)
 	while(true)
 	{
 		attrib = 0;
+		errno = 0;
 		entry = readdir(priv->dirh);
 		if (!entry)
 		{
+			if (errno) retval = MapErrno();
 			goto cleanup;
 		}
 
@@ -1503,7 +1515,11 @@ static int16_t read_search(struct DTAPrivate **link, emuptr32_t current_dta)
 			|| strcasecmp(priv->pattern, entry->d_name) == 0
 			|| strcasecmp(priv->pattern, fn83) == 0)
 		{
-			fstatat(dirfd(priv->dirh),entry->d_name, &fileStat, 0);
+			if (fstatat(dirfd(priv->dirh), entry->d_name, &fileStat, 0) < 0) {
+				if (errno == ENOENT) continue;  /* removed entry or dangling link */
+				retval = MapErrno();
+				goto cleanup;
+			}
 			if(entry->d_name[0] == '.')
 				attrib |= 0x02;
 			if((fileStat.st_mode & S_IFMT) == S_IFDIR)

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 import os
+import resource
 import termios
 import time
 import signal
@@ -186,6 +187,7 @@ class PexecTests(unittest.TestCase):
         directory.mkdir()
         for name in ("ONE.TXT", "TWO.TXT"):
             (directory / name).touch()
+        (directory / "GONE").symlink_to("absent")  # no metadata, skip this entry
         p = Program()
 
         def select(label):
@@ -250,6 +252,42 @@ class PexecTests(unittest.TestCase):
         p.label("pattern", b"*.*\0")
         p.label("dta", bytes(44))
         self.assert_words(self.run_pair(p.image(), child()), [0, -37, -37, -37, 0, 0, 0])
+
+    def test_search_reports_descriptor_exhaustion(self):
+        p = Program()
+        p.push("dta")
+        p.emit("3f3c001a4e415c8f")  # Fsetdta
+        p.emit("3f3c00013f3c00454e41588f4a806b042c0060ec")  # Fdup(1) until full, D6 = last fd
+        p.report()
+
+        def first(pattern):
+            p.emit("4267")
+            p.push(pattern)
+            p.emit("3f3c004e4e41508f")
+            p.report()
+
+        first("wildcard")
+        first("literal")
+        p.emit("42673f3c003e4e41588f")  # release stdin only
+        first("wildcard")
+        p.emit("42673f3c00454e41588f")  # guest stdin must still be closed
+        p.report()
+        p.emit("3f063f3c003e4e41588f")  # free a usable descriptor
+        first("wildcard")
+        first("absent")
+        first("bad_path")
+        p.finish(23)
+        p.label("wildcard", b"*.*\0")
+        p.label("literal", b"SEARCH.TOS\0")
+        p.label("absent", b"ABSENT.TOS\0")
+        p.label("bad_path", b"MISSING\\*.*\0")
+        p.label("dta", bytes(44))
+        path = self.directory / "SEARCH.TOS"
+        path.write_bytes(p.image())
+        result = subprocess.run([str(PARATOS), path.name], cwd=self.directory,
+                                capture_output=True, timeout=5,
+                                preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32)))
+        self.assert_words(result, [-35, -35, -35, -35, -37, 0, -33, -34])
 
     def test_staged_child_releases_parent_search_handle(self):
         directory = self.directory / "SEARCH"

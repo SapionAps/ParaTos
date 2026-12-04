@@ -49,6 +49,10 @@ int32_t MapErrno(void)
 		return TOS_EPERM;
 	case ENFILE:
 		return TOS_ENFILE;
+	case EMFILE:
+		return TOS_ENHNDL;
+	case ENOTDIR:
+		return TOS_EPTHNF;
 	case EFBIG:
 		return TOS_EFBIG;
 	case ELOOP:
