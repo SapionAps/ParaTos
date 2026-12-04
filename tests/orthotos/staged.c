@@ -5,6 +5,7 @@
 #include <mint/basepage.h>
 #include "../../tos_errors.h"
 #include "pclone.h"
+#include "psetunimpl.h"
 #define STR_(n) #n
 #define STR(n) STR_(n)
 #define CHECK(expr) do { if (!(expr)) { Cconws("OrthoTOS Pexec FAIL line " STR(__LINE__) "\r\n"); Pterm(1); } } while (0)
@@ -136,15 +137,36 @@ static void test_clone_context(BASEPAGE *bp)
 /* Use the original packed trap frames even when built with a newer SDK. */
 static void legacy_calls(BASEPAGE *bp)
 {
-    char entry[260];
+    char entry[260], after[sizeof(entry)];
     XATTR attr;
-    long status, cursor = trap_1_wlw(0x128, (long)"C:\\", 0);
+    long status, cursor;
+    /* The same raw calls reach libcmpt only while the handler is installed. */
+    ptos_trap_handler handler = Psetunimpl(1, 0);
+    CHECK((long)handler > 0);
+    CHECK(trap_1_wlw(0x128, (long)"C:\\", 0) == TOS_EINVFN);
+    CHECK(trap_1_wwll(0x129, sizeof(entry), 0, (long)entry) == TOS_EINVFN);
+    CHECK(trap_1_wl(0x12a, 0) == TOS_EINVFN);
+    CHECK(trap_1_wl(0x12b, 0) == TOS_EINVFN);
+    CHECK(trap_1_wwllll(0x142, sizeof(entry), 0, (long)entry,
+                        (long)&attr, (long)&status) == TOS_EINVFN);
+    CHECK(Psetunimpl(1, handler) == 0);
+    cursor = trap_1_wlw(0x128, (long)"C:\\", 0);
     CHECK(cursor >= 0);
     CHECK(trap_1_wwll(0x129, 2, cursor, (long)entry) == -64);
     CHECK(trap_1_wwll(0x129, sizeof(entry), cursor, (long)entry) == 0);
+    CHECK(entry[4]);
     CHECK(trap_1_wl(0x12a, cursor) == 0);
-    CHECK(trap_1_wwllll(0x142, sizeof(entry), cursor, (long)entry, (long)&attr, (long)&status) == 0 && status == 0);
+    for (unsigned i = 0; i < sizeof(after); i++) after[i] = 0x55;
+    for (unsigned i = 0; i < sizeof(attr); i++) ((unsigned char *)&attr)[i] = 0xa5;
+    status = -1;
+    CHECK(trap_1_wwllll(0x142, sizeof(after), cursor, (long)after, (long)&attr, (long)&status) == 0 && status == 0);
+    for (unsigned i = 0; ; i++) {
+        CHECK(i < sizeof(after) && after[i] == entry[i]);
+        if (i >= 4 && !after[i]) break;
+    }
+    CHECK((attr.st_mode & 0170000) == 0040000 || (attr.st_mode & 0170000) == 0100000);
     CHECK(trap_1_wl(0x12b, cursor) == 0 && trap_1_wl(0x12b, cursor) == -37);
+    Cconws("OrthoTOS raw directory traps through libcmpt: PASS\r\n");
     _DTA a, b;
     char name[sizeof(a.dta_name)];
     CHECK(trap_1_w(0x2f) == (long)bp->p_cmdlin);

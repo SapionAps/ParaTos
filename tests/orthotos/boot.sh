@@ -51,6 +51,7 @@ pid=$!
 for i in $(seq 1 40); do
 	grep -Fq "FAIL" "$work/serial" 2>/dev/null && break
 	if grep -Fq 'OrthoTOS native PRG entry and relocation: PASS' "$work/serial" 2>/dev/null; then
+		grep -Fq 'OrthoTOS raw directory traps through libcmpt: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS raw libcmpt traps: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS native staged Pexec: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS raw shared-VM DTA isolation: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }

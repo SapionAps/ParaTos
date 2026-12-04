@@ -124,7 +124,9 @@ arguments directly from its WORD-aligned user stack. It dispatches `Fsetdta`,
 `Fgetdta`, `Fsfirst`, `Fsnext`, `Dopendir`, `Dreaddir`, `Dxreaddir`,
 `Drewinddir`, `Dclosedir`, `Fpoll` and `Fselect` to the matching compatibility library. Each staged PRG supplies
 its own basepage and search cursors. A raw shared-VM child uses its own
-userspace runtime record for DTA selection and subsequent searches.
+userspace runtime record for DTA selection and subsequent searches. Directory
+results are written directly to the PRG’s buffers. An inaccessible destination
+faults in the calling process, as it would in an ordinary library call.
 
 OrthoTOS handles the following historical `Pexec` modes locally. Launch
 and staging modes accept a null command tail or the full 128-byte GEMDOS
