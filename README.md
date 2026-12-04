@@ -119,7 +119,7 @@ Arguments use the original binfmt vectors when supplied. Loader errors after
 ELF startup terminate the interpreter process with a diagnostic.
 
 OrthoTOS registers the GEMDOS fallback with `Psetunimpl` before entering
-the guest and opts in to directory trap delegation for that image. The handler runs in the calling PRG's address space and reads
+the guest. The retired directory traps reach this handler through the ordinary missing-call path. The handler runs in the calling PRG's address space and reads
 arguments directly from its WORD-aligned user stack. It dispatches `Fsetdta`,
 `Fgetdta`, `Fsfirst`, `Fsnext`, `Dopendir`, `Dreaddir`, `Dxreaddir`,
 `Drewinddir`, `Dclosedir`, `Fpoll` and `Fselect` to the matching compatibility library. Each staged PRG supplies
