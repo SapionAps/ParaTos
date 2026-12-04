@@ -101,6 +101,26 @@ static void tfork_entry(BASEPAGE *child)
 	Pterm(0x152);
 }
 
+/* Both launches reuse the same staged image and guest data. */
+static _DTA retained_dta, previous_dta;
+static int launches;
+static void retained_search(BASEPAGE *bp)
+{
+    (void)bp;
+    CHECK(trap_1_wl(0x1a, (long)&retained_dta) == 0);
+    CHECK(trap_1_wlw(0x4e, (long)"C:\\*.PRG", 0) == 0);
+    if (!launches++) {
+        for (unsigned i = 0; i < sizeof(previous_dta); ++i)
+            ((unsigned char *)&previous_dta)[i] = ((unsigned char *)&retained_dta)[i];
+    } else {
+        CHECK(trap_1_wl(0x1a, (long)&previous_dta) == 0);
+        CHECK(trap_1_w(0x4f) == TOS_ENMFIL);
+        CHECK(trap_1_wl(0x1a, (long)&retained_dta) == 0);
+        CHECK(trap_1_w(0x4f) == 0);
+    }
+    Pterm(27);
+}
+
 /* These children start at their raw Pclone entry, without a new CRT or
  * OrthoTOS launch. Both still execute the original trap instructions. */
 static _DTA parent_selection, child_selection;
@@ -272,6 +292,9 @@ void staged_test(BASEPAGE *bp)
 		shared->p_tbase = (char *)tfork_entry;
 		if (create == 5) {
 			CHECK(Pexec(4, 0, shared, 0) == 0x152);
+			shared->p_tbase = (char *)retained_search;
+			CHECK(Pexec(4, 0, shared, 0) == 27);
+			CHECK(Pexec(4, 0, shared, 0) == 27 && launches == 2);
 		} else {
 			long child = Pexec(104, 0, shared, 0);
 			CHECK(child > 0 && (Pwaitpid(child, 0, 0) & 255) == 0x52);
