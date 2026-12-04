@@ -685,6 +685,7 @@ static _Noreturn void run_staged(uint16_t slot, int16_t parent, pid_t host_paren
 	guest_pid = slot;
 	guest_parent_pid = parent;
 	discard_inherited_children();
+	PosixCloseInheritedSearches();
 	PosixResume();
 	if (!family->entries[slot].retained) _exit(1);
 	PosixSignalExec();

@@ -251,6 +251,46 @@ class PexecTests(unittest.TestCase):
         p.label("dta", bytes(44))
         self.assert_words(self.run_pair(p.image(), child()), [0, -37, -37, -37, 0, 0, 0])
 
+    def test_staged_child_releases_parent_search_handle(self):
+        directory = self.directory / "SEARCH"
+        directory.mkdir()
+        for name in ("ONE.TXT", "TWO.TXT"):
+            (directory / name).touch()
+        for mode in (4, 6):
+            with self.subTest(mode=mode):
+                parent = Program()
+                parent.shrink()
+                parent.pexec(3)
+                parent.emit("2840")  # A4 = staged basepage
+                duplicate_stdout = "3f3c00013f3c00454e41588f"
+                parent.emit(duplicate_stdout + "2c00")  # D6 = next free descriptor
+                parent.report()
+                parent.emit("3f063f3c003e4e41588f")  # release it for Fsfirst
+                parent.push("dta")
+                parent.emit("3f3c001a4e415c8f4267")
+                parent.push("pattern")
+                parent.emit("3f3c004e4e41508f")
+                parent.report()
+                parent.pexec(mode, basepage=True)
+                parent.report()
+                parent.emit("3f3c004f4e41548f")  # parent still owns its search
+                parent.report()
+                parent.finish(23)
+                parent.label("child", b"CHILD.TOS\0")
+                parent.label("tail", bytes(128))
+                parent.label("pattern", b"SEARCH\\*.*\0")
+                parent.label("dta", bytes(44))
+
+                child = Program()
+                child.emit(duplicate_stdout)  # can reuse the parent's private fd
+                child.report()
+                child.finish(37)
+                result = self.run_pair(parent.image(), child.image())
+                self.assertEqual(result.returncode, 23, result.stderr)
+                before, first, available, status, following = struct.unpack(">5i", result.stdout)
+                self.assertGreaterEqual(before, 3)
+                self.assertEqual((first, available, status, following), (0, before, 37, 0))
+
     def test_load_go_retains_image(self):
         self.assert_words(self.run_pair(parent(4), child()),
                           [37, 0x12345678, 0x55aa33cc, 37, 0, 0])

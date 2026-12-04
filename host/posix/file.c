@@ -1341,6 +1341,12 @@ static void close_search(struct DTAPrivate **link)
 	free(search);
 }
 
+/* Called in the forked host child before a fresh staged PRG starts. */
+void PosixCloseInheritedSearches(void)
+{
+	while (searches) close_search(&searches);
+}
+
 static int16_t read_search(struct DTAPrivate **link, emuptr32_t current_dta);
 
 int32_t Fsfirst ( emuptr32_t filename, int16_t attr )
