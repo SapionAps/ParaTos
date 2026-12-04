@@ -33,7 +33,7 @@ for api in cmpt_dopendir cmpt_dreaddir cmpt_dxreaddir cmpt_drewinddir cmpt_dclos
 done
 src=$(dirname "$0")
 "${prefix}gcc" -m68000 -Os -ffreestanding -fno-builtin -nostdlib -no-pie \
-	-I"$kernel/lib/pt-libc/include" -iquote "$kernel/include" -Wl,-m,m68kmintelf,-e,_start,--build-id=none \
+	-include "$kernel/obj/autoconf.h" -I"$kernel/lib/pt-libc/include" -iquote "$kernel/include" -Wl,-m,m68kmintelf,-e,_start,--build-id=none \
 	"$src/staged.S" "$src/staged.c" -o "$work/STAGED.PRG"
 "${prefix}gcc" -m68000 -c "$src/return.S" -o "$work/return.o"
 "${prefix}objcopy" -O binary -j .text "$work/return.o" "$work/RETURN.PRG"
@@ -53,7 +53,7 @@ for i in $(seq 1 40); do
 	if grep -Fq 'OrthoTOS native PRG entry and relocation: PASS' "$work/serial" 2>/dev/null; then
 		grep -Fq 'OrthoTOS raw directory traps through libcmpt: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS raw libcmpt traps: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
-		grep -F 'OrthoTOS raw Pfork wildcard inheritance: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+		grep -E 'OrthoTOS (raw Pfork wildcard inheritance|unavailable Pfork preserves wildcard search): PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -F 'OrthoTOS staged Pexec with a full file table and active Fsfirst: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS native staged Pexec: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS raw shared-VM DTA isolation: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }

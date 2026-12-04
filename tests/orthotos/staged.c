@@ -244,6 +244,7 @@ static void fork_search(BASEPAGE *bp)
     CHECK(trap_1_wlw(0x4e, (long)"C:\\*.PRG", 0) == 0);
     char first = dta.dta_name[0];
     long pid = Pfork();
+#if CONF_WITH_FORK
     CHECK(pid >= 0);
     if (!pid) {
         char byte;
@@ -258,10 +259,17 @@ static void fork_search(BASEPAGE *bp)
     }
     long status = Pwaitpid(pid, 0, 0);
     CHECK((status >> 16) == pid && !(status & 65535));
+#else
+    CHECK(pid == TOS_EINVFN);
+#endif
     CHECK(trap_1_w(0x4f) == 0 && dta.dta_name[0] != first);
     CHECK(trap_1_w(0x4f) == TOS_ENMFIL);
     CHECK(trap_1_wl(0x1a, (long)bp->p_cmdlin) == 0);
+#if CONF_WITH_FORK
     Cconws("OrthoTOS raw Pfork wildcard inheritance: PASS\r\n");
+#else
+    Cconws("OrthoTOS unavailable Pfork preserves wildcard search: PASS\r\n");
+#endif
 }
 
 /* A staged PRG starts with a fresh Fsfirst registry. An abandoned parent
