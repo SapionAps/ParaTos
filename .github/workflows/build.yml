@@ -136,5 +136,5 @@ jobs:
             paratos/build/ptos/kernel-*/native/host/ptos/m68k-disk-test/*.log
             paratos/build/ptos/kernel-*/native/host/ptos/m68k-disk-test/kernel.json
             paratos/build/ptos/kernel-*/native/Testing/Temporary/LastTest.log
-            paratos/build/ptos/kernel-*/native/host/ptos/paratos.prg
+            paratos/build/ptos/kernel-*/native/host/ptos/para.tos
           if-no-files-found: ignore

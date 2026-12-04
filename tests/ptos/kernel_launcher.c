@@ -37,7 +37,7 @@ static char *const vdi_args[] = {"C:\\VDI.TOS", NULL};
 static char *const read_fault_args[] = {"C:\\FAULT.TOS", "read", NULL};
 static char *const write_fault_args[] = {"C:\\FAULT.TOS", "write", NULL};
 static char *const script_args[] = {"C:/SCRIPT.SH", "two words", "", NULL};
-static char *const explicit_args[] = {"C:\\BIN\\PARATOS.PRG", "C:/CLI.TOS", "two words", "", NULL};
+static char *const explicit_args[] = {"C:\\BIN\\para.tos", "C:/CLI.TOS", "two words", "", NULL};
 static char *const relaunch_args[] = {"arbitrary native argv zero", "C:/CLI.TOS", NULL};
 #ifdef PTOS_TEST_EXEC_REPLACEMENT
 static char *const replace_prg_env[] = {"DEMO=replace-prg", NULL};
@@ -77,7 +77,7 @@ int main(void)
 		{"native-image guest read fault", "C:\\FAULT.TOS", read_fault_args, demo_env, 255},
 		{"partial low-memory guest write fault", "C:\\FAULT.TOS", write_fault_args, demo_env, 255},
 		{"shebang with 68k interpreter", "C:\\SCRIPT.SH", script_args, demo_env, 42},
-		{"explicit emulator CLI", "C:\\BIN\\PARATOS.PRG", explicit_args, demo_env, 37},
+		{"explicit emulator CLI", "C:\\BIN\\para.tos", explicit_args, demo_env, 37},
 		{"renamed emulator relaunch without binfmt", "C:\\BIN\\RENAMED.TOS", relaunch_args, cli_relaunch_env, 43},
 		{"guest relaunch with 1024 arguments", "C:\\CLI.TOS", cli_inherit, cli_argv_limit_env, 46},
 #ifdef PTOS_TEST_EXEC_REPLACEMENT

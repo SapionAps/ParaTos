@@ -82,12 +82,12 @@ def run(args):
     with tempfile.TemporaryDirectory(prefix="staging-", dir=output) as temporary:
         stage = Path(temporary)
         (stage / "BIN").mkdir()
-        shutil.copyfile(args.paratos, stage / "BIN/PARATOS.PRG")
+        shutil.copyfile(args.paratos, stage / "BIN/para.tos")
         shutil.copyfile(args.launcher, stage / "EMUCON.TOS")
         # Root-relative interpreter paths resolve on the boot drive. Exercise
         # both accepted separators and keep the emulator out of the disk root.
         (stage / "PTOS.INI").write_bytes(
-            b"[binfmt.tos68k]\r\nmagic=601A\r\ninterpreter=/BIN\\PARATOS.PRG\r\n")
+            b"[binfmt.tos68k]\r\nmagic=601A\r\ninterpreter=/BIN\\para.tos\r\n")
         original = None
         if args.test_disk:
             shutil.copyfile(args.test_disk, output / "disk.img")

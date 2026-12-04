@@ -2,7 +2,7 @@
 # Boot a raw PRG as the disk shell. The kernel selects the interpreter by magic.
 set -eu
 kernel=${1:?pTOS build tree}
-interpreter=${2:?ORTHOTOS.TOS}
+interpreter=${2:?ortho.tos}
 library=${3:?m68k libcmpt.so}
 libc=${4:?matching m68k libc.so}
 work=$(mktemp -d)
@@ -21,7 +21,7 @@ case "$(basename "$library")" in
 esac
 cp "$library" "$work/GEMSYS/LIB/M68K/$(printf '%s' "$soname" | tr '[:lower:]' '[:upper:]')"
 cp "$libc" "$work/GEMSYS/LIB/M68K/$(printf '%s' "$libc_name" | tr '[:lower:]' '[:upper:]')"
-cp "$interpreter" "$work/BIN/ORTHOTOS.TOS"
+cp "$interpreter" "$work/BIN/ortho.tos"
 prefix=${CROSS_COMPILE:-m68k-unknown-ptos-prgelf-}
 "${prefix}gcc" -m68000 -c "$(dirname "$0")/entry.S" -o "$work/entry.o"
 "${prefix}objcopy" -O binary -j .text "$work/entry.o" "$work/EMUCON.TOS"
@@ -40,7 +40,7 @@ src=$(dirname "$0")
 cat > "$work/PTOS.INI" <<'INI'
 [binfmt.tos68k]
 magic=601a
-interpreter=/BIN/ORTHOTOS.TOS
+interpreter=/BIN/ortho.tos
 INI
 sh "$kernel/tools/mkhdisk.sh" "$work/disk.img" 33554432 "$work/BIN" "$work/GEMSYS" "$work/EMUCON.TOS" "$work/STAGED.PRG" "$work/RETURN.PRG" "$work/PTOS.INI" >/dev/null
 qemu-system-m68k -M virt -cpu m68040 -m 128 -nic none -display none -monitor none \

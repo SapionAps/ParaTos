@@ -19,9 +19,9 @@ ParaTos uses cmake to build the project. The following should work:
 	cmake ..
 	make
 
-You should now be able to run the generated paratos executable on simple Tos executables:
+You should now be able to run the generated `para.tos` executable on simple Tos executables:
 
-	./paratos hello.tos
+	./para.tos hello.tos
 
 Currently, only a handful of trap #1 functions have been implemented, so you should get a lot of unimplemented function call errors.
 
@@ -37,7 +37,7 @@ relocation, arguments, basepages, guest allocation, cookies and 8.3 names.
 access, endian conversion and CPU setup/diagnostics. These use standard C
 and the CPU interface without POSIX headers. `mushashi/` contains the CPU.
 
-The default build selects the POSIX backend and still produces `build/paratos`.
+The default build selects the POSIX backend and produces `build/para.tos`.
 `PARATOS_PTOS=ON` selects `host/ptos` through the ARM or x32 toolchain file.
 
 Run all CTest checks, or one POSIX integration check:
@@ -85,7 +85,7 @@ cmake -S . -B build-orthotos -DCMAKE_TOOLCHAIN_FILE=cmake/ptos-m68k.cmake \
     -DPTOS_KERNEL_DIR=/path/to/ptos \
     -DPTOS_LIBC_BUILD_DIR=/path/to/ptos/obj/pt-libc-build
 cmake --build build-orthotos --target orthotos
-tests/orthotos/boot.sh /path/to/ptos build-orthotos/host/orthotos/ORTHOTOS.TOS \
+tests/orthotos/boot.sh /path/to/ptos build-orthotos/host/orthotos/ortho.tos \
     /path/to/ptos/obj/pt-libc-build/cmpt/m68k-unknown-ptos-prgelf/libcmpt.so \
     /path/to/ptos/obj/pt-libc-build/shared/m68k-unknown-ptos-prgelf/libc.so
 ```
@@ -98,14 +98,14 @@ with `make ORTHOTOS_FASTCALL=OFF orthotos-boot-test` or
 `make ORTHOTOS_FASTCALL=ON orthotos-boot-test`. Both work on either kernel ABI.
 PRGs use the same WORD-aligned GEMDOS stack in all four combinations.
 
-Install the ELF as `BIN/ORTHOTOS.TOS` and put `LD.SO` and its required
+Install the ELF as `BIN/ortho.tos` and put `LD.SO` and its required
 `LIBC.SO` and `LIBCMPT.SO` (fastcall builds use `LIBCF.SO` and `LIBCMPTF.SO`) in `GEMSYS/LIB/M68K`. Put this rule in
 `PTOS.INI` on the boot drive.
 
 ```ini
 [binfmt.tos68k]
 magic=601a
-interpreter=/BIN/ORTHOTOS.TOS
+interpreter=/BIN/ortho.tos
 ```
 
 The interpreter reserves the page at 0x6000, places the basepage at 0x6f00

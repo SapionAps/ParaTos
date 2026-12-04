@@ -12,7 +12,7 @@
 int main(int argc, char **argv, char **envp)
 {
 	if (argc < 2) {
-		fputs("Usage: ORTHOTOS.TOS program [arguments]\n", stderr);
+		fputs("Usage: ortho.tos program [arguments]\n", stderr);
 		return 2;
 	}
 	const char *path = argv[1], *executable = argv[0];

@@ -21,7 +21,7 @@ int main(int argc, char **argv)
 {
 	if (argc < 2)
 	{
-		fprintf(stderr, "usage: paratos.prg <program.prg> [arguments...]\n");
+		fprintf(stderr, "usage: para.tos <program.prg> [arguments...]\n");
 		return 1;
 	}
 	if ((uintptr_t)&main < PTOS_NATIVE_BASE)

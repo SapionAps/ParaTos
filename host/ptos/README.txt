@@ -15,12 +15,12 @@ merged as fc3148179494f1b507ed38ee4c328ad52624fecf:
 https://github.com/kelihlodversson/pTOS/pull/949
 The native backend is boot-tested on both ARM and x32.
 
-For direct execution, place the native emulator at BIN/PARATOS.PRG on the
+For direct execution, place the native emulator at BIN/para.tos on the
 boot drive and add this section to PTOS.INI in that drive's root:
 
   [binfmt.tos68k]
   magic=601A
-  interpreter=/BIN\PARATOS.PRG
+  interpreter=/BIN\para.tos
 
 The kernel reads PTOS.INI at boot. Both path separators are accepted;
 the root-relative interpreter path uses the boot drive even when a caller
@@ -55,7 +55,7 @@ in separate directories below build/.
       -DPTOS_ELF_CRT0="$PWD/build/ptos/pt-libc/objs/elfcrt0.o" \
       -DCMAKE_BUILD_TYPE=Release
   cmake --build build/ptos/native -j4
-  readelf -h -l build/ptos/native/host/ptos/paratos.prg
+  readelf -h -l build/ptos/native/host/ptos/para.tos
 
 This builds an ELFCLASS32 / EM_X86_64 executable using the x32 ABI.
 The explicit x86-64 instruction baseline is required even when the build
@@ -77,7 +77,7 @@ For ARM, use a separate pt/libc build and the ARM toolchain file:
       -DPTOS_ELF_CRT0="$PWD/build/ptos/arm-pt-libc/objs/elfcrt0.o" \
       -DCMAKE_BUILD_TYPE=Release
   cmake --build build/ptos/arm-native -j4
-  arm-none-eabi-readelf -h -l build/ptos/arm-native/host/ptos/paratos.prg
+  arm-none-eabi-readelf -h -l build/ptos/arm-native/host/ptos/para.tos
 
 The ARM result is ELFCLASS32 / EM_ARM, EABI5, VFP hard-float, compiled for
 ARMv6 in ARM mode (Pi 1 and newer ARM targets). It uses word relocations
@@ -90,7 +90,7 @@ authorize relocating the native program into guest RAM.
 
 Invoke it on pTOS as:
 
-  paratos.prg program.prg [arguments...]
+  para.tos program.prg [arguments...]
 
 Boot-configured binfmt/shebang dispatch is a separate feature:
 https://github.com/kelihlodversson/pTOS/issues/944
