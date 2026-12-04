@@ -159,9 +159,11 @@ index. Mode 1 supplies the short alias. Dxreaddir converts the XATTR fields
 and metadata status to the guest layout. An overlay owns its own handles.
 
 Dopendir, Dreaddir, Dxreaddir, Drewinddir, Dclosedir and classic Fsfirst/Fsnext
-require a kernel with Dreadents, managed process descriptors and atomic FO_CLOFORK
-support in Fcntl. ParaTOS sets this flag on its private descriptors so a staged
-child can start even when the parent has filled the system file table. An older
+require Dreadents, managed process descriptors and FO_CLOFORK support in Fopen.
+ParaTOS passes FO_CLOFORK when opening its private cursors, so the descriptor
+is close-on-fork from the moment it becomes visible. Fcntl can set FD_CLOFORK
+on an already-open descriptor. Opening the cursor atomically lets a staged
+child start even when the parent has filled the system file table. An older
 kernel can launch ParaTOS and return an error when the guest opens a cursor.
 For a matching kernel and SDK, use the pTOS revision in the native kernel job
 of ../../.github/workflows/build.yml and its lib/pt-libc submodule.
