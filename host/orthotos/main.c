@@ -65,7 +65,6 @@ int main(int argc, char **argv, char **envp)
 	free(environment);
 	if (!rc) rc = ortho_register(bp);
 	if (!rc) {
-		Fsetdta(bp->p_dta);
 		orthotos_enter(bp, bp->p_tbase, bp->p_hitpa);
 	}
 failed:

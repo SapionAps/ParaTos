@@ -5,6 +5,7 @@
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 #include "orthotos.h"
+#include <mint/runtime_context.h>
 #include "guest_exec.h"
 #include "guest_launch.h"
 #include "tos_errors.h"
@@ -41,7 +42,9 @@ long ortho_set_interpreter(const char *path)
 
 long ortho_register(BASEPAGE *bp)
 {
-	long rc = (long)Psetunimpl(1, (ptos_trap_handler)((uintptr_t)bp & ~(ORTHO_PAGE-1)));
+	long rc = mint_runtime_bind(bp);
+	if (rc < 0) return rc;
+	rc = (long)Psetunimpl(1, (ptos_trap_handler)((uintptr_t)bp & ~(ORTHO_PAGE-1)));
 	return rc < 0 ? rc : 0;
 }
 
@@ -66,7 +69,9 @@ static void start(void *argument)
 {
 	BASEPAGE *bp = argument;
 	if (ortho_register(bp) < 0) Pterm(1);
-	Fsetdta(bp->p_dta);
+	/* A reusable staged TPA starts with fresh directory ownership. */
+	memset(&ortho_stage(bp)->searches, 0, sizeof(cmpt_search_set));
+	cmpt_fsetdta(bp, (_DTA *)bp->p_cmdlin);
 	orthotos_enter(bp, ortho_stage(bp)->entry, ortho_stage(bp)->top);
 }
 
@@ -155,7 +160,7 @@ unlock:
 
 /* Read in page-sized checked spans. The block ends at a double NUL, which
  * may straddle a page, and the pathname ends at a single NUL. */
-static long string_bytes(const char *s, size_t limit, int environment)
+long ortho_string_bytes(const char *s, size_t limit, int environment)
 {
 	size_t used = 0;
 	int zero = 0;
@@ -203,11 +208,11 @@ long ortho_pexec(BASEPAGE *current, const struct trap_args *packed)
 		if ((unsigned char)tail[0] > 127) return TOS_EBADARG;
 	}
 	const char *env = args.env ? args.env : current->p_env;
-	long n = string_bytes(env, ORTHO_ENV_MAX, 1);
+	long n = ortho_string_bytes(env, ORTHO_ENV_MAX, 1);
 	if (n < 0) return n;
 	const char *path = mode == 5 || mode == 7 ? NULL : args.path;
 	if (mode != 5 && mode != 7) {
-		long rc = string_bytes(path, PEXECVE_PATH_MAX, 0);
+		long rc = ortho_string_bytes(path, PEXECVE_PATH_MAX, 0);
 		if (rc < 0) return rc;
 	}
 	if (stage) {

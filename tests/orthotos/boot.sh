@@ -3,6 +3,7 @@
 set -eu
 kernel=${1:?pTOS build tree}
 interpreter=${2:?ORTHOTOS.TOS}
+library=${3:?m68k libcmpt.so}
 work=$(mktemp -d)
 pid=
 cleanup() {
@@ -10,14 +11,20 @@ cleanup() {
 	rm -rf "$work"
 }
 trap cleanup EXIT
-mkdir "$work/BIN"
+mkdir -p "$work/BIN" "$work/GEMSYS/LIB/M68K"
+cp "$kernel/obj/ldso/ld.so" "$work/GEMSYS/LIB/M68K/LD.SO"
+cp "$library" "$work/GEMSYS/LIB/M68K/LIBCMPT.SO"
 cp "$interpreter" "$work/BIN/ORTHOTOS.TOS"
 prefix=${CROSS_COMPILE:-m68k-unknown-ptos-prgelf-}
 "${prefix}gcc" -m68000 -c "$(dirname "$0")/entry.S" -o "$work/entry.o"
 "${prefix}objcopy" -O binary -j .text "$work/entry.o" "$work/EMUCON.TOS"
+"${prefix}readelf" -dW "$interpreter" | grep -F '(NEEDED)' | grep -F '[libcmpt.so]'
+for api in cmpt_fgetdta cmpt_fsetdta cmpt_dta_first cmpt_dta_next cmpt_fselect cmpt_fpoll; do
+    "${prefix}nm" -Du "$interpreter" | grep -q " U $api$"
+done
 src=$(dirname "$0")
 "${prefix}gcc" -m68000 -Os -ffreestanding -fno-builtin -nostdlib -no-pie \
-	-I"$kernel/lib/pt-libc/include" -Wl,-m,m68kmintelf,-e,_start,--build-id=none \
+	-I"$kernel/lib/pt-libc/include" -iquote "$kernel/include" -Wl,-m,m68kmintelf,-e,_start,--build-id=none \
 	"$src/staged.S" "$src/staged.c" -o "$work/STAGED.PRG"
 "${prefix}gcc" -m68000 -c "$src/return.S" -o "$work/return.o"
 "${prefix}objcopy" -O binary -j .text "$work/return.o" "$work/RETURN.PRG"
@@ -26,7 +33,7 @@ cat > "$work/PTOS.INI" <<'INI'
 magic=601a
 interpreter=/BIN/ORTHOTOS.TOS
 INI
-sh "$kernel/tools/mkhdisk.sh" "$work/disk.img" 33554432 "$work/BIN" "$work/EMUCON.TOS" "$work/STAGED.PRG" "$work/RETURN.PRG" "$work/PTOS.INI" >/dev/null
+sh "$kernel/tools/mkhdisk.sh" "$work/disk.img" 33554432 "$work/BIN" "$work/GEMSYS" "$work/EMUCON.TOS" "$work/STAGED.PRG" "$work/RETURN.PRG" "$work/PTOS.INI" >/dev/null
 qemu-system-m68k -M virt -cpu m68040 -m 128 -nic none -display none -monitor none \
 	-kernel "$kernel/virt-m68k.elf" -global virtio-mmio.force-legacy=false \
 	-drive "if=none,id=disk,format=raw,file=$work/disk.img" -device virtio-blk-device,drive=disk \
@@ -35,7 +42,11 @@ pid=$!
 for i in $(seq 1 40); do
 	grep -Fq "FAIL" "$work/serial" 2>/dev/null && break
 	if grep -Fq 'OrthoTOS native PRG entry and relocation: PASS' "$work/serial" 2>/dev/null; then
+		grep -Fq 'OrthoTOS raw libcmpt traps: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS native staged Pexec: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+		grep -Fq 'OrthoTOS raw shared-VM DTA isolation: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+		echo 'OrthoTOS raw libcmpt traps: PASS'
+		echo 'OrthoTOS raw shared-VM DTA isolation: PASS'
 		echo 'OrthoTOS native staged Pexec: PASS'
 		echo 'OrthoTOS native PRG entry and relocation: PASS'
 		exit 0

@@ -1,7 +1,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
-#include <mint/basepage.h>
+#include <mint/cmpt.h>
 
 enum { ORTHO_PAGE = 4096, ORTHO_TEXT = 0x7000, ORTHO_ENV_MAX = 32766 };
 /* Private padding between the per-image trap entry and the clone stack. */
@@ -11,6 +11,7 @@ struct ortho_stage {
 	char *environment;
 	void *entry;
 	void *top;
+	cmpt_search_set searches;
 };
 static inline struct ortho_stage *ortho_stage(BASEPAGE *bp)
 {
@@ -21,3 +22,6 @@ long ortho_image(const char *path, uint32_t flags, int initial, BASEPAGE *parent
 long ortho_set_interpreter(const char *path);
 long ortho_register(BASEPAGE *bp);
 void orthotos_enter(BASEPAGE *bp, void *entry, void *top) __attribute__((noreturn));
+long ortho_string_bytes(const char *s, size_t limit, int environment);
+struct trap_args;
+long ortho_pexec(BASEPAGE *bp, const struct trap_args *args);

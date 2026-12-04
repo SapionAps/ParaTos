@@ -85,10 +85,12 @@ cmake -S . -B build-orthotos -DCMAKE_TOOLCHAIN_FILE=cmake/ptos-m68k.cmake \
     -DPTOS_KERNEL_DIR=/path/to/ptos \
     -DPTOS_LIBC_BUILD_DIR=/path/to/ptos/obj/pt-libc-build
 cmake --build build-orthotos --target orthotos
-tests/orthotos/boot.sh /path/to/ptos build-orthotos/host/orthotos/ORTHOTOS.TOS
+tests/orthotos/boot.sh /path/to/ptos build-orthotos/host/orthotos/ORTHOTOS.TOS \
+    /path/to/ptos/obj/pt-libc-build/cmpt/m68k-unknown-ptos-prgelf/libcmpt.so
 ```
 
-Install the ELF as `BIN/ORTHOTOS.TOS` on a test disk and put this rule in
+Install the ELF as `BIN/ORTHOTOS.TOS` and install `LD.SO` and `LIBCMPT.SO`
+under `GEMSYS/LIB/M68K` on the same disk. Put this rule in
 `PTOS.INI` on the boot drive.
 
 ```ini
@@ -108,7 +110,13 @@ Arguments use the original binfmt vectors when supplied. Loader errors after
 ELF startup terminate the interpreter process with a diagnostic.
 
 OrthoTOS registers the GEMDOS fallback with `Psetunimpl` before entering
-the guest. It handles these historical `Pexec` modes:
+the guest. OrthoTOS decodes the original WORD-aligned trap frames for
+`Fsetdta`, `Fgetdta`, `Fsfirst`, `Fsnext`, `Fpoll` and `Fselect` and calls
+the corresponding implementations in `libcmpt.so`. Each staged PRG supplies
+its own basepage and search cursors. A raw shared-VM child uses its own
+userspace runtime record for DTA selection and subsequent searches.
+
+OrthoTOS handles the following historical `Pexec` modes locally.
 
 | Modes | Operation | Ownership and result |
 | --- | --- | --- |
@@ -125,6 +133,4 @@ registers, a relocation across two pages, writable DATA on the last TEXT
 page, and PID preservation on replacement. Companion CI runs the fixture
 on standard and fastcall virt-m68k kernels.
 
-This target currently uses static pt/libc ELF startup. Runtime-linker and
-libcmpt integration, accessory entry and release-image qualification are
-tracked in [pTOS #1104](https://github.com/kelihlodversson/pTOS/issues/1104).
+Accessory entry and release-image qualification are tracked in [pTOS #1104](https://github.com/kelihlodversson/pTOS/issues/1104).

@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: 171eb767931992be4e34066ec8994e145f5f3f9e
+          ref: b2ac6a8334fac80e18a2df1f058b1741f27fd25b
           submodules: recursive
       - uses: actions/checkout@v4
         with:
@@ -51,11 +51,12 @@ jobs:
           PYCONFIG
           fi
           make -j2
-          make "$PWD/obj/pt-libc-build/./objs/elfcrt0.o"
+          library="$PWD/obj/pt-libc-build/cmpt/m68k-unknown-ptos-prgelf/libcmpt.so"
+          make obj/ldso/ld.so "$library" "$PWD/obj/pt-libc-build/./objs/elfcrt0.o"
           cmake -S paratos -B orthotos-build -DCMAKE_TOOLCHAIN_FILE=cmake/ptos-m68k.cmake \
             -DPTOS_KERNEL_DIR="$PWD" -DPTOS_LIBC_BUILD_DIR="$PWD/obj/pt-libc-build"
           cmake --build orthotos-build --target orthotos
-          paratos/tests/orthotos/boot.sh "$PWD" orthotos-build/host/orthotos/ORTHOTOS.TOS
+          paratos/tests/orthotos/boot.sh "$PWD" orthotos-build/host/orthotos/ORTHOTOS.TOS "$library"
 
   posix:
     name: POSIX (${{ matrix.os }})
