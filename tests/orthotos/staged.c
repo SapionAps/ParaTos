@@ -192,13 +192,19 @@ static void legacy_calls(BASEPAGE *bp)
     CHECK(trap_1_wl(0x1a, (long)&a) == 0 && bp->p_dta == (char *)&a);
     CHECK(trap_1_wlw(0x4e, (long)"C:\\*.PRG", 0) == 0);
     for (unsigned i = 0; i < sizeof(name); i++) name[i] = a.dta_name[i];
+    for (unsigned i = 0; i < sizeof(b.dta_buf); i++) b.dta_buf[i] = 0;
     CHECK(trap_1_wl(0x1a, (long)&b) == 0);
     CHECK(trap_1_w(0x4f) == -49);
     CHECK(trap_1_wlw(0x4e, (long)"C:\\RETURN.PRG", 0) == 0);
     CHECK(trap_1_w(0x4f) == -49);
     CHECK(trap_1_wl(0x1a, (long)&a) == 0 && trap_1_w(0x2f) == (long)&a);
-    for (unsigned i = 0; i < sizeof(a.dta_buf); i++) a.dta_buf[i] = -1;
-    CHECK(trap_1_w(0x4f) == 0 && a.dta_name[0] != name[0]);
+    CHECK(trap_1_wl(0x1a, (long)&b) == 0);
+    for (unsigned i = 0; i < sizeof(b.dta_buf); i++) b.dta_buf[i] = -1;
+    CHECK(trap_1_w(0x4f) == -49);
+    for (unsigned i = 0; i < sizeof(b); i++)
+        ((unsigned char *)&b)[i] = ((unsigned char *)&a)[i];
+    CHECK(trap_1_w(0x4f) == 0 && b.dta_name[0] != name[0]);
+    CHECK(trap_1_wl(0x1a, (long)&a) == 0 && a.dta_name[0] == name[0]);
     CHECK(trap_1_w(0x4f) == -49);
     CHECK(trap_1_wl(0x1a, (long)bp->p_cmdlin) == 0);
     long fd = Fopen("C:\\RETURN.PRG", 0);

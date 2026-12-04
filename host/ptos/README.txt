@@ -146,11 +146,13 @@ native DTA becomes a 44-byte guest DTA, the 56-byte native XATTR becomes
 On ARM and x32, ParaTOS implements guest Fsfirst/Fsnext with pt/libc's
 DOS search cursor. It opens a native directory in short-name mode and
 reads the DOS attributes, timestamp and size with each matching alias.
-Each guest basepage and DTA address owns its cursor. Switching DTAs or
-running an overlay preserves the parent's position. Replacing a search,
-reaching EOF, or terminating its guest closes the directory handle. A failed
-search leaves the guest DTA untouched. Copying its bytes does not duplicate
-the cursor. The native PROCESS reclaims its handles when it exits.
+Fsfirst stores an opaque search reference in the guest DTA's reserved bytes.
+Fsnext through a byte-for-byte copy advances the same cursor and writes only
+the selected DTA. A new Fsfirst on the copy starts an independent search.
+Replacing the originating search, reaching EOF or terminating the guest
+retires the reference for every copy. A stale copy returns ENMFIL. Each
+guest has its own search registry. A failed search leaves the DTA untouched.
+The native PROCESS reclaims its handles when it exits.
 
 The ARM and x32 backends translate the five guest MiNT directory calls through
 pt/libc’s cmpt functions. These enumerate native directory descriptors with Dreadents.

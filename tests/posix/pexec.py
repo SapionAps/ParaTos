@@ -181,6 +181,47 @@ class PexecTests(unittest.TestCase):
         self.assertEqual(result.stderr, b"")
         self.assertEqual(result.stdout, b"".join(struct.pack(">I", x & 0xffffffff) for x in expected))
 
+    def test_copied_dta_shares_search_until_retired(self):
+        directory = self.directory / "SEARCH"
+        directory.mkdir()
+        for name in ("ONE.TXT", "TWO.TXT"):
+            (directory / name).touch()
+        p = Program()
+
+        def select(label):
+            p.push(label)
+            p.emit("3f3c001a4e415c8f")  # Fsetdta(label)
+
+        def first():
+            p.emit("4267")
+            p.push("pattern")
+            p.emit("3f3c004e4e41508f")  # Fsfirst(pattern, 0)
+            p.report()
+
+        def advance(label):
+            select(label)
+            p.emit("3f3c004f4e41548f")  # Fsnext()
+            p.report()
+
+        select("original")
+        first()
+        p.emit("41f9")
+        p.address("original")
+        p.emit("43f9")
+        p.address("copy")
+        p.emit("22d8" * 11)  # memcpy the 44-byte guest DTA
+        advance("copy")
+        advance("original")
+        first()
+        advance("copy")  # expired reference survives in the copied DTA
+        advance("original")
+        advance("original")
+        p.finish(23)
+        p.label("pattern", b"SEARCH\\*.*\0")
+        p.label("original", bytes(44))
+        p.label("copy", bytes(44))
+        self.assert_words(self.run_pair(p.image(), child()), [0, 0, -49, 0, -49, 0, -49])
+
     def test_load_go_retains_image(self):
         self.assert_words(self.run_pair(parent(4), child()),
                           [37, 0x12345678, 0x55aa33cc, 37, 0, 0])

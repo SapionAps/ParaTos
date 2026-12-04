@@ -258,7 +258,10 @@ void test_filesystem(void)
 	assert(invoke(sp, GEMDOS_OP_FSFIRST) == 0);
 	assert(m68k_read_memory_32(out + 26) == 0x12345678 && !strcmp((char *)ptos_guest_buffer(out + 30, 14), "ONE.TXT"));
 	assert(m68k_read_memory_32(out + 22) == 0x12345678);
-	for (unsigned int j = 0; j < 21; j++) assert(m68k_read_memory_8(out + j) == 0);
+	assert(m68k_read_memory_64(out) != 0);
+	for (unsigned int j = 8; j < 21; j++) assert(m68k_read_memory_8(out + j) == 0);
+	uint32_t copy = dta2 + 64;
+	memcpy(ptos_guest_buffer(copy, 44), ptos_guest_buffer(out, 44), 44);
 	m68k_write_memory_32(bp + BP_DTA, dta2);
 	assert(invoke(sp, GEMDOS_OP_FSFIRST) == 0);
 	m68k_write_memory_32(bp + BP_DTA, out);
@@ -268,7 +271,11 @@ void test_filesystem(void)
 	ptos_filesystem_drop(other);
 	assert(open_cursors == 2 && ptos_file_handle(80) == PTOS_EIHNDL);
 	ptos_process = bp;
-	assert(invoke(sp, GEMDOS_OP_FSNEXT) == 0 && m68k_read_memory_32(out + 26) == 0x12345679);
+	assert(invoke(sp, GEMDOS_OP_FSNEXT) == PTOS_ENMFIL); /* child's expired cookie */
+	m68k_write_memory_32(bp + BP_DTA, copy);
+	assert(invoke(sp, GEMDOS_OP_FSNEXT) == 0 && m68k_read_memory_32(copy + 26) == 0x12345679);
+	memcpy(ptos_guest_buffer(out, 44), ptos_guest_buffer(copy, 44), 44);
+	m68k_write_memory_32(bp + BP_DTA, out);
 	assert(invoke(sp, GEMDOS_OP_FSNEXT) == -49);
 	m68k_write_memory_32(bp + BP_DTA, dta2);
 	assert(invoke(sp, GEMDOS_OP_FSNEXT) == 0); /* independent search cursor */

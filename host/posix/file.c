@@ -1299,14 +1299,38 @@ int32_t Fpoll_time64(emuptr32_t fds, uint32_t nfds, int64_t timeout)
  */
 struct DTAPrivate
 {
+	struct DTAPrivate *next;
+	emuptr32_t owner, origin;
+	uint64_t cookie;
 	DIR* dirh;
 	int16_t attr;
 	bool glob;
 	char pattern[1];
 };
 
+static struct DTAPrivate *searches;
+static uint32_t search_sequence;
+
+static void close_search(struct DTAPrivate **link)
+{
+	struct DTAPrivate *search = *link;
+	*link = search->next;
+	closedir(search->dirh);
+	free(search);
+}
+
+static int16_t read_search(struct DTAPrivate **link, emuptr32_t current_dta);
+
 int32_t Fsfirst ( emuptr32_t filename, int16_t attr )
 {
+	emuptr32_t current_dta = m68k_read_field(current_process, basepage_t, p_dta);
+	for (struct DTAPrivate **link = &searches; *link; link = &(*link)->next) {
+		if ((*link)->owner == current_process && (*link)->origin == current_dta) {
+			close_search(link);
+			break;
+		}
+	}
+	if (search_sequence == UINT32_MAX) return TOS_ENHNDL;
 	char* path = read_path(filename);
 	if(!path)
 		return TOS_EPTHNF;
@@ -1339,29 +1363,26 @@ int32_t Fsfirst ( emuptr32_t filename, int16_t attr )
 	}
 
 	struct DTAPrivate* priv = calloc(sizeof(struct DTAPrivate)+strlen(pattern),1);
+	if (!priv) { free(path); return TOS_ENSMEM; }
 	strcpy(priv->pattern, pattern);
 	priv->attr = attr;
 	priv->glob = glob;
 	priv->dirh = opendir(dir);
 
-	emuptr32_t current_dta = m68k_read_field(current_process, basepage_t, p_dta);
-
 	free(path);
-	if (!priv->dirh)
-	{
+	if (!priv->dirh) {
 		free(priv);
-		m68k_write_memory_64(current_dta, (uint64_t)0);
 		return TOS_EFILNF;
 	}
-	else
-	{
-		m68k_write_memory_64(current_dta, (uint64_t)priv);
-		int16_t retval = Fsnext();
-		if (retval == TOS_ENMFIL)
-			return TOS_EFILNF;
-		else
-			return retval;
-	}
+	priv->owner = current_process;
+	priv->origin = current_dta;
+	priv->cookie = ((uint64_t)(uint32_t)getpid() << 32) | ++search_sequence;
+	priv->next = searches;
+	searches = priv;
+	uint64_t cookie = glob ? priv->cookie : 0;
+	int16_t result = read_search(&searches, current_dta);
+	if (!result) m68k_write_memory_64(current_dta, cookie);
+	return result == TOS_ENMFIL ? TOS_EFILNF : result;
 }
 
 /**
@@ -1386,14 +1407,18 @@ int32_t Fsfirst ( emuptr32_t filename, int16_t attr )
 int16_t Fsnext ( void )
 {
 	emuptr32_t current_dta = m68k_read_field(current_process, basepage_t, p_dta);
+	uint64_t cookie = m68k_read_memory_64(current_dta);
+	for (struct DTAPrivate **link = &searches; *link; link = &(*link)->next)
+		if ((*link)->owner == current_process && (*link)->cookie == cookie)
+			return read_search(link, current_dta);
+	return TOS_ENMFIL;
+}
+
+static int16_t read_search(struct DTAPrivate **link, emuptr32_t current_dta)
+{
+	struct DTAPrivate *priv = *link;
+	bool glob = priv->glob;
 	int16_t retval = TOS_ENMFIL;
-	bool glob = true;
-	struct DTAPrivate* priv = (struct DTAPrivate*)m68k_read_memory_64(current_dta);
-	if (!priv || !priv->dirh)
-	{
-		goto cleanup;
-	}
-	glob = priv->glob;
 	struct dirent* entry;
 	struct stat fileStat;
 	int attrib;
@@ -1440,13 +1465,7 @@ int16_t Fsnext ( void )
 	m68k_write_string(current_dta+offsetof(struct DTA, d_fname), fn83, 13);
 
 cleanup:
-	if (priv && (retval <0 || !glob))
-	{
-		if (priv->dirh)
-			closedir(priv->dirh);
-		free(priv);
-		m68k_write_memory_64(current_dta, (uint64_t)0);
-	}
+	if (retval < 0 || !glob) close_search(link);
 	return retval;
 }
 

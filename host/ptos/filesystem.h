@@ -29,6 +29,7 @@ int32_t ptos_native_dir_read(int16_t size, int32_t handle, void *record,
 typedef struct ptos_search_record {
 	struct ptos_search_record *next;
 	uint32_t owner, address;
+	uint64_t cookie;
 	int active;
 	int16_t fd;  /* native backing while the search is active */
 } ptos_search_record;

@@ -14,6 +14,8 @@ _Static_assert(offsetof(ptos_native_xattr, size) == 20, "native XATTR size offse
 _Static_assert(offsetof(ptos_native_xattr, stamp) == 32, "native XATTR date offset");
 _Static_assert(sizeof(ptos_native_xattr) == 56, "native XATTR size");
 
+/* Guest trap dispatch is serialized by the emulator CPU lock. */
+static uint64_t last_search_cookie;
 static ptos_search_state initial;
 static ptos_search_state *current = &initial;
 
@@ -21,10 +23,15 @@ int32_t ptos_search(uint16_t function, const char *path, uint16_t attribute)
 {
 	uint32_t address = m68k_read_memory_32(ptos_process + BP_DTA);
 	ptos_guest_buffer(address, 44);
-	ptos_search_record **link = &current->searches;
-	while (*link && ((*link)->address != address || (*link)->owner != ptos_process))
-		link = &(*link)->next;
 	int first = function == GEMDOS_OP_FSFIRST;
+	uint64_t cookie = first ? 0 : m68k_read_memory_64(address);
+	if (first && last_search_cookie == UINT64_MAX) return PTOS_ENHNDL;
+	ptos_search_record **link = &current->searches;
+	while (*link) {
+		if ((*link)->owner == ptos_process &&
+		    (first ? (*link)->address == address : (*link)->cookie == cookie)) break;
+		link = &(*link)->next;
+	}
 	ptos_search_record *record = *link;
 	if (!record) {
 		if (!first) return PTOS_ENMFIL;
@@ -36,12 +43,19 @@ int32_t ptos_search(uint16_t function, const char *path, uint16_t attribute)
 	}
 	ptos_native_dta dta = {0};
 	int32_t result = ptos_search_read(record, &dta, path, attribute, first);
+	if (!result && first) {
+		cookie = record->active ? ++last_search_cookie : 0;
+		record->cookie = cookie;
+	}
 	if (!record->active) {
 		*link = record->next;
 		free(record);
 	}
 	if (result < 0) return result;
-	for (unsigned int i = 0; i < 21; i++) m68k_write_memory_8(address + i, 0);
+	if (first) {
+		m68k_write_memory_64(address, cookie);
+		for (unsigned int i = sizeof(cookie); i < 21; i++) m68k_write_memory_8(address + i, 0);
+	}
 	m68k_write_memory_8(address + 21, dta.attribute);
 	m68k_write_memory_16(address + 22, dta.time);
 	m68k_write_memory_16(address + 24, dta.date);

@@ -163,8 +163,10 @@ int main(void)
 	if (!same_native('d', 0) || !same_native('x', Fxattr(0, "C:/FSCOMP/A.TXT", &metadata)) ||
 		!same_native('p', Dpathconf("C:/FSCOMP/A.TXT", -1)) ||
 		!same_native('s', trap_1_w(0x150))) return 8;
-	if (Fsnext() || !valid(&first) || !strcmp(first.dta_name, saved.dta_name)) return 9;
-	saved = first;
+	memcpy(&second, &first, sizeof(second));
+	Fsetdta(&second);
+	if (Fsnext() || !valid(&second) || !strcmp(first.dta_name, second.dta_name)) return 9;
+	Fsetdta(&first);
 	if (Fsnext() != -49L || memcmp(&first, &saved, sizeof(first))) return 10;
 	Fsetdta(&second);
 	if (Fsnext() != -49L) return 11;
