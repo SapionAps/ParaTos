@@ -152,7 +152,8 @@ reaching EOF, or terminating its guest closes the directory handle. A failed
 search leaves the guest DTA untouched. Copying its bytes does not duplicate
 the cursor. The native PROCESS reclaims its handles when it exits.
 
-Guests can also open, read, rewind and close MiNT directory handles directly.
+The ARM and x32 backends translate the five guest MiNT directory calls through
+pt/libc’s cmpt functions. These enumerate native directory descriptors with Dreadents.
 Mode 0 supplies the native filesystem name and a four-byte big-endian guest
 index. Mode 1 supplies the short alias. Dxreaddir converts the XATTR fields
 and metadata status to the guest layout. An overlay owns its own handles.

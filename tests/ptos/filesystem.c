@@ -37,11 +37,44 @@ static int same_native(char operation, long guest_result)
 	return (unsigned short)guest_result == (unsigned short)native_result;
 }
 
+/* Issue the original PRG traps independently of the SDK's source bindings. */
+static int directory_calls(void)
+{
+	char first[260], entry[260];
+	XATTR attr;
+	long status, rc;
+	long dir = trap_1_wlw(0x128, (long)"C:/FSCOMP", 0);
+	if (dir < 0) return 1;
+	if (trap_1_wwll(0x129, 2, dir, (long)first) != -64 ||
+		trap_1_wwll(0x129, sizeof(first), dir, (long)first) ||
+		trap_1_wl(0x12a, dir)) return 2;
+	int first_read = 1, found = 0;
+	for (;;) {
+		status = -1;
+		rc = trap_1_wwllll(0x142, sizeof(entry), dir, (long)entry,
+			(long)&attr, (long)&status);
+		if (rc) break;
+		if (first_read && (memcmp(entry, first, 4) || strcmp(entry + 4, first + 4)))
+			return 3;
+		first_read = 0;
+		if (!strcmp(entry + 4, "A.TXT")) {
+			uint32_t index;
+			memcpy(&index, entry, sizeof(index));
+			if (status || attr.st_size != 7 || (uint32_t)attr.st_ino != index)
+				return 4;
+			found = 1;
+		}
+	}
+	return rc != -49 || !found || trap_1_wl(0x12b, dir) ||
+		trap_1_wl(0x12b, dir) != -37;
+}
+
 int main(void)
 {
 	if (Dcreate("C:/FSCOMP")) return 1;
 	if (create("C:/FSCOMP/A.TXT", "1234567", 7) ||
 		create("C:/FSCOMP/B.TXT", "12345678901", 11)) return 2;
+	if (directory_calls()) return 16;
 	_DISKINFO disk;
 	if (Dfree(&disk, 3) || disk.b_free <= 0 || disk.b_free > disk.b_total ||
 		disk.b_secsiz != 512 || disk.b_clsiz <= 0) return 3;

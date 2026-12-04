@@ -146,10 +146,6 @@ int filesystem_test_native(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intp
 	case GEMDOS_OP_FREADLINK:
 	case GEMDOS_OP_FSYNC:
 	case GEMDOS_OP_SSYNC: break;
-	case GEMDOS_OP_DOPENDIR:
-		assert(!strcmp((char *)a, "C:\\SEARCH") && b == 0);
-		*result = 91; last_function = fn; return 1;
-	case GEMDOS_OP_DCLOSEDIR: assert(a == 91); break;
 	default: return 0;
 	}
 	last_function = fn;
@@ -171,16 +167,33 @@ int filesystem_test_native(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intp
 	return 1;
 }
 
-int32_t ptos_native_call6(uint16_t fn, intptr_t a, intptr_t b, intptr_t c,
-	intptr_t d, intptr_t e, intptr_t f)
+int32_t ptos_native_dir_open(const char *path, int16_t mode)
 {
-	assert(fn == GEMDOS_OP_DXREADDIR && a == 32 && b == 91 && !f);
+	assert(!strcmp(path, "C:\\SEARCH") && mode == 0);
+	return 91;
+}
+
+int32_t ptos_native_dir_close(int32_t handle)
+{
+	assert(handle == 91);
+	return 0;
+}
+
+int32_t ptos_native_dir_rewind(int32_t handle)
+{
+	assert(handle == 91);
+	return 0;
+}
+
+int32_t ptos_native_dir_read(int16_t size, int32_t handle, void *record,
+	ptos_native_xattr *metadata, int32_t *status)
+{
+	assert(size == 32 && handle == 91);
 	uint32_t ino = 0xfe1289ab;
-	memcpy((void *)c, &ino, 4);
-	strcpy((char *)c + 4, "Long name.txt");
-	ptos_native_xattr *metadata = (ptos_native_xattr *)d;
+	memcpy(record, &ino, 4);
+	strcpy((char *)record + 4, "Long name.txt");
 	*metadata = (ptos_native_xattr){.index = ino, .size = 19};
-	*(int32_t *)e = error;
+	*status = error;
 	return 0;
 }
 

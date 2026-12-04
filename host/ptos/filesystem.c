@@ -112,7 +112,7 @@ int32_t ptos_directory_open(const char *path, int16_t mode)
 {
 	directory_handle *entry = malloc(sizeof(*entry));
 	if (!entry) return PTOS_ENSMEM;
-	int32_t handle = ptos_call(GEMDOS_OP_DOPENDIR, (intptr_t)path, mode, 0, 0);
+	int32_t handle = ptos_native_dir_open(path, mode);
 	if (handle < 0) {
 		free(entry);
 		return handle;
@@ -127,11 +127,10 @@ int32_t ptos_directory_control(uint16_t fn, int32_t handle)
 	directory_handle **slot = directory_slot(handle);
 	directory_handle *entry = *slot;
 	if (!entry) return PTOS_EIHNDL;
-	int32_t result = ptos_call(fn, handle, 0, 0, 0);
-	if (fn == GEMDOS_OP_DCLOSEDIR) {
-		*slot = entry->next;
-		free(entry);
-	}
+	if (fn == GEMDOS_OP_DREWINDDIR) return ptos_native_dir_rewind(handle);
+	int32_t result = ptos_native_dir_close(handle);
+	*slot = entry->next;
+	free(entry);
 	return result;
 }
 
@@ -157,8 +156,8 @@ int32_t ptos_directory_read(uint16_t fn, int16_t size, int32_t handle,
 	void *record = ptos_guest_buffer(buffer, size);
 	ptos_native_xattr metadata;
 	int32_t xret = 0;
-	int32_t result = ptos_native_call6(fn, size, handle, (intptr_t)record,
-		extended ? (intptr_t)&metadata : 0, extended ? (intptr_t)&xret : 0, 0);
+	int32_t result = ptos_native_dir_read(size, handle, record,
+		extended ? &metadata : NULL, extended ? &xret : NULL);
 	if (result < 0) return result;
 	if (entry->mode == 0) {
 		uint32_t index;
@@ -178,7 +177,7 @@ void ptos_filesystem_drop(uint32_t owner)
 	while (*dir) {
 		directory_handle *entry = *dir;
 		if (entry->owner != owner) { dir = &entry->next; continue; }
-		ptos_call(GEMDOS_OP_DCLOSEDIR, entry->handle, 0, 0, 0);
+		ptos_native_dir_close(entry->handle);
 		*dir = entry->next;
 		free(entry);
 	}

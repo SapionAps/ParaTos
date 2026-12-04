@@ -20,12 +20,14 @@ pt_libc=$(cd "${PTOS_NATIVE_LIBCMINI_ROOT:-$kernel/lib/pt-libc}" && pwd)
 case $arch in
     arm)
         config=virt-arm-aspace
+        libc_config=ptos_arm_defconfig
         prefix=arm-none-eabi-
-        native_flags="-march=armv6 -marm"
+        native_flags="-march=armv6k -marm -mfpu=vfp -mfloat-abi=hard"
         toolchain=ptos-arm.cmake
         ;;
     x32)
         config=pc-x86_64
+        libc_config=ptos_x86_64_defconfig
         prefix=
         native_flags="-march=x86-64 -fcf-protection=none"
         toolchain=ptos-x32.cmake
@@ -51,7 +53,8 @@ import kconfiglib
 
 config = kconfiglib.Kconfig()
 config.load_config()
-config.syms["CONF_WITH_XFS"].set_value(2)
+if sys.argv[1] == "guest":
+    config.syms["CONF_WITH_XFS"].set_value(2)
 if sys.argv[1] == "x32":
     config.syms["CONF_WITH_MMAP"].set_value(2)
     config.syms["CONF_WITH_X32_VDI"].set_value(2)
@@ -80,6 +83,9 @@ make -C "$guest_source" CROSS_COMPILE="$guest_prefix" \
     TEST_STARTUP="$build/guest-pt-libc/objs/crt0.o" -j4 test-hd
 cp "$guest_source/test-hd.img" "$build/m68k-test-hd.img"
 
+# The two archives have separate build directories but share pt/libc's
+# source configuration. Restore it even for an incremental kernel build.
+make -C "$pt_libc" BUILDDIR="$build/pt-libc" CROSSPREFIX="$prefix" "$libc_config"
 make -C "$kernel" "${config}_defconfig"
 configure_xfs "$arch" "$kernel"
 make -C "$kernel" CROSS_COMPILE="$prefix" -j4
@@ -89,11 +95,6 @@ if [ "$arch" = x32 ]; then
     vdi_library=$kernel/obj/x32/libptos-vdi.a
 fi
 
-case $arch in
-    arm) libc_config=ptos_arm_defconfig ;;
-    x32) libc_config=ptos_x86_64_defconfig ;;
-esac
-make -C "$pt_libc" BUILDDIR="$build/pt-libc" CROSSPREFIX="$prefix" "$libc_config"
 if [ -d "$build/pt-libc/objs" ]; then
     make -C "$pt_libc" BUILDDIR="$build/pt-libc" CROSSPREFIX="$prefix" clean
 fi
