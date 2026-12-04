@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: a9de2474650db759af78a84d86d86f701a5435b6
+          ref: fd1efa28e82beeaaf5b66485a8f33c562d914056
           submodules: recursive
       - uses: actions/checkout@v4
         with:

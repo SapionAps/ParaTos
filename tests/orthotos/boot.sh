@@ -4,6 +4,7 @@ set -eu
 kernel=${1:?pTOS build tree}
 interpreter=${2:?ORTHOTOS.TOS}
 library=${3:?m68k libcmpt.so}
+libc=${4:?matching m68k libc.so}
 work=$(mktemp -d)
 pid=
 cleanup() {
@@ -14,16 +15,19 @@ trap cleanup EXIT
 mkdir -p "$work/BIN" "$work/GEMSYS/LIB/M68K"
 cp "$kernel/obj/ldso/ld.so" "$work/GEMSYS/LIB/M68K/LD.SO"
 case "$(basename "$library")" in
-	libcmpt.so|LIBCMPT.SO) soname=libcmpt.so ;;
-	libcmptf.so|LIBCMPTF.SO) soname=libcmptf.so ;;
+	libcmpt.so|LIBCMPT.SO) soname=libcmpt.so; libc_name=libc.so ;;
+	libcmptf.so|LIBCMPTF.SO) soname=libcmptf.so; libc_name=libcf.so ;;
 	*) echo "Unknown m68k compatibility library: $library" >&2; exit 1 ;;
 esac
 cp "$library" "$work/GEMSYS/LIB/M68K/$(printf '%s' "$soname" | tr '[:lower:]' '[:upper:]')"
+cp "$libc" "$work/GEMSYS/LIB/M68K/$(printf '%s' "$libc_name" | tr '[:lower:]' '[:upper:]')"
 cp "$interpreter" "$work/BIN/ORTHOTOS.TOS"
 prefix=${CROSS_COMPILE:-m68k-unknown-ptos-prgelf-}
 "${prefix}gcc" -m68000 -c "$(dirname "$0")/entry.S" -o "$work/entry.o"
 "${prefix}objcopy" -O binary -j .text "$work/entry.o" "$work/EMUCON.TOS"
 "${prefix}readelf" -dW "$interpreter" | grep -F '(NEEDED)' | grep -F "[$soname]"
+"${prefix}readelf" -dW "$interpreter" | grep -F '(NEEDED)' | grep -F "[$libc_name]"
+"${prefix}readelf" -dW "$libc" | grep -F '(SONAME)' | grep -F "[$libc_name]"
 for api in cmpt_fgetdta cmpt_fsetdta cmpt_dta_first cmpt_dta_next cmpt_fselect cmpt_fpoll; do
     "${prefix}nm" -Du "$interpreter" | grep -q " U $api$"
 done

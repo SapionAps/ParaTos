@@ -86,19 +86,20 @@ cmake -S . -B build-orthotos -DCMAKE_TOOLCHAIN_FILE=cmake/ptos-m68k.cmake \
     -DPTOS_LIBC_BUILD_DIR=/path/to/ptos/obj/pt-libc-build
 cmake --build build-orthotos --target orthotos
 tests/orthotos/boot.sh /path/to/ptos build-orthotos/host/orthotos/ORTHOTOS.TOS \
-    /path/to/ptos/obj/pt-libc-build/cmpt/m68k-unknown-ptos-prgelf/libcmpt.so
+    /path/to/ptos/obj/pt-libc-build/cmpt/m68k-unknown-ptos-prgelf/libcmpt.so \
+    /path/to/ptos/obj/pt-libc-build/shared/m68k-unknown-ptos-prgelf/libc.so
 ```
 
 By default OrthoTOS calls C functions with stack arguments and links
-`libcmpt.so`. Set `-DORTHOTOS_FASTCALL=ON` to compile with register arguments.
-That build links `mfastcall/libcmptf.so` and uses the SDK's matching fastcall
-`libc.a` and startup object. The pTOS target builds and boots either pair
+`libc.so` and `libcmpt.so`. Set `-DORTHOTOS_FASTCALL=ON` to compile with register arguments.
+That build links `libcf.so` and `libcmptf.so` with the SDK's matching fastcall
+startup object. The pTOS target builds and boots either pair
 with `make ORTHOTOS_FASTCALL=OFF orthotos-boot-test` or
 `make ORTHOTOS_FASTCALL=ON orthotos-boot-test`. Both work on either kernel ABI.
 PRGs use the same WORD-aligned GEMDOS stack in all four combinations.
 
 Install the ELF as `BIN/ORTHOTOS.TOS` and put `LD.SO` and its required
-`LIBCMPT.SO` or `LIBCMPTF.SO` in `GEMSYS/LIB/M68K`. Put this rule in
+`LIBC.SO` and `LIBCMPT.SO` (fastcall builds use `LIBCF.SO` and `LIBCMPTF.SO`) in `GEMSYS/LIB/M68K`. Put this rule in
 `PTOS.INI` on the boot drive.
 
 ```ini
