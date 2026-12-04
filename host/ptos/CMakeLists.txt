@@ -44,6 +44,7 @@ if(PTOS_VDI_LIBRARY)
 	target_link_libraries(paratos PRIVATE ${PTOS_VDI_LIBRARY})
 endif()
 ptos_executable(paratos 0x41000000)
+set_target_properties(paratos PROPERTIES OUTPUT_NAME "para" SUFFIX ".tos")
 
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm")
 	if(BUILD_TESTING)

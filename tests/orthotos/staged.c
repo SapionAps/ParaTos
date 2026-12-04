@@ -4,6 +4,7 @@
 #include <mint/mintbind.h>
 #include <mint/basepage.h>
 #include "../../tos_errors.h"
+#include "pclone.h"
 #define STR_(n) #n
 #define STR(n) STR_(n)
 #define CHECK(expr) do { if (!(expr)) { Cconws("OrthoTOS Pexec FAIL line " STR(__LINE__) "\r\n"); Pterm(1); } } while (0)
@@ -98,8 +99,75 @@ static void tfork_entry(BASEPAGE *child)
 	Pterm(0x152);
 }
 
+/* These children start at their raw Pclone entry, without a new CRT or
+ * OrthoTOS launch. Both still execute the original trap instructions. */
+static _DTA parent_selection, child_selection;
+static void clone_context(void *expected)
+{
+    if (trap_1_w(0x2f) != (long)expected) Pterm(11);
+    if (trap_1_wl(0x1a, (long)&child_selection) ||
+        trap_1_w(0x2f) != (long)&child_selection) Pterm(12);
+    if (trap_1_w(0x4f) != -49) Pterm(13);
+    Pterm(0);
+}
+
+static void test_clone_context(BASEPAGE *bp)
+{
+    char *stack = (char *)Malloc(8192);
+    CHECK((long)stack > 0);
+    CHECK(trap_1_wl(0x1a, (long)&parent_selection) == 0);
+    for (unsigned mode = 0; mode < 2; mode++) {
+        int32_t pid = 0;
+        struct ptos_clone_args clone = {
+            .flags = CLONE_VM | (mode ? CLONE_COPY_ALL_HANDLES : 0),
+            .entry = clone_context, .argument = mode ? 0 : &parent_selection,
+            .stack_base = stack, .stack_size = 8192, .child_pid = &pid
+        };
+        CHECK(trap_1_wll(GEMDOS_PCLONE, &clone, sizeof(clone)) > 0 && pid > 0);
+        long status = Pwaitpid(pid, 0, 0);
+        CHECK((status >> 16) == pid && !(status & 65535));
+        CHECK(trap_1_w(0x2f) == (long)&parent_selection && bp->p_dta == (char *)&parent_selection);
+    }
+    CHECK(Mfree(stack) == 0);
+    CHECK(trap_1_wl(0x1a, (long)bp->p_cmdlin) == 0);
+    Cconws("OrthoTOS raw shared-VM DTA isolation: PASS\r\n");
+}
+
+/* Use the original packed trap frames even when built with a newer SDK. */
+static void legacy_calls(BASEPAGE *bp)
+{
+    _DTA a, b;
+    char name[sizeof(a.dta_name)];
+    CHECK(trap_1_w(0x2f) == (long)bp->p_cmdlin);
+    /* Fsetdta only selects a pointer. Fsnext consumes the selection. */
+    CHECK(trap_1_wl(0x1a, 0) == 0 && trap_1_w(0x2f) == 0);
+    CHECK(trap_1_w(0x4f) == TOS_EIMBA);
+    CHECK(trap_1_wl(0x1a, (long)&a) == 0 && bp->p_dta == (char *)&a);
+    CHECK(trap_1_wlw(0x4e, (long)"C:\\*.PRG", 0) == 0);
+    for (unsigned i = 0; i < sizeof(name); i++) name[i] = a.dta_name[i];
+    CHECK(trap_1_wl(0x1a, (long)&b) == 0);
+    CHECK(trap_1_w(0x4f) == -49);
+    CHECK(trap_1_wlw(0x4e, (long)"C:\\RETURN.PRG", 0) == 0);
+    CHECK(trap_1_w(0x4f) == -49);
+    CHECK(trap_1_wl(0x1a, (long)&a) == 0 && trap_1_w(0x2f) == (long)&a);
+    for (unsigned i = 0; i < sizeof(a.dta_buf); i++) a.dta_buf[i] = -1;
+    CHECK(trap_1_w(0x4f) == 0 && a.dta_name[0] != name[0]);
+    CHECK(trap_1_w(0x4f) == -49);
+    CHECK(trap_1_wl(0x1a, (long)bp->p_cmdlin) == 0);
+    long fd = Fopen("C:\\RETURN.PRG", 0);
+    CHECK(fd >= 0 && fd < 32);
+    unsigned long mask = 1UL << fd;
+    struct { long fd; unsigned short events, revents; } pollfd = { fd, 1, 0 };
+    CHECK(trap_1_wlll(0x15a, (long)&pollfd, 1, 0) == 1 && (pollfd.revents & 1));
+    CHECK(trap_1_wwlll(0x11d, 1, (long)&mask, 0, 0) == 1 && mask == (1UL << fd));
+    CHECK(Fclose(fd) == 0);
+    Cconws("OrthoTOS raw libcmpt traps: PASS\r\n");
+}
+
 void staged_test(BASEPAGE *bp)
 {
+	legacy_calls(bp);
+	test_clone_context(bp);
 	tail[126] = '!';
 	CHECK(bp->p_cmdlin[126] == '?');
 	CHECK(Mshrink(bp->p_env, 1) < 0);

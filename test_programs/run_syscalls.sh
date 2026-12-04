@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-PARATOS_BIN="${ROOT_DIR}/build/paratos"
+PARATOS_BIN="${ROOT_DIR}/build/para.tos"
 TEST_GLOB="${SCRIPT_DIR}/syscalls/*.tos"
 
 if [[ ! -x "${PARATOS_BIN}" ]]; then

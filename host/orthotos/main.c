@@ -12,7 +12,7 @@
 int main(int argc, char **argv, char **envp)
 {
 	if (argc < 2) {
-		fputs("Usage: ORTHOTOS.TOS program [arguments]\n", stderr);
+		fputs("Usage: ortho.tos program [arguments]\n", stderr);
 		return 2;
 	}
 	const char *path = argv[1], *executable = argv[0];
@@ -65,7 +65,6 @@ int main(int argc, char **argv, char **envp)
 	free(environment);
 	if (!rc) rc = ortho_register(bp);
 	if (!rc) {
-		Fsetdta(bp->p_dta);
 		orthotos_enter(bp, bp->p_tbase, bp->p_hitpa);
 	}
 failed:

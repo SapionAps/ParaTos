@@ -2,7 +2,9 @@
 # Boot a raw PRG as the disk shell. The kernel selects the interpreter by magic.
 set -eu
 kernel=${1:?pTOS build tree}
-interpreter=${2:?ORTHOTOS.TOS}
+interpreter=${2:?ortho.tos}
+library=${3:?m68k libcmpt.so}
+libc=${4:?matching m68k libc.so}
 work=$(mktemp -d)
 pid=
 cleanup() {
@@ -10,23 +12,37 @@ cleanup() {
 	rm -rf "$work"
 }
 trap cleanup EXIT
-mkdir "$work/BIN"
-cp "$interpreter" "$work/BIN/ORTHOTOS.TOS"
+mkdir -p "$work/BIN" "$work/GEMSYS/LIB/M68K"
+cp "$kernel/obj/ldso/ld.so" "$work/GEMSYS/LIB/M68K/LD.SO"
+case "$(basename "$library")" in
+	libcmpt.so|LIBCMPT.SO) soname=libcmpt.so; libc_name=libc.so ;;
+	libcmptf.so|LIBCMPTF.SO) soname=libcmptf.so; libc_name=libcf.so ;;
+	*) echo "Unknown m68k compatibility library: $library" >&2; exit 1 ;;
+esac
+cp "$library" "$work/GEMSYS/LIB/M68K/$(printf '%s' "$soname" | tr '[:lower:]' '[:upper:]')"
+cp "$libc" "$work/GEMSYS/LIB/M68K/$(printf '%s' "$libc_name" | tr '[:lower:]' '[:upper:]')"
+cp "$interpreter" "$work/BIN/ortho.tos"
 prefix=${CROSS_COMPILE:-m68k-unknown-ptos-prgelf-}
 "${prefix}gcc" -m68000 -c "$(dirname "$0")/entry.S" -o "$work/entry.o"
 "${prefix}objcopy" -O binary -j .text "$work/entry.o" "$work/EMUCON.TOS"
+"${prefix}readelf" -dW "$interpreter" | grep -F '(NEEDED)' | grep -F "[$soname]"
+"${prefix}readelf" -dW "$interpreter" | grep -F '(NEEDED)' | grep -F "[$libc_name]"
+"${prefix}readelf" -dW "$libc" | grep -F '(SONAME)' | grep -F "[$libc_name]"
+for api in cmpt_fgetdta cmpt_fsetdta cmpt_dta_first cmpt_dta_next cmpt_fselect cmpt_fpoll; do
+    "${prefix}nm" -Du "$interpreter" | grep -q " U $api$"
+done
 src=$(dirname "$0")
 "${prefix}gcc" -m68000 -Os -ffreestanding -fno-builtin -nostdlib -no-pie \
-	-I"$kernel/lib/pt-libc/include" -Wl,-m,m68kmintelf,-e,_start,--build-id=none \
+	-I"$kernel/lib/pt-libc/include" -iquote "$kernel/include" -Wl,-m,m68kmintelf,-e,_start,--build-id=none \
 	"$src/staged.S" "$src/staged.c" -o "$work/STAGED.PRG"
 "${prefix}gcc" -m68000 -c "$src/return.S" -o "$work/return.o"
 "${prefix}objcopy" -O binary -j .text "$work/return.o" "$work/RETURN.PRG"
 cat > "$work/PTOS.INI" <<'INI'
 [binfmt.tos68k]
 magic=601a
-interpreter=/BIN/ORTHOTOS.TOS
+interpreter=/BIN/ortho.tos
 INI
-sh "$kernel/tools/mkhdisk.sh" "$work/disk.img" 33554432 "$work/BIN" "$work/EMUCON.TOS" "$work/STAGED.PRG" "$work/RETURN.PRG" "$work/PTOS.INI" >/dev/null
+sh "$kernel/tools/mkhdisk.sh" "$work/disk.img" 33554432 "$work/BIN" "$work/GEMSYS" "$work/EMUCON.TOS" "$work/STAGED.PRG" "$work/RETURN.PRG" "$work/PTOS.INI" >/dev/null
 qemu-system-m68k -M virt -cpu m68040 -m 128 -nic none -display none -monitor none \
 	-kernel "$kernel/virt-m68k.elf" -global virtio-mmio.force-legacy=false \
 	-drive "if=none,id=disk,format=raw,file=$work/disk.img" -device virtio-blk-device,drive=disk \
@@ -35,7 +51,11 @@ pid=$!
 for i in $(seq 1 40); do
 	grep -Fq "FAIL" "$work/serial" 2>/dev/null && break
 	if grep -Fq 'OrthoTOS native PRG entry and relocation: PASS' "$work/serial" 2>/dev/null; then
+		grep -Fq 'OrthoTOS raw libcmpt traps: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS native staged Pexec: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+		grep -Fq 'OrthoTOS raw shared-VM DTA isolation: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+		echo 'OrthoTOS raw libcmpt traps: PASS'
+		echo 'OrthoTOS raw shared-VM DTA isolation: PASS'
 		echo 'OrthoTOS native staged Pexec: PASS'
 		echo 'OrthoTOS native PRG entry and relocation: PASS'
 		exit 0

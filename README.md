@@ -19,9 +19,9 @@ ParaTos uses cmake to build the project. The following should work:
 	cmake ..
 	make
 
-You should now be able to run the generated paratos executable on simple Tos executables:
+You should now be able to run the generated `para.tos` executable on simple Tos executables:
 
-	./paratos hello.tos
+	./para.tos hello.tos
 
 Currently, only a handful of trap #1 functions have been implemented, so you should get a lot of unimplemented function call errors.
 
@@ -37,7 +37,7 @@ relocation, arguments, basepages, guest allocation, cookies and 8.3 names.
 access, endian conversion and CPU setup/diagnostics. These use standard C
 and the CPU interface without POSIX headers. `mushashi/` contains the CPU.
 
-The default build selects the POSIX backend and still produces `build/paratos`.
+The default build selects the POSIX backend and produces `build/para.tos`.
 `PARATOS_PTOS=ON` selects `host/ptos` through the ARM or x32 toolchain file.
 
 Run all CTest checks, or one POSIX integration check:
@@ -85,16 +85,27 @@ cmake -S . -B build-orthotos -DCMAKE_TOOLCHAIN_FILE=cmake/ptos-m68k.cmake \
     -DPTOS_KERNEL_DIR=/path/to/ptos \
     -DPTOS_LIBC_BUILD_DIR=/path/to/ptos/obj/pt-libc-build
 cmake --build build-orthotos --target orthotos
-tests/orthotos/boot.sh /path/to/ptos build-orthotos/host/orthotos/ORTHOTOS.TOS
+tests/orthotos/boot.sh /path/to/ptos build-orthotos/host/orthotos/ortho.tos \
+    /path/to/ptos/obj/pt-libc-build/cmpt/m68k-unknown-ptos-prgelf/libcmpt.so \
+    /path/to/ptos/obj/pt-libc-build/shared/m68k-unknown-ptos-prgelf/libc.so
 ```
 
-Install the ELF as `BIN/ORTHOTOS.TOS` on a test disk and put this rule in
+By default OrthoTOS calls C functions with stack arguments and links
+`libc.so` and `libcmpt.so`. Set `-DORTHOTOS_FASTCALL=ON` to compile with register arguments.
+That build links `libcf.so` and `libcmptf.so` with the SDK's matching fastcall
+startup object. The pTOS target builds and boots either pair
+with `make ORTHOTOS_FASTCALL=OFF orthotos-boot-test` or
+`make ORTHOTOS_FASTCALL=ON orthotos-boot-test`. Both work on either kernel ABI.
+PRGs use the same WORD-aligned GEMDOS stack in all four combinations.
+
+Install the ELF as `BIN/ortho.tos` and put `LD.SO` and its required
+`LIBC.SO` and `LIBCMPT.SO` (fastcall builds use `LIBCF.SO` and `LIBCMPTF.SO`) in `GEMSYS/LIB/M68K`. Put this rule in
 `PTOS.INI` on the boot drive.
 
 ```ini
 [binfmt.tos68k]
 magic=601a
-interpreter=/BIN/ORTHOTOS.TOS
+interpreter=/BIN/ortho.tos
 ```
 
 The interpreter reserves the page at 0x6000, places the basepage at 0x6f00
@@ -108,7 +119,15 @@ Arguments use the original binfmt vectors when supplied. Loader errors after
 ELF startup terminate the interpreter process with a diagnostic.
 
 OrthoTOS registers the GEMDOS fallback with `Psetunimpl` before entering
-the guest. It handles these historical `Pexec` modes:
+the guest. The handler runs in the calling PRG's address space and reads
+arguments directly from its WORD-aligned user stack. It dispatches `Fsetdta`,
+`Fgetdta`, `Fsfirst`, `Fsnext`, `Fpoll` and `Fselect` to the matching compatibility library. Each staged PRG supplies
+its own basepage and search cursors. A raw shared-VM child uses its own
+userspace runtime record for DTA selection and subsequent searches.
+
+OrthoTOS handles the following historical `Pexec` modes locally. Launch
+and staging modes accept a null command tail or the full 128-byte GEMDOS
+tail buffer, including bytes after the declared command length.
 
 | Modes | Operation | Ownership and result |
 | --- | --- | --- |
@@ -125,6 +144,4 @@ registers, a relocation across two pages, writable DATA on the last TEXT
 page, and PID preservation on replacement. Companion CI runs the fixture
 on standard and fastcall virt-m68k kernels.
 
-This target currently uses static pt/libc ELF startup. Runtime-linker and
-libcmpt integration, accessory entry and release-image qualification are
-tracked in [pTOS #1104](https://github.com/kelihlodversson/pTOS/issues/1104).
+Accessory entry and release-image qualification are tracked in [pTOS #1104](https://github.com/kelihlodversson/pTOS/issues/1104).

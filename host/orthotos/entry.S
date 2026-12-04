@@ -37,19 +37,13 @@ ortho_stub:
 	jmp ortho_trap.l
 ortho_stub_end:
 ortho_trap:
-	cmpi.w #0x4b,8(%sp)
-	bne.s .Lunknown
 	movem.l %d1-%d2/%a1-%a2,-(%sp)
-	lea 26(%sp),%a1		| packed mode and three long arguments
+	lea 24(%sp),%a1		| WORD opcode followed by packed arguments
 	move.l %a1,-(%sp)
 	move.l %a0,-(%sp)
-	jsr ortho_pexec
+	jsr ortho_gemdos
 	addq.l #8,%sp
 	movem.l (%sp)+,%d1-%d2/%a1-%a2
-	bra.s .Lreturn
-.Lunknown:
-	moveq #-32,%d0
-.Lreturn:
 	move.l (%sp)+,%a0
 	rts
 	.section .note.GNU-stack,"",@progbits

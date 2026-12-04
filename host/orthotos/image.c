@@ -146,7 +146,7 @@ long ortho_image(const char *path, uint32_t flags, int initial, BASEPAGE *parent
 	bp->p_reserved = (char *)flags; /* classic p_flags at offset 0x28 */
 	bp->p_parent = parent;
 	bp->p_env = environment;
-	bp->p_dta = bp->p_cmdlin;
+	cmpt_fsetdta(bp, (_DTA *)bp->p_cmdlin);
 	memcpy(bp->p_cmdlin, tail, 128);
 	ortho_stage(bp)->environment = environment;
 	ortho_stage(bp)->manual = !path;

@@ -23,7 +23,7 @@ int main(int argc, char **argv)
 #endif
 	if (env && !strcmp(env, "relaunch"))
 	{
-		static const char handler[] = "C:\\BIN\\PARATOS.PRG", saved[] = "C:\\BIN\\PARATOS.BAK";
+		static const char handler[] = "C:\\BIN\\para.tos", saved[] = "C:\\BIN\\para.bak";
 		char tail[128] = "\014plain  again";
 		tail[127] = 0x5a;
 		if (Frename(0, handler, saved)) return 11;

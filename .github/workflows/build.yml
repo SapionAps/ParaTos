@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: 171eb767931992be4e34066ec8994e145f5f3f9e
+          ref: 2efd9f757372361dc95e197556f5d022b6e59860
           submodules: recursive
       - uses: actions/checkout@v4
         with:
@@ -50,12 +50,10 @@ jobs:
           config.write_config()
           PYCONFIG
           fi
-          make -j2
-          make "$PWD/obj/pt-libc-build/./objs/elfcrt0.o"
-          cmake -S paratos -B orthotos-build -DCMAKE_TOOLCHAIN_FILE=cmake/ptos-m68k.cmake \
-            -DPTOS_KERNEL_DIR="$PWD" -DPTOS_LIBC_BUILD_DIR="$PWD/obj/pt-libc-build"
-          cmake --build orthotos-build --target orthotos
-          paratos/tests/orthotos/boot.sh "$PWD" orthotos-build/host/orthotos/ORTHOTOS.TOS
+          make -j2 virt-m68k.elf
+          for fastcall in OFF ON; do
+            make -j2 ORTHOTOS_SOURCE=paratos ORTHOTOS_FASTCALL="$fastcall" orthotos-boot-test
+          done
 
   posix:
     name: POSIX (${{ matrix.os }})
@@ -138,5 +136,5 @@ jobs:
             paratos/build/ptos/kernel-*/native/host/ptos/m68k-disk-test/*.log
             paratos/build/ptos/kernel-*/native/host/ptos/m68k-disk-test/kernel.json
             paratos/build/ptos/kernel-*/native/Testing/Temporary/LastTest.log
-            paratos/build/ptos/kernel-*/native/host/ptos/paratos.prg
+            paratos/build/ptos/kernel-*/native/host/ptos/para.tos
           if-no-files-found: ignore
