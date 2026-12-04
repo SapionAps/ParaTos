@@ -1495,7 +1495,6 @@ static int16_t read_search(struct DTAPrivate **link, emuptr32_t current_dta)
 	char fn83[13];
 	while(true)
 	{
-		attrib = 0;
 		errno = 0;
 		entry = readdir(priv->dirh);
 		if (!entry)
@@ -1510,18 +1509,19 @@ static int16_t read_search(struct DTAPrivate **link, emuptr32_t current_dta)
 			continue;
 		}
 
+		attrib = entry->d_name[0] == '.' ? 0x02 : 0;
+		if (glob && (attrib & ~priv->attr)) continue;
 		filename8_3(fn83, entry->d_name);
 		if (priv->pattern[0] == 0
 			|| strcasecmp(priv->pattern, entry->d_name) == 0
 			|| strcasecmp(priv->pattern, fn83) == 0)
 		{
 			if (fstatat(dirfd(priv->dirh), entry->d_name, &fileStat, 0) < 0) {
-				if (errno == ENOENT) continue;  /* removed entry or dangling link */
+				if (errno == ENOENT || (glob && (errno == ELOOP || errno == ENOTDIR)))
+					continue;
 				retval = MapErrno();
 				goto cleanup;
 			}
-			if(entry->d_name[0] == '.')
-				attrib |= 0x02;
 			if((fileStat.st_mode & S_IFMT) == S_IFDIR)
 				attrib |= 0x10;
 			if((fileStat.st_mode & 0200) == 0)

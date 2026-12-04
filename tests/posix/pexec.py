@@ -224,6 +224,41 @@ class PexecTests(unittest.TestCase):
         p.label("copy", bytes(44))
         self.assert_words(self.run_pair(p.image(), child()), [0, 0, -49, 0, -49, 0, -49])
 
+    def test_wildcard_skips_unresolvable_symlinks(self):
+        directory = self.directory / "SEARCH"
+        directory.mkdir()
+        (directory / "LOOP").symlink_to("LOOP")
+        (directory / ".LOOP").symlink_to(".LOOP")
+        (directory / "BAD").symlink_to("FILE/subdir")
+        (directory / "FILE").touch()
+        (directory / "GOOD").symlink_to("FILE")
+        (directory / ".HIDDEN").touch()
+        p = Program()
+        p.push("dta")
+        p.emit("3f3c001a4e415c8f")  # Fsetdta
+
+        def first(label, attr):
+            p.emit(f"3f3c{attr:04x}")
+            p.push(label)
+            p.emit("3f3c004e4e41508f")
+            p.report()
+
+        expected = []
+        for attr, matches in ((0, 2), (2, 3)):
+            first("wildcard", attr)
+            for _ in range(matches):
+                p.emit("3f3c004f4e41548f")  # Fsnext through EOF
+                p.report()
+            expected.extend([0] * matches + [-49])
+        first("loop", 0)
+        first("bad", 0)
+        p.finish(23)
+        p.label("wildcard", b"SEARCH\\*.*\0")
+        p.label("loop", b"SEARCH\\LOOP\0")
+        p.label("bad", b"SEARCH\\BAD\0")
+        p.label("dta", bytes(44))
+        self.assert_words(self.run_pair(p.image(), child()), expected + [-80, -34])
+
     def test_search_keeps_private_fd_out_of_guest_standard_handles(self):
         p = Program()
         p.emit("3f3c00013f3c00454e41588f2c00")  # D6 = Fdup(1), next free fd
