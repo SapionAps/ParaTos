@@ -27,9 +27,9 @@ add_executable(orthotos main.c image.c pexec.c gemdos.c entry.S ${PROJECT_SOURCE
 target_compile_features(orthotos PRIVATE c_std_11)
 target_include_directories(orthotos PRIVATE "${PROJECT_SOURCE_DIR}" "${PTOS_KERNEL_DIR}/lib/ldso"
 	"${PTOS_KERNEL_DIR}/lib/pt-libc/include")
-target_compile_options(orthotos PRIVATE "-iquote${PTOS_KERNEL_DIR}/include" -m68020 ${ortho_abi_flag} -mlra
+target_compile_options(orthotos PRIVATE "-iquote${PTOS_KERNEL_DIR}/include" -m68020 -msoft-float ${ortho_abi_flag} -mlra
 	$<$<COMPILE_LANGUAGE:C>:-fPIC> -ffunction-sections -fdata-sections -Wall -Wextra -Werror)
-target_link_options(orthotos PRIVATE -m68020 ${ortho_abi_flag} -nostdlib -no-pie
+target_link_options(orthotos PRIVATE -m68020 -msoft-float ${ortho_abi_flag} -nostdlib -no-pie
 	-Wl,-m,m68kelf,-e,_start,--dynamic-linker,/GEMSYS/LIB/M68K/LD.SO,--hash-style=sysv,-z,now,--gc-sections,--build-id=none,-z,noexecstack,-z,max-page-size=4096,-Ttext-segment=0x401000)
 target_link_libraries(orthotos PRIVATE "${CMPT_LIBRARY}" "${libc_library}" gcc)
 set_target_properties(orthotos PROPERTIES OUTPUT_NAME "ORTHOTOS" SUFFIX ".TOS")
