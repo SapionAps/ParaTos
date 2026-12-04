@@ -88,6 +88,7 @@ int32_t ptos_search_read(ptos_search_record *record, ptos_native_dta *value,
 		return error;
 	}
 	if (first) {
+		record->fd = 80 + open_cursors;
 		record->active = 1;
 		open_cursors++;
 	}
@@ -167,9 +168,10 @@ int filesystem_test_native(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intp
 	return 1;
 }
 
-int32_t ptos_native_dir_open(const char *path, int16_t mode)
+int32_t ptos_native_dir_open(const char *path, int16_t mode, int16_t *fd)
 {
 	assert(!strcmp(path, "C:\\SEARCH") && mode == 0);
+	*fd = 91;
 	return 91;
 }
 
@@ -265,7 +267,7 @@ void test_filesystem(void)
 	assert(invoke(sp, GEMDOS_OP_FSNEXT) == -49);
 	assert(invoke(sp, GEMDOS_OP_FSFIRST) == 0);
 	ptos_filesystem_drop(other);
-	assert(open_cursors == 2);
+	assert(open_cursors == 2 && ptos_file_handle(80) == PTOS_EIHNDL);
 	ptos_process = bp;
 	assert(invoke(sp, GEMDOS_OP_FSNEXT) == 0 && m68k_read_memory_32(out + 26) == 0x12345679);
 	assert(invoke(sp, GEMDOS_OP_FSNEXT) == -49);
@@ -277,7 +279,7 @@ void test_filesystem(void)
 
 	/* A guest-endian index and independently marshalled metadata. */
 	int32_t dir = ptos_directory_open("C:\\SEARCH", 0);
-	assert(dir == 91);
+	assert(dir == 91 && ptos_file_dup(91) == PTOS_EIHNDL && ptos_file_close(91) == PTOS_EIHNDL);
 	uint32_t metadata = out + 64, status = out + 120;
 	assert(ptos_directory_read(GEMDOS_OP_DXREADDIR, 32, dir, out, out, status) == PTOS_EINVAL);
 	assert(!ptos_directory_read(GEMDOS_OP_DXREADDIR, 32, dir, out, metadata, status));
@@ -290,6 +292,7 @@ void test_filesystem(void)
 	error = 0;
 	ptos_process = other;
 	assert(ptos_directory_control(GEMDOS_OP_DCLOSEDIR, dir) == PTOS_EIHNDL);
+	assert(ptos_file_handle(91) == PTOS_EIHNDL);
 	ptos_process = bp;
 	assert(!ptos_directory_control(GEMDOS_OP_DCLOSEDIR, dir));
 	assert(ptos_directory_control(GEMDOS_OP_DCLOSEDIR, dir) == PTOS_EIHNDL);

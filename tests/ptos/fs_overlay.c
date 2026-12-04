@@ -1,9 +1,20 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <mint/osbind.h>
 
-int main(void)
+int main(int argc, char **argv)
 {
+	if (argc == 2) {
+#ifdef PTOS_TEST_CLONED_GUESTS
+		/* A cloned task starts with its own empty cursor registry. An
+		 * inherited native descriptor would therefore be visible here. */
+		if (Fdup((short)atoi(argv[1])) != -37) return 6;
+#else
+		(void)argv;
+#endif
+		return 32;
+	}
 	_DTA dta;
 	Fsetdta(&dta);
 	if (Fsfirst("C:/FSCOMP/A.TXT", 0) || strcmp(dta.dta_name, "A.TXT") || dta.dta_size != 7) return 1;

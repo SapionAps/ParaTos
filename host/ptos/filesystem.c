@@ -97,8 +97,19 @@ typedef struct directory_handle {
 	struct directory_handle *next;
 	uint32_t owner;
 	int32_t handle;
-	int16_t mode;
+	int16_t mode, fd;
 } directory_handle;
+
+/* In-place overlays share their native descriptor table. Hide all cursors
+ * in that table, including those owned by a different guest basepage. */
+int ptos_filesystem_private_fd(int16_t fd)
+{
+	for (directory_handle *d = current->directories; d; d = d->next)
+		if (d->fd == fd) return 1;
+	for (ptos_search_record *s = current->searches; s; s = s->next)
+		if (s->active && s->fd == fd) return 1;
+	return 0;
+}
 
 static directory_handle **directory_slot(int32_t handle)
 {
@@ -112,12 +123,13 @@ int32_t ptos_directory_open(const char *path, int16_t mode)
 {
 	directory_handle *entry = malloc(sizeof(*entry));
 	if (!entry) return PTOS_ENSMEM;
-	int32_t handle = ptos_native_dir_open(path, mode);
+	int16_t fd;
+	int32_t handle = ptos_native_dir_open(path, mode, &fd);
 	if (handle < 0) {
 		free(entry);
 		return handle;
 	}
-	*entry = (directory_handle){current->directories, ptos_process, handle, mode};
+	*entry = (directory_handle){current->directories, ptos_process, handle, mode, fd};
 	current->directories = entry;
 	return handle;
 }

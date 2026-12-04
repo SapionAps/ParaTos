@@ -45,6 +45,19 @@ static int directory_calls(void)
 	long status, rc;
 	long dir = trap_1_wlw(0x128, (long)"C:/FSCOMP", 0);
 	if (dir < 0) return 1;
+	short backing = dir & PTOS_DIR_FDMASK;
+	if (Fdup(backing) != -37) return 5;
+	if (Fclose(backing) != -37) return 6;
+	if (Fsync(backing) != -37) return 7;
+	char tail[128] = {0};
+	tail[0] = sprintf(tail + 1, "%d", (int)backing);
+	BASEPAGE *child = (BASEPAGE *)Pexec(3, "C:/FSOVL.TOS", tail, 0);
+	if ((long)child <= 0) return 8;
+	long result = Pexec(6, "", child, 0);
+	if (result != 32) {
+		printf("directory clone backing %d child result %ld\n", (int)backing, result);
+		return 9;
+	}
 	if (trap_1_wwll(0x129, 2, dir, (long)first) != -64 ||
 		trap_1_wwll(0x129, sizeof(first), dir, (long)first) ||
 		trap_1_wl(0x12a, dir)) return 2;
@@ -74,7 +87,8 @@ int main(void)
 	if (Dcreate("C:/FSCOMP")) return 1;
 	if (create("C:/FSCOMP/A.TXT", "1234567", 7) ||
 		create("C:/FSCOMP/B.TXT", "12345678901", 11)) return 2;
-	if (directory_calls()) return 16;
+	int dir_result = directory_calls();
+	if (dir_result) return 16 + dir_result;
 	_DISKINFO disk;
 	if (Dfree(&disk, 3) || disk.b_free <= 0 || disk.b_free > disk.b_total ||
 		disk.b_secsiz != 512 || disk.b_clsiz <= 0) return 3;
