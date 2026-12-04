@@ -341,21 +341,13 @@ void ptos_files_cleanup(void)
  * image's streams in the child and drop every inherited private duplicate. */
 int32_t ptos_clone_streams_prepare(uint32_t bp, ptos_clone_streams **out)
 {
-	/* A staged clone gets a new directory service state and a copy of
-	 * every descriptor. Save the private cursor numbers under the CPU lock
-	 * so the child can close its copies even if the parent moves on. */
-	int16_t cursor_fds[FILE_LIMIT];
-	size_t cursors = 0;
-	for (int fd = STANDARD_FILES; fd < FILE_LIMIT; fd++)
-		if (ptos_filesystem_private_fd(fd)) cursor_fds[cursors++] = fd;
-	size_t count = cursors;
+	size_t count = 0;
 	for (loaded_streams *s = loaded; s; s = s->next)
 		if (s->owner == ptos_process) count += STANDARD_FILES;
 	if (!count) return 0;
 	ptos_clone_streams *clone = malloc(sizeof(*clone) + count * sizeof(*clone->inherited));
 	if (!clone) return PTOS_ENSMEM;
-	clone->count = cursors;
-	for (size_t i = 0; i < cursors; i++) clone->inherited[i] = cursor_fds[i];
+	clone->count = 0;
 	clone->restore = 0;
 	for (loaded_streams *s = loaded; s; s = s->next)
 	{

@@ -48,16 +48,37 @@ static int directory_calls(void)
 	short backing = dir & PTOS_DIR_FDMASK;
 	if (Fdup(backing) != -37) return 5;
 	if (Fclose(backing) != -37) return 6;
-	if (Fsync(backing) != -37) return 7;
+	if (Fsync(backing) != 0) return 7;
+	long visible = Fopen("C:/FSCOMP/A.TXT", 0);
+	if (visible < 0) return 10;
 	char tail[128] = {0};
-	tail[0] = sprintf(tail + 1, "%d", (int)backing);
+	tail[0] = sprintf(tail + 1, "%d %d", (int)backing, (int)visible);
 	BASEPAGE *child = (BASEPAGE *)Pexec(3, "C:/FSOVL.TOS", tail, 0);
 	if ((long)child <= 0) return 8;
+#ifdef PTOS_TEST_CLONED_GUESTS
+	/* Exhaust the SFT after loading the child. Copying any private cursor
+	 * during the clone would need a free slot that no longer exists. */
+	long pressure[128];
+	unsigned count = 0;
+	while (count < sizeof(pressure) / sizeof(*pressure)) {
+		long token = trap_1_wlw(0x128, (long)"C:/FSCOMP", 0);
+		if (token == -35) break;
+		if (token < 0) return 11;
+		pressure[count++] = token;
+	}
+	if (!count || count == sizeof(pressure) / sizeof(*pressure)) return 12;
+#endif
 	long result = Pexec(6, "", child, 0);
+#ifdef PTOS_TEST_CLONED_GUESTS
+	while (count)
+		if (trap_1_wl(0x12b, pressure[--count])) return 13;
+#endif
 	if (result != 32) {
 		printf("directory clone backing %d child result %ld\n", (int)backing, result);
 		return 9;
 	}
+	char byte;
+	if (Fread(visible, 1, &byte) != 1 || byte != '2' || Fclose(visible)) return 14;
 	if (trap_1_wwll(0x129, 2, dir, (long)first) != -64 ||
 		trap_1_wwll(0x129, sizeof(first), dir, (long)first) ||
 		trap_1_wl(0x12a, dir)) return 2;

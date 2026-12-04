@@ -5,14 +5,14 @@
 
 int main(int argc, char **argv)
 {
-	if (argc == 2) {
+	if (argc == 3) {
 #ifdef PTOS_TEST_CLONED_GUESTS
 		/* A cloned task starts with its own empty cursor registry. An
 		 * inherited native descriptor would therefore be visible here. */
 		if (Fdup((short)atoi(argv[1])) != -37) return 6;
-#else
-		(void)argv;
 #endif
+		char byte;
+		if (Fread((short)atoi(argv[2]), 1, &byte) != 1 || byte != '1') return 7;
 		return 32;
 	}
 	_DTA dta;

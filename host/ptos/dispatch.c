@@ -237,12 +237,9 @@ void dispatch_gemdos_trap(void)
 		free(buffer);
 		break;
 	}
-	case GEMDOS_OP_FSYNC: {
-		int16_t fd = word(sp, 2);
-		r = fd >= 0 && ptos_file_handle(fd) == PTOS_EIHNDL ?
-			PTOS_EIHNDL : ptos_call(fn, fd, 0, 0, 0);
+	case GEMDOS_OP_FSYNC:
+		r = ptos_call(fn, (int16_t)word(sp, 2), 0, 0, 0);
 		break;
-	}
 	case GEMDOS_OP_FSEEK: {
 		int32_t handle = ptos_file_handle(word(sp, 6));
 		r = handle == PTOS_EIHNDL ? handle : ptos_call(fn, (int32_t)lng(sp, 2), handle, word(sp, 8), 0); break;
