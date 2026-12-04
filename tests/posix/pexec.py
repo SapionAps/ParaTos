@@ -295,6 +295,42 @@ class PexecTests(unittest.TestCase):
         self.assert_words(self.run_pair(parent(4), child()),
                           [37, 0x12345678, 0x55aa33cc, 37, 0, 0])
 
+    def test_retained_image_rejects_previous_search_cookie(self):
+        parent = Program()
+        parent.shrink()
+        parent.pexec(3)
+        parent.emit("2840")  # A4 = the same basepage for both launches
+        for _ in range(2):
+            parent.pexec(4, basepage=True)
+            parent.report()
+        parent.finish(23)
+        parent.label("child", b"CHILD.TOS\0")
+        parent.label("tail", bytes(128))
+
+        child = Program()
+        child.push("current")
+        child.emit("3f3c001a4e415c8f4267")  # Fsetdta, push Fsfirst attributes
+        child.push("pattern")
+        child.emit("3f3c004e4e41508f")
+        child.report()
+        for dta in ("saved", "current"):
+            child.push(dta)
+            child.emit("3f3c001a4e415c8f3f3c004f4e41548f")  # Fsetdta, Fsnext
+            child.report()
+        child.emit("41f9")
+        child.address("current")
+        child.emit("43f9")
+        child.address("saved")
+        child.emit("22d8" * 11)  # save the DTA for the next launch
+        child.finish(37)
+        child.label("pattern", b"*.*\0")  # PARENT.TOS and CHILD.TOS
+        child.label("current", bytes(44))
+        child.label("saved", bytes(44))
+
+        env = self.fault_env("reuse-stage-pid") if os.environ.get("PARATOS_TEST_INTERPOSER") else None
+        self.assert_words(self.run_pair(parent.image(), child.image(), env),
+                          [0, -49, 0, 37, 0, -49, 0, 37])
+
     def test_guest_observes_inherited_ignored_signal(self):
         probe = Program()
         probe.emit("2f3c000000003f3c001d3f3c01124e414fef0008")  # Psignal(SIGUSR1, SIG_DFL)

@@ -2,12 +2,14 @@
 #include <stdbool.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdatomic.h>
 #include <unistd.h>
 #include <errno.h>
 #include <ctype.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/time.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -1309,7 +1311,32 @@ struct DTAPrivate
 };
 
 static struct DTAPrivate *searches;
-static uint32_t search_sequence;
+static _Atomic uint32_t *search_sequence;
+static uint64_t search_prefix;
+
+/* A retained PRG can keep a DTA after its host child exits. All descendants
+ * allocate from the root's sequence, including children with private RAM. */
+int PosixInitSearchCookies(void)
+{
+	void *shared = mmap(NULL, sizeof(*search_sequence), PROT_READ | PROT_WRITE,
+		MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	if (shared == MAP_FAILED) return -1;
+	search_sequence = shared;
+	atomic_init(search_sequence, 0);
+	search_prefix = (uint64_t)(uint32_t)getpid() << 32;
+	return 0;
+}
+
+static uint64_t next_search_cookie(void)
+{
+	uint32_t last = atomic_load_explicit(search_sequence, memory_order_relaxed);
+	while (last != UINT32_MAX) {
+		if (atomic_compare_exchange_weak_explicit(search_sequence, &last, last + 1,
+				memory_order_relaxed, memory_order_relaxed))
+			return search_prefix | (last + 1);
+	}
+	return 0;
+}
 
 bool PosixSearchFd(int fd)
 {
@@ -1358,7 +1385,6 @@ int32_t Fsfirst ( emuptr32_t filename, int16_t attr )
 			break;
 		}
 	}
-	if (search_sequence == UINT32_MAX) return TOS_ENHNDL;
 	char* path = read_path(filename);
 	if(!path)
 		return TOS_EPTHNF;
@@ -1404,10 +1430,16 @@ int32_t Fsfirst ( emuptr32_t filename, int16_t attr )
 	}
 	priv->owner = current_process;
 	priv->origin = current_dta;
-	priv->cookie = ((uint64_t)(uint32_t)getpid() << 32) | ++search_sequence;
+	if (glob) {
+		priv->cookie = next_search_cookie();
+		if (!priv->cookie) {
+			close_search(&priv);
+			return TOS_ENHNDL;
+		}
+	}
 	priv->next = searches;
 	searches = priv;
-	uint64_t cookie = glob ? priv->cookie : 0;
+	uint64_t cookie = priv->cookie;
 	int16_t result = read_search(&searches, current_dta);
 	if (!result) m68k_write_memory_64(current_dta, cookie);
 	return result == TOS_ENMFIL ? TOS_EFILNF : result;

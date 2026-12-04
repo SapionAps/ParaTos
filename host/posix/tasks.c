@@ -855,7 +855,8 @@ int PosixRunRoot(emuptr32_t basepage)
 	struct sigaction broken_pipe = {0};
 	broken_pipe.sa_handler = broken_pipe_handler;
 	sigemptyset(&broken_pipe.sa_mask);
-	if (PosixSignalInit() < 0 || sigaction(SIGPIPE, &broken_pipe, NULL) < 0 || new_family(basepage) < 0)
+	if (PosixSignalInit() < 0 || sigaction(SIGPIPE, &broken_pipe, NULL) < 0 ||
+		new_family(basepage) < 0 || PosixInitSearchCookies() < 0)
 	{
 		perror("initializing POSIX guest runtime");
 		return 1;

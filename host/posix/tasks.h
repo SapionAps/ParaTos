@@ -32,6 +32,7 @@ ssize_t PosixRead(int fd, void *buffer, size_t count);
 ssize_t PosixWrite(int fd, const void *buffer, size_t count);
 int PosixPoll(struct pollfd *fds, nfds_t count, int64_t timeout);
 bool PosixSearchFd(int fd);
+int PosixInitSearchCookies(void);
 void PosixCloseInheritedSearches(void);
 int PosixHostFd(int fd);
 int PosixClose(int fd);
