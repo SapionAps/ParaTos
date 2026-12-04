@@ -123,7 +123,12 @@ the guest. The retired directory traps reach this handler through the ordinary m
 arguments directly from its WORD-aligned user stack. It dispatches `Fsetdta`,
 `Fgetdta`, `Fsfirst`, `Fsnext`, `Dopendir`, `Dreaddir`, `Dxreaddir`,
 `Drewinddir`, `Dclosedir`, `Fpoll` and `Fselect` to the matching compatibility library. Each staged PRG supplies
-its own basepage and search cursors. A raw shared-VM child uses its own
+its own basepage and search cursors. A raw `Pfork()` inherits each active
+wildcard search at the parent's next entry, with an independent cursor.
+Staged launches use `CLONE_COPY_ALL_HANDLES | CLONE_CLOSE_ON_EXEC` so the
+kernel skips these close-on-exec cursors before allocating child cursors.
+The parent can continue its search even after launching with a full system
+file table. A raw shared-VM child uses its own
 userspace runtime record for DTA selection and subsequent searches. Directory
 results are written directly to the PRG’s buffers. An inaccessible destination
 faults in the calling process, as it would in an ordinary library call.

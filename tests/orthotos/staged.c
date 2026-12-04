@@ -237,6 +237,33 @@ static void legacy_calls(BASEPAGE *bp)
     Cconws("OrthoTOS raw libcmpt traps: PASS\r\n");
 }
 
+static void fork_search(BASEPAGE *bp)
+{
+    _DTA dta;
+    CHECK(trap_1_wl(0x1a, (long)&dta) == 0);
+    CHECK(trap_1_wlw(0x4e, (long)"C:\\*.PRG", 0) == 0);
+    char first = dta.dta_name[0];
+    long pid = Pfork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        char byte;
+        long fd = Fopen("C:\\RETURN.PRG", 0);
+        CHECK(fd >= 0);
+        CHECK(trap_1_w(0x2f) == (long)&dta);
+        CHECK(trap_1_w(0x4f) == 0 && dta.dta_name[0] != first);
+        CHECK(trap_1_wlw(0x4e, (long)"C:\\*.PRG", 0) == 0);
+        CHECK(Fread(fd, 1, &byte) == 1 && byte == 0x60);
+        CHECK(Fclose(fd) == 0);
+        Pterm(0);
+    }
+    long status = Pwaitpid(pid, 0, 0);
+    CHECK((status >> 16) == pid && !(status & 65535));
+    CHECK(trap_1_w(0x4f) == 0 && dta.dta_name[0] != first);
+    CHECK(trap_1_w(0x4f) == TOS_ENMFIL);
+    CHECK(trap_1_wl(0x1a, (long)bp->p_cmdlin) == 0);
+    Cconws("OrthoTOS raw Pfork wildcard inheritance: PASS\r\n");
+}
+
 /* A staged PRG starts with a fresh Fsfirst registry. An abandoned parent
  * cursor must not need a free system file slot to publish the child. */
 static void full_table_search(BASEPAGE *bp)
@@ -265,6 +292,7 @@ static void full_table_search(BASEPAGE *bp)
 void staged_test(BASEPAGE *bp)
 {
 	legacy_calls(bp);
+	fork_search(bp);
 	test_clone_context(bp);
 	tail[126] = '!';
 	full_table_search(bp);
