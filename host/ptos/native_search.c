@@ -1,4 +1,3 @@
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <mint/cmpt.h>
@@ -10,13 +9,6 @@ typedef struct {
 	mint_dos_search cursor;
 } native_search;
 
-/* Private cursors belong to this emulator's registry. A staged child
- * starts a fresh registry, even when it inherits guest file handles. */
-static long mark_private(long token)
-{
-	return Fcntl(token & PTOS_DIR_FDMASK, FD_CLOFORK | FD_CLOEXEC, F_SETFD);
-}
-
 ptos_search_record *ptos_search_new(void)
 {
 	return calloc(1, sizeof(native_search));
@@ -27,12 +19,8 @@ int32_t ptos_search_read(ptos_search_record *record, ptos_native_dta *out,
 {
 	native_search *search = (native_search *)record;
 	_DTA result;
-	long status = first ? mint_dos_first(&search->cursor, &result, path, attribute) :
-		mint_dos_next(&search->cursor, &result);
-	if (first && !status && search->cursor.active) {
-		status = mark_private(search->cursor.handle);
-		if (status < 0) mint_dos_close(&search->cursor);
-	}
+	long status = first ? cmpt_fsfirst_private(&search->cursor, &result, path, attribute) :
+		cmpt_fsnext(&search->cursor, &result);
 	record->active = search->cursor.active;
 	if (record->active) record->fd = search->cursor.handle & PTOS_DIR_FDMASK;
 	if (!status) {
@@ -48,18 +36,13 @@ int32_t ptos_search_read(ptos_search_record *record, ptos_native_dta *out,
 void ptos_search_close(ptos_search_record *record)
 {
 	native_search *search = (native_search *)record;
-	mint_dos_close(&search->cursor);
+	cmpt_search_close(&search->cursor);
 }
 
 int32_t ptos_native_dir_open(const char *path, int16_t mode, int16_t *fd)
 {
-	long token = cmpt_dopendir(path, mode);
+	long token = cmpt_dopendir_private(path, mode);
 	if (token < 0) return token;
-	long status = mark_private(token);
-	if (status < 0) {
-		cmpt_dclosedir(token);
-		return status;
-	}
 	*fd = token & PTOS_DIR_FDMASK;
 	return token;
 }

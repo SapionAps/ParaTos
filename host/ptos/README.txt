@@ -159,7 +159,7 @@ index. Mode 1 supplies the short alias. Dxreaddir converts the XATTR fields
 and metadata status to the guest layout. An overlay owns its own handles.
 
 Dopendir, Dreaddir, Dxreaddir, Drewinddir, Dclosedir and classic Fsfirst/Fsnext
-require a kernel with Dreadents, managed process descriptors and FD_CLOFORK
+require a kernel with Dreadents, managed process descriptors and atomic FO_CLOFORK
 support in Fcntl. ParaTOS sets this flag on its private descriptors so a staged
 child can start even when the parent has filled the system file table. An older
 kernel can launch ParaTOS and return an error when the guest opens a cursor.

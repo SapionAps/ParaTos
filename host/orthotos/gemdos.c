@@ -70,7 +70,7 @@ long __CDECL ortho_gemdos(BASEPAGE *bp, const struct gemdos_frame *frame)
 	case 0x2f:
 		return (long)cmpt_fgetdta(bp);
 	case 0x4e:
-		return cmpt_dta_first(searches, cmpt_fgetdta(bp), frame->args.first.path,
+		return cmpt_dta_first_private(searches, cmpt_fgetdta(bp), frame->args.first.path,
 			frame->args.first.attr);
 	default: /* Fsnext */
 		return cmpt_dta_next(searches, cmpt_fgetdta(bp));

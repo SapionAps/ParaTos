@@ -3,6 +3,7 @@
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 #include <mint/basepage.h>
+#include <stdio.h>
 #include "../../tos_errors.h"
 #include "pclone.h"
 #include "psetunimpl.h"
@@ -103,19 +104,26 @@ static void tfork_entry(BASEPAGE *child)
 /* These children start at their raw Pclone entry, without a new CRT or
  * OrthoTOS launch. Both still execute the original trap instructions. */
 static _DTA parent_selection, child_selection;
+static long inherited_dir;
+static char child_entry[260];
 static void clone_context(void *expected)
 {
     if (trap_1_w(0x2f) != (long)expected) Pterm(11);
     if (trap_1_wl(0x1a, (long)&child_selection) ||
         trap_1_w(0x2f) != (long)&child_selection) Pterm(12);
     if (trap_1_w(0x4f) != -49) Pterm(13);
+    if (!expected && trap_1_wwll(0x129, sizeof(child_entry), inherited_dir, (long)child_entry))
+        Pterm(14);
     Pterm(0);
 }
 
 static void test_clone_context(BASEPAGE *bp)
 {
+    char entry[sizeof(child_entry)];
     char *stack = (char *)Malloc(8192);
     CHECK((long)stack > 0);
+    inherited_dir = trap_1_wlw(0x128, (long)"C:\\", 0);
+    CHECK(inherited_dir >= 0);
     CHECK(trap_1_wl(0x1a, (long)&parent_selection) == 0);
     for (unsigned mode = 0; mode < 2; mode++) {
         int32_t pid = 0;
@@ -129,6 +137,13 @@ static void test_clone_context(BASEPAGE *bp)
         CHECK((status >> 16) == pid && !(status & 65535));
         CHECK(trap_1_w(0x2f) == (long)&parent_selection && bp->p_dta == (char *)&parent_selection);
     }
+    /* The child consumed its own copy of this explicit directory cursor. */
+    CHECK(trap_1_wwll(0x129, sizeof(entry), inherited_dir, (long)entry) == 0);
+    for (unsigned i = 0; ; i++) {
+        CHECK(i < sizeof(entry) && entry[i] == child_entry[i]);
+        if (i >= 4 && !entry[i]) break;
+    }
+    CHECK(trap_1_wl(0x12b, inherited_dir) == 0);
     CHECK(Mfree(stack) == 0);
     CHECK(trap_1_wl(0x1a, (long)bp->p_cmdlin) == 0);
     Cconws("OrthoTOS raw shared-VM DTA isolation: PASS\r\n");
@@ -152,6 +167,7 @@ static void legacy_calls(BASEPAGE *bp)
     CHECK(Psetunimpl(1, handler) == 0);
     cursor = trap_1_wlw(0x128, (long)"C:\\", 0);
     CHECK(cursor >= 0);
+    CHECK(Fcntl(cursor & PTOS_DIR_FDMASK, 0, F_GETFD) == FD_CLOEXEC);
     CHECK(trap_1_wwll(0x129, 2, cursor, (long)entry) == -64);
     CHECK(trap_1_wwll(0x129, sizeof(entry), cursor, (long)entry) == 0);
     CHECK(entry[4]);
@@ -195,11 +211,37 @@ static void legacy_calls(BASEPAGE *bp)
     Cconws("OrthoTOS raw libcmpt traps: PASS\r\n");
 }
 
+/* A staged PRG starts with a fresh Fsfirst registry. An abandoned parent
+ * cursor must not need a free system file slot to publish the child. */
+static void full_table_search(BASEPAGE *bp)
+{
+    short files[128];
+    unsigned count = 0;
+    _DTA dta;
+    long fd;
+    CHECK(trap_1_wl(0x1a, (long)&dta) == 0);
+    CHECK(trap_1_wlw(0x4e, (long)"C:\\*.PRG", 0) == 0);
+    char first = dta.dta_name[0];
+    while ((fd = Fopen("C:\\RETURN.PRG", 0)) >= 0) {
+        CHECK(count < sizeof(files) / sizeof(*files));
+        files[count++] = fd;
+    }
+    CHECK(count > 0 && fd == TOS_ENHNDL);
+    stage(5, 4);
+    stage(7, 6);
+    while (count) CHECK(Fclose(files[--count]) == 0);
+    CHECK(trap_1_w(0x4f) == 0 && dta.dta_name[0] != first);
+    CHECK(trap_1_w(0x4f) == TOS_ENMFIL);
+    CHECK(trap_1_wl(0x1a, (long)bp->p_cmdlin) == 0);
+    Cconws("OrthoTOS staged Pexec with a full file table and active Fsfirst: PASS\r\n");
+}
+
 void staged_test(BASEPAGE *bp)
 {
 	legacy_calls(bp);
 	test_clone_context(bp);
 	tail[126] = '!';
+	full_table_search(bp);
 	CHECK(bp->p_cmdlin[126] == '?');
 	CHECK(Mshrink(bp->p_env, 1) < 0);
 	CHECK(Pexec(3, "C:\\ABSENT.PRG", tail, env) < 0);
