@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <mint/osbind.h>
 #include <mint/basepage.h>
 #include "vdi_fixture.h"
@@ -69,6 +70,16 @@ int main(void)
 	request(110, 0, 0, handle); raster(&source, &destination);
 	if (call() || destination.standard != 0 || destination_data[0] != 0x1234 ||
 		destination_data[1] != 0x9abc || destination_data[2] != 0x5678 || destination_data[3] != 0xdef0) return 8;
+	/* Two padded packed rows are transferred as big-endian guest pixels. */
+	uint32_t packed_source[32] = {0}, packed_destination[32] = {0};
+	source = (form){packed_source, 3, 2, 1, 0, 32, {0}};
+	destination = (form){packed_destination, 3, 2, 1, 0, 32, {0}};
+	packed_source[16] = 0x11223344;
+	packed_destination[17] = 0xa1b2c3d4;
+	request(109, 1, 4, handle); integers[0] = 3;
+	points[1] = points[3] = points[5] = points[7] = 1;
+	raster(&source, &destination);
+	if (call() || packed_destination[16] != 0x11223344 || packed_destination[17] != 0xa1b2c3d4) return 21;
 	request(17, 1, 0, handle); integers[0] = 1;
 	short *saved = block.intout;
 	block.intout = (short *)0x41000000UL;

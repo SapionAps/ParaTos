@@ -68,6 +68,14 @@ int32_t ptos_native_vdi(paratos_vdi_pb *block)
 	case VDI_COPY: case VDI_TRANSFORM: {
 		paratos_vdi_fdb *s = c->args.raster.source, *d = c->args.raster.destination;
 		assert(s && d && s->address && d->address && s->address != d->address);
+		if (check_raster == 8) {
+			assert(s->width == 3 && s->height == 2 && s->stride == 1 && s->planes == 32);
+			assert(d->width == 3 && d->height == 2 && d->stride == 1 && d->planes == 32);
+			assert(((uint32_t *)s->address)[16] == 0x11223344);
+			assert(((uint32_t *)d->address)[17] == 0x12345678);
+			((uint32_t *)d->address)[16] = 0xa1b2c3d4;
+			break;
+		}
 		assert(s->width == 16 && s->height == 1 && s->stride == 1);
 		assert(d->width == 16 && d->height == 1 && d->stride == 1);
 		if (check_raster == 4)
@@ -208,6 +216,17 @@ void test_vdi(void)
 		assert(m68k_read_memory_32(SOURCE) == SOURCE_DATA && m68k_read_memory_32(DEST) == DEST_DATA);
 		assert(m68k_read_memory_32(CONTROL + 14) == SOURCE && m68k_read_memory_32(CONTROL + 18) == DEST);
 	}
+	/* The second row starts after sixteen pixels despite a visible width of three. */
+	check_raster = 8;
+	request(109, 1, 4, handle);
+	mfdb(SOURCE, SOURCE_DATA, 32, 0); mfdb(DEST, DEST_DATA, 32, 0);
+	m68k_write_memory_16(SOURCE + 4, 3); m68k_write_memory_16(SOURCE + 6, 2);
+	m68k_write_memory_16(DEST + 4, 3); m68k_write_memory_16(DEST + 6, 2);
+	m68k_write_memory_32(CONTROL + 14, SOURCE); m68k_write_memory_32(CONTROL + 18, DEST);
+	m68k_write_memory_32(SOURCE_DATA + 64, 0x11223344);
+	m68k_write_memory_32(DEST_DATA + 68, 0x12345678);
+	assert(invoke() == 0 && m68k_read_memory_32(DEST_DATA + 64) == 0xa1b2c3d4);
+	assert(m68k_read_memory_32(DEST_DATA + 68) == 0x12345678);
 	/* Partially overlapping packed bitmaps still use separate native snapshots. */
 	check_raster = 4;
 	request(109, 1, 4, handle); mfdb(SOURCE, SOURCE_DATA, 32, 0); mfdb(DEST, SOURCE_DATA + 2, 32, 0);

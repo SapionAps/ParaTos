@@ -93,7 +93,7 @@ static void aline_child(void)
 	if (v[17] != 6) Pterm(3);
 	v[18] = 0;
 	v[12] = -1; /* device palette index 1 is red */
-	v[19] = 0; v[20] = 0; v[21] = 1; v[22] = 0;
+	v[19] = v[20] = v[21] = v[22] = 0;
 	__asm__ volatile (".word 0xa005" : : : "memory","cc");
 	v[12] = 0; v[13] = -1; /* device palette index 2 is green */
 	v[19] = 2; v[21] = 2;
@@ -102,6 +102,16 @@ static void aline_child(void)
 	v[17] = -1;
 	v[19] = 0; v[20] = 1; v[21] = 1; v[22] = 1;
 	__asm__ volatile (".word 0xa003" : : : "memory","cc");
+	/* Copy the single red pixel to its neighbour with the real CPYRASTER trap. */
+	static const MFDB screen;
+	unsigned long address = (uintptr_t)&screen;
+	arrays[0][7] = arrays[0][9] = address >> 16;
+	arrays[0][8] = arrays[0][10] = address;
+	arrays[1][0] = 3;
+	for (int i = 0; i < 8; ++i) arrays[2][i] = i == 4 || i == 6;
+	d0 = 0;
+	__asm__ volatile (".word 0xa00e" : "+d"(d0) : : "memory","cc");
+	if (d0 != 0) Pterm(5);
 	child_linea = v;
 	if (fault_on_exit) {
 		child_workstation = open_child_bitmap();
