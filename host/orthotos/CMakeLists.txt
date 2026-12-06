@@ -16,25 +16,22 @@ else()
 	set(libc_library "${libc_dir}/libc.so")
 	set(CMPT_LIBRARY "${cmpt_dir}/libcmpt.so")
 endif()
-foreach(file "${CMPT_LIBRARY}" "${PTOS_KERNEL_DIR}/include/mman.h" "${PTOS_KERNEL_DIR}/lib/ldso/launch.h"
+set(PTOS_LDSO "${PTOS_KERNEL_DIR}/obj/ldso/ld.so" CACHE FILEPATH "Built m68k pTOS ELF interpreter")
+foreach(file "${PTOS_LDSO}" "${CMPT_LIBRARY}" "${PTOS_KERNEL_DIR}/include/mman.h" "${PTOS_KERNEL_DIR}/lib/ldso/launch.h"
 		"${libc_library}" "${ortho_libdir}/objs/elfcrt0.o")
 	if(NOT EXISTS "${file}")
 		message(FATAL_ERROR "Missing native pTOS build input: ${file}")
 	endif()
 endforeach()
-set(elfdir "${PTOS_KERNEL_DIR}/lib/ldso")
-add_executable(orthotos graphics.c "${elfdir}/file_image.c" "${elfdir}/dynamic.c"
-	"${elfdir}/image.c" "${elfdir}/image_plan.c" "${elfdir}/relocate.c"
-	"${elfdir}/arch/m68k/image_abi.c" "${elfdir}/arch/m68k/reloc.c"
-	"${elfdir}/arch/m68k/syscall.c" main.c image.c pexec.c gemdos.c entry.S ${PROJECT_SOURCE_DIR}/prg_image.c
+add_executable(orthotos graphics.c main.c image.c pexec.c gemdos.c entry.S ${PROJECT_SOURCE_DIR}/prg_image.c
 	${PROJECT_SOURCE_DIR}/guest_launch.c ${PROJECT_SOURCE_DIR}/guest_launch_options.c "${ortho_libdir}/objs/elfcrt0.o")
 target_compile_features(orthotos PRIVATE c_std_11)
-target_include_directories(orthotos PRIVATE "${elfdir}" "${PROJECT_SOURCE_DIR}"
-	"${elfdir}/arch/m68k" "${PTOS_KERNEL_DIR}/lib/gemlib"
+target_include_directories(orthotos PRIVATE "${PTOS_KERNEL_DIR}/lib/ldso" "${PROJECT_SOURCE_DIR}"
+	"${PTOS_KERNEL_DIR}/lib/gemlib"
 	"${PTOS_KERNEL_DIR}/lib/vdi/include" "${PTOS_KERNEL_DIR}/lib/pt-libc/include")
 target_compile_options(orthotos PRIVATE "-iquote${PTOS_KERNEL_DIR}/include" -m68020 -msoft-float ${ortho_abi_flag} -mlra
 	$<$<COMPILE_LANGUAGE:C>:-fPIC> -ffunction-sections -fdata-sections -Wall -Wextra -Werror)
 target_link_options(orthotos PRIVATE -m68020 -msoft-float ${ortho_abi_flag} -nostdlib -no-pie
 	-Wl,-m,m68kelf,-e,_start,--dynamic-linker,/GEMSYS/LIB/M68K/LD.SO,--hash-style=sysv,-z,now,--gc-sections,--build-id=none,-z,noexecstack,-z,max-page-size=4096,-Ttext-segment=0x401000)
-target_link_libraries(orthotos PRIVATE "${CMPT_LIBRARY}" "${libc_library}" gcc)
+target_link_libraries(orthotos PRIVATE "${CMPT_LIBRARY}" "${libc_library}" "${PTOS_LDSO}" gcc)
 set_target_properties(orthotos PROPERTIES OUTPUT_NAME "ortho" SUFFIX ".tos")

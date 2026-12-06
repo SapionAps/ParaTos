@@ -419,7 +419,8 @@ Native OrthoTOS GEM graphics
 
 Before entering the first native m68k PRG, OrthoTOS checks the boot
 volume's GEMSYS/LIB/M68K directory for libvdi.so (libvdif.so for a fastcall
-interpreter). It resolves the ordinary ELF vdi entry point once. The loaded
+interpreter). It uses the running LD.SO to open the graphics library and
+resolve vdi and vdi_linea once per enclosing ELF process. The loaded
 code and its workstation registry live in the enclosing address space.
 A missing installation leaves text programs runnable.
 

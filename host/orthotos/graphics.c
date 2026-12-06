@@ -7,8 +7,7 @@
 #include "psetunimpl.h"
 #include "vdi_linea.h"
 
-#include "file_image.h"
-#include "libdir.h"
+#include "dlfcn.h"
 #include "tos_errors.h"
 
 typedef void (*vdi_entry)(VDIPB *pb);
@@ -16,34 +15,26 @@ static vdi_entry native_vdi;
 static vdi_linea_fn native_linea;
 extern const unsigned char ortho_stub[], ortho_linea_stub[], ortho_linea_entries[];
 
-static uint32_t function(const DL_FILE_IMAGE *image, const char *name)
+static void *function(void *handle, const char *name)
 {
-	DL_SYMBOL symbol;
-	uint32_t address;
-	return dl_find_symbol(&image->object, name, &symbol, &address) == DL_OK &&
-	       (symbol.info & 15) == 2 && dl_file_code(image, address) ? address : 0;
+	void *address = dlsym(handle, name);
+	return ptos_dlvalidate(handle, name, address, 1, PTOS_DL_FUNCTION) ? address : NULL;
 }
 
-
-/* Invoked once by the enclosing ELF at startup, before any PRG threads run.
- * A missing graphics installation must still allow text programs to start. */
+/* Graphics are optional. A successful handle stays open for the enclosing
+ * ELF process, across staged PRGs that retain the registered entry points. */
 void ortho_graphics_init(void)
 {
 #ifdef __FASTCALL__
 	const char soname[] = "libvdif.so";
-	char path[] = "A:" DL_LIBDIR "libvdif.so";
 #else
 	const char soname[] = "libvdi.so";
-	char path[] = "A:" DL_LIBDIR "libvdi.so";
 #endif
-	DL_FILE_IMAGE image;
-	long drive = Ssystem(11, 0x446, 0);
-	if (drive < 0 || drive >= 26) return;
-	path[0] += drive;
-	if (dl_file_open_standalone(&image, path, soname) != DL_OK) return;
-	native_vdi = (vdi_entry)(uintptr_t)function(&image, "vdi");
-	native_linea = (vdi_linea_fn)(uintptr_t)function(&image, "vdi_linea");
-	if (!native_vdi && !native_linea) dl_file_close(&image);
+	void *handle = dlopen(soname, RTLD_NOW | RTLD_LOCAL);
+	if (!handle) return;
+	native_vdi = (vdi_entry)function(handle, "vdi");
+	native_linea = (vdi_linea_fn)function(handle, "vdi_linea");
+	if (!native_vdi && !native_linea) dlclose(handle);
 }
 
 static int range(const void *p, uint32_t bytes, short mode)

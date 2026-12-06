@@ -77,7 +77,9 @@ http://toshyp.atari.org/en/index.html, which is also licensed under the GNU GPL.
 
 OrthoTOS runs classic PRG code on the m68k CPU inside the interpreter's own
 process. Build the first-stage ELF with the pTOS SDK and the matched m68k
-pt/libc build from the kernel tree. The kernel must provide the low-address
+pt/libc build and ELF interpreter from the kernel tree. Build the m68k
+`obj/ldso/ld.so` target before configuring OrthoTOS. An out-of-tree interpreter
+can be selected with `-DPTOS_LDSO=/path/to/ld.so`. The kernel must provide the low-address
 mapping changes in [pTOS #1109](https://github.com/kelihlodversson/pTOS/pull/1109).
 
 ```sh
