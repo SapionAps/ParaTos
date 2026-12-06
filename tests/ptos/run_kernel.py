@@ -35,8 +35,13 @@ def verify_image(path, arch):
     loads = [p for p in segments if p[0] == 1]
     if not loads or min(p[2] for p in loads) != 0x41000000 or entry < 0x41000000:
         raise ValueError("Paratos must retain its high native load address")
-    if any(p[0] == 3 for p in segments):
-        raise ValueError("This test expects the static native Paratos executable")
+    interpreters = [p for p in segments if p[0] == 3]
+    if not interpreters:
+        return False
+    name = f"/GEMSYS/LIB/{arch.upper()}/LD.SO\0".encode("ascii")
+    if len(interpreters) != 1 or data[interpreters[0][1]:][:interpreters[0][4]] != name:
+        raise ValueError("Unexpected native Paratos ELF interpreter")
+    return True
 
 
 def run(args):
@@ -58,9 +63,9 @@ def run(args):
         if not enabled(name):
             raise ValueError("The prepared kernel must enable " + name)
     machine = "MACHINE_VIRT_ARM" if args.arch == "arm" else "MACHINE_PC_X86_64"
-    if not enabled(machine) or (args.arch == "arm" and not enabled("CONF_WITH_PROCESS_ASPACES")):
+    if not enabled(machine) or (args.arch == "arm" and not enabled("CONF_WITH_USER_ASPACE")):
         raise ValueError("The prepared kernel does not match the selected architecture/address spaces")
-    verify_image(args.paratos, args.arch)
+    shared = verify_image(args.paratos, args.arch)
     for name in ("cli", "semantics", "overlay", "fault", "interpreter", "filesystem", "fs_overlay", "vdi", "vdi_overlay"):
         if (args.fixtures / (name + ".tos")).read_bytes()[:2] != b"\x60\x1a":
             raise ValueError(name + " must be a compiled 68k TOS PRG")
@@ -82,6 +87,11 @@ def run(args):
     with tempfile.TemporaryDirectory(prefix="staging-", dir=output) as temporary:
         stage = Path(temporary)
         (stage / "BIN").mkdir()
+        if shared:
+            runtime = Path("GEMSYS/LIB") / args.arch.upper()
+            (stage / runtime).mkdir(parents=True)
+            for name in ("LD.SO", "LIBC.SO", "LIBCMPT.SO", "LIBVDI.SO", "LIBFT2.SO"):
+                shutil.copyfile(kernel / "obj/ldso/runtime" / runtime / name, stage / runtime / name)
         shutil.copyfile(args.paratos, stage / "BIN/para.tos")
         shutil.copyfile(args.launcher, stage / "EMUCON.TOS")
         # Root-relative interpreter paths resolve on the boot drive. Exercise
@@ -124,6 +134,8 @@ def run(args):
                      "-kernel", str(kernel / "virt-arm.elf"),
                      "-drive", "if=none,id=disk,format=raw,file=" + str(output / "disk.img"),
                      "-device", "virtio-blk-device,drive=disk"]
+            if shared:
+                qemu += ["-device", "virtio-gpu-device"]
         else:
             boot = stage / "EFI/BOOT"
             boot.mkdir(parents=True)

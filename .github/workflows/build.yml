@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: c8cbc05a016f458e2ebbed21fd860c3d98226d17
+          ref: fc2aec374a360169f248454d3d48c36513c255af
           submodules: recursive
       - uses: actions/checkout@v4
         with:
@@ -89,11 +89,11 @@ jobs:
     steps:
       # Keep pTOS at the workspace root so its local setup actions resolve
       # there. The tested Paratos revision is a separate nested checkout.
-      - name: Check out the pTOS kernel with native scheduling
+      - name: Check out pTOS with userspace VDI
         uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: fe67549c80a4a89069c1dc9b6ce7eafd64391915
+          ref: fc2aec374a360169f248454d3d48c36513c255af
           submodules: recursive
       - name: Check out the classic PRG regression disk sources (last-non-mmu)
         uses: actions/checkout@v4

@@ -57,8 +57,10 @@ if sys.argv[1] == "guest":
     config.syms["CONF_WITH_XFS"].set_value(2)
 if sys.argv[1] == "x32":
     config.syms["CONF_WITH_MMAP"].set_value(2)
-    config.syms["CONF_WITH_X32_VDI"].set_value(2)
     config.syms["CONF_WITH_X86_64_MEMTEST"].set_value(0)
+if sys.argv[1] != "guest":
+    config.syms["CONF_WITH_CDIS_SURFACES"].set_value(2)
+    assert config.syms["CONF_WITH_CDIS_SURFACES"].tri_value == 2
 assert config.syms["CONF_WITH_XFS"].tri_value == 2
 if sys.argv[1] != "guest":
     for symbol in ("CONF_WITH_FPIPE", "CONF_WITH_FPOLL_TIME64", "CONF_WITH_SIGNALS"):
@@ -89,11 +91,8 @@ make -C "$pt_libc" BUILDDIR="$build/pt-libc" CROSSPREFIX="$prefix" "$libc_config
 make -C "$kernel" "${config}_defconfig"
 configure_xfs "$arch" "$kernel"
 make -C "$kernel" CROSS_COMPILE="$prefix" -j4
-vdi_library=
-if [ "$arch" = x32 ]; then
-    make -C "$kernel" CROSS_COMPILE="$prefix" -j4 x32-vdi
-    vdi_library=$kernel/obj/x32/libptos-vdi.a
-fi
+vdi_library=$kernel/obj/libvdi/libvdi.so
+runtime=$kernel/obj/ldso/runtime/GEMSYS/LIB/$(printf '%s' "$arch" | tr '[:lower:]' '[:upper:]')
 
 if [ -d "$build/pt-libc/objs" ]; then
     make -C "$pt_libc" BUILDDIR="$build/pt-libc" CROSSPREFIX="$prefix" clean
@@ -110,6 +109,7 @@ cmake -S "$top" -B "$build/native" \
     -DPTOS_GUEST_LIBCMINI_DIR="$build/guest-pt-libc" \
     -DPTOS_M68K_TEST_DISK="$build/m68k-test-hd.img" \
     -DPTOS_VDI_LIBRARY="$vdi_library" \
+    -DPTOS_SHARED_LIBC="$runtime/LIBC.SO" \
     -DPTOS_OVMF_DIR="${OVMF_DIR:-/usr/share/OVMF}" \
     -DPTOS_QEMU_DATA_DIR="${QEMU_DATA_DIR:-}"
 cmake --build "$build/native" -j4

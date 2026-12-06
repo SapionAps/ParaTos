@@ -3,9 +3,9 @@ pTOS backend (issue #7)
 
 Status
 ------
-This is a native pTOS CLI backend for ARM and x32, not the POSIX executable
-renamed to .prg. AES remains a follow-up. An optional x32 userspace VDI adapter
-supports the operations documented in ../../vdi/README.md. The POSIX backend is unchanged.
+This is a native pTOS backend for ARM and x32. The optional shared libvdi
+adapter on both platforms is documented in ../../vdi/README.md. AES remains
+a follow-up.
 Architecture-specific syscall implementations live in host/ptos/arm/ and
 host/ptos/x32/; loading, guest memory and process emulation are shared.
 
@@ -274,9 +274,8 @@ launches per architecture:
   under native cursor-table pressure,
   classic DTA field offsets and byte order, and native/guest status comparison
   for Fxattr, Dpathconf and Ssync, including host ENOSYS.
-- x32 VDI array/MFDB conversion, drawing/inquiry, raster byte order and repeated
-  retained/transferred overlays with workstation cleanup. ARM forwards SVC #2
-  and compares kernel errors with an independent native VDI probe.
+- ARM and x32 VDI array and MFDB translation, drawing, inquiries, raster byte
+  order and workstation cleanup after retained and transferred overlays.
 - Quoted/empty arguments, environment, console and file I/O, status 37.
 - Guest Super/Supexec, live Ssystem-backed low memory, guest CPU cookies,
   denied writes and unsupported calls. All native execution stays in userspace.

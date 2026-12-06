@@ -22,15 +22,6 @@ int main(void)
 {
 	const char *mode = getenv("VDI");
 	long result = open_workstation();
-	if (mode && !strcmp(mode, "kernel") && result < 0)
-	{
-		char tail[128] = {1, 'v', 0};
-		long native = Pexec(0, "C:/FSNATIVE.TOS", tail, 0);
-		const short expected[12] = {100, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0};
-		if ((unsigned short)native != (unsigned short)result || memcmp(control, expected, sizeof(control))) return 18;
-		puts("pTOS VDI kernel error propagation: PASS");
-		return 0;
-	}
 	if (mode && !strcmp(mode, "absent"))
 	{
 		if (result != -32L || control[6] != 0) return 1;
@@ -47,6 +38,15 @@ int main(void)
 	request(6, 0, 2, handle);
 	points[0] = 2; points[1] = 2; points[2] = 12; points[3] = 8;
 	if (call() || control[4] || control[2]) return 4;
+	request(17, 1, 0, handle); integers[0] = 2;
+	if (call()) return 18;
+	request(6, 0, 2, handle);
+	points[0] = 12; points[1] = 16; points[2] = 20; points[3] = 16;
+	if (call()) return 18;
+	request(105, 0, 1, handle); points[0] = 16; points[1] = 16;
+	if (call() || control[4] != 2 || results[0] != 1 || results[1] != 2) return 19;
+	points[0] = 32;
+	if (call() != -36L) return 20;
 	request(8, 3, 1, handle);
 	integers[0] = 'V'; integers[1] = 'D'; integers[2] = 'I'; points[0] = 2; points[1] = 20;
 	if (call()) return 5;
