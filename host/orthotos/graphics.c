@@ -112,7 +112,11 @@ int ortho_surface_fd(const char *p, size_t bytes)
 void __CDECL ortho_linea(BASEPAGE *bp, struct vdi_linea_regs *regs, unsigned int opcode)
 {
 	struct ortho_stage *stage = ortho_stage(bp);
-	native_linea(&stage->linea, stage->linea_fd, opcode, regs, ortho_linea_entries);
+	if (!stage->linea) {
+		regs->d0 = TOS_EUNDEV;
+		return;
+	}
+	native_linea(&stage->linea, -1, opcode, regs, ortho_linea_entries);
 }
 
 long ortho_register_linea(BASEPAGE *bp)
@@ -120,13 +124,12 @@ long ortho_register_linea(BASEPAGE *bp)
 	if (!native_linea) return 0;
 	struct ortho_stage *stage = ortho_stage(bp);
 	stage->linea = NULL;
-	if (stage->linea_fd >= 0) {
-		/* Bind at process entry, before an application can close or reuse
-		 * the delegated descriptor. A bad descriptor grants no target. */
-		struct vdi_linea_regs regs = {0};
-		ortho_linea(bp, &regs, 0xa000);
-		if (!stage->linea) stage->linea_fd = -1;
-	}
+	/* Publish the table before the handler can be inherited. It belongs
+	 * to this staged process even if its first A000 runs in a VM peer. */
+	struct vdi_linea_regs regs = {0};
+	native_linea(&stage->linea, stage->linea_fd, 0xa000, &regs, ortho_linea_entries);
+	if (!stage->linea && stage->linea_fd >= 0)
+		native_linea(&stage->linea, -1, 0xa000, &regs, ortho_linea_entries);
 	uintptr_t page = (uintptr_t)bp & ~(ORTHO_PAGE-1);
 	long rc = (long)Psetunimpl(PTOS_LINE_A_FIRST,
 		(ptos_trap_handler)(page + ((uintptr_t)ortho_linea_stub - (uintptr_t)ortho_stub)));

@@ -10,6 +10,7 @@ static long gem(long selector, const void *pb);
 
 #ifdef ORTHO_VDI_TEST
 #include "cdisbind.h"
+#include "pclone.h"
 #include <mint/basepage.h>
 #include <stdio.h>
 #include <mint/mintbind.h>
@@ -48,7 +49,32 @@ static void *aline_init(void)
 	return equal && (long)a0 == d0 && fonts && fonts[0] && routines && routines[2] ? a0 : 0;
 }
 
-/* This child uses the original A000/A001/A002/A005 instructions only. */
+static void inherited_linea(void *unused)
+{
+	(void)unused;
+	child_linea = aline_init();
+	Pterm(child_linea ? 0 : 1);
+}
+
+static int inherited_linea_test(void)
+{
+	void *stack = (void *)Malloc(8192);
+	if ((long)stack <= 0) return 0;
+	int32_t pid = 0;
+	static struct ptos_clone_args clone = {
+		.flags = CLONE_VM, .entry = inherited_linea, .stack_size = 8192
+	};
+	clone.stack_base = stack;
+	clone.child_pid = &pid;
+	if (trap_1_wll(GEMDOS_PCLONE, &clone, sizeof(clone)) <= 0 || pid <= 0) return 0;
+	long status = Pwaitpid(pid, 0, NULL);
+	if (status != ((long)pid << 16) || !child_linea ||
+	    Maccess(child_linea, 2, 1) != 0 || Mfree(stack) != 0) return 0;
+	parent_linea = aline_init();
+	return parent_linea == child_linea;
+}
+
+/* This child uses the original Line-A instructions. */
 static void aline_child(void)
 {
 	short *v = aline_init();
@@ -85,8 +111,7 @@ static int aline_test(void)
 	unsigned char pixels[76];
 	static char environment[] = "PTOS_VDI_SURFACE=00000\0";
 	static char tail[128];
-	parent_linea = aline_init();
-	if (fd < 0 || !parent_linea || Fcntl(fd, 0, F_SETFD) < 0) return 0;
+	if (fd < 0 || !inherited_linea_test() || Fcntl(fd, 0, F_SETFD) < 0) return 0;
 	BASEPAGE *bp = (BASEPAGE *)Pexec(5, 0, tail, environment);
 	if ((long)bp <= 0) return 0;
 	unsigned short n = fd;
