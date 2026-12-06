@@ -64,6 +64,7 @@ int main(int argc, char **argv, char **envp)
 	rc = ortho_image(path, 0, 1, _base->p_parent, tail, environment, bytes, &bp);
 	free(environment);
 	if (!rc) {
+		ortho_stage(bp)->linea_fd = ortho_surface_fd(bp->p_env, bytes);
 		ortho_graphics_init();
 		rc = ortho_register(bp);
 	}

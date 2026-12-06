@@ -12,6 +12,8 @@
 #include <stdio.h>
 #include <mint/mintbind.h>
 static void *parent_linea;
+static void *volatile child_linea;
+static volatile int fault_on_exit;
 
 static void *aline_init(void)
 {
@@ -31,14 +33,23 @@ static void aline_child(void)
 	short *v = aline_init();
 	if (!v || v == parent_linea || v[0] != 32 || v[1] != 64) Pterm(1);
 	short **arrays = (short **)(v+2);
+	v[27] = 1; /* Clip lines and fills to (0,0), but allow raw pixels outside. */
 	arrays[2][0] = 2; arrays[2][1] = 1; arrays[1][0] = (short)0xf81f;
 	__asm__ volatile (".word 0xa001" : : : "memory","cc");
 	register long d0 __asm__("d0");
 	__asm__ volatile (".word 0xa002" : "=d"(d0) : : "memory","cc");
 	if (d0 != 0xf81f) Pterm(2);
+	v[27] = 0;
+	v[16] = 1; v[17] = (short)0x8001; v[18] = 2; /* final segment, pattern, XOR */
+	v[19] = 0; v[20] = 1; v[21] = 1; v[22] = 1;
+	__asm__ volatile (".word 0xa003" : : : "memory","cc");
+	if (v[17] != 6) Pterm(3);
+	v[18] = 0;
 	v[13] = -1; /* COLBIT1 selects red */
 	v[19] = 0; v[20] = 0; v[21] = 1; v[22] = 0;
 	__asm__ volatile (".word 0xa005" : : : "memory","cc");
+	child_linea = v;
+	if (fault_on_exit) __asm__ volatile ("illegal");
 	Pterm(37);
 }
 
@@ -51,14 +62,22 @@ static int aline_test(void)
 	static char tail[128];
 	parent_linea = aline_init();
 	if (fd < 0 || !parent_linea || Fcntl(fd, 0, F_SETFD) < 0) return 0;
+	BASEPAGE *bp = (BASEPAGE *)Pexec(5, 0, tail, environment);
+	if ((long)bp <= 0) return 0;
 	unsigned short n = fd;
 	for (int i = sizeof(environment)-3; i >= (int)sizeof("PTOS_VDI_SURFACE=") - 1; i--) {
 		environment[i] = '0' + n % 10; n /= 10;
 	}
-	BASEPAGE *bp = (BASEPAGE *)Pexec(5, 0, tail, environment);
-	if ((long)bp <= 0) return 0;
+	for (unsigned i = 0; i < sizeof(environment); i++)
+		bp->p_env[i] = environment[i];
 	bp->p_tbase = (char *)aline_child;
 	if (Pexec(4, 0, bp, 0) != 37 || Fread(fd, sizeof(pixels), pixels) != sizeof(pixels)) return 0;
+	if (!child_linea || Maccess(child_linea, 2, 1) == 0) return 0;
+	child_linea = NULL;
+	fault_on_exit = 1;
+	long pid = Pexec(104, 0, bp, 0);
+	if (pid <= 0 || Pwaitpid(pid, 0, NULL) < 0 ||
+	    !child_linea || Maccess(child_linea, 2, 1) == 0) return 0;
 	if (pixels[0] || pixels[1] || pixels[2] != 255 || pixels[6] != 255 ||
 	    pixels[72] != 255 || pixels[73] || pixels[74] != 255) return 0;
 	return Fclose(fd) == 0 && Mfree(bp->p_env) == 0 && Mfree(bp) == 0;
@@ -83,7 +102,7 @@ void graphics_test(void)
 	static MFDB bitmap;
 	MFDB *form = &bitmap;
 	if (gem(115, 0) != -40) goto failed;
-	in[0] = 1; in[8] = 2;
+	in[0] = 1; in[8] = 1; in[9] = 2;
 	control[0] = 1; control[3] = 11;
 	if (gem(115, &pb) || !control[6] || control[4] != 45) goto failed;
 	short parent = control[6];
