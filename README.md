@@ -133,6 +133,14 @@ userspace runtime record for DTA selection and subsequent searches. Directory
 results are written directly to the PRG’s buffers. An inaccessible destination
 faults in the calling process, as it would in an ordinary library call.
 
+Native OrthoTOS also claims the Atari A0 instruction group when the matching
+libvdi is installed. A000 returns PRG-local variables, font headers and
+callable routines. A graphical launcher can grant an inherited CDIS surface
+descriptor through `PTOS_VDI_SURFACE=<fd>`. The interpreter binds it at
+entry. A001/A002 read and write RGB565 pixels and A003–A005 draw clipped
+lines and fills there. Unbound drawing returns EACCDN. Scoped GEM desktop
+integration, sprites and additional historical operations are still pending.
+
 OrthoTOS handles the following historical `Pexec` modes locally. Launch
 and staging modes accept a null command tail or the full 128-byte GEMDOS
 tail buffer, including bytes after the declared command length.

@@ -61,6 +61,7 @@ for i in $(seq 1 40); do
 	grep -Fq "FAIL" "$work/serial" 2>/dev/null && break
 	if grep -Fq 'OrthoTOS native PRG entry and relocation: PASS' "$work/serial" 2>/dev/null; then
 		if [ -n "$vdi" ]; then
+			grep -F 'OrthoTOS Line-A state, CCR and delegated pixels: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 			grep -F 'OrthoTOS legacy VDI trap and bitmap: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		fi
 		grep -Fq 'OrthoTOS raw directory traps through libcmpt: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }

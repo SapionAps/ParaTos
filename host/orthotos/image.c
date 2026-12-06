@@ -149,6 +149,7 @@ long ortho_image(const char *path, uint32_t flags, int initial, BASEPAGE *parent
 	cmpt_fsetdta(bp, (_DTA *)bp->p_cmdlin);
 	memcpy(bp->p_cmdlin, tail, 128);
 	ortho_stage(bp)->environment = environment;
+	ortho_stage(bp)->linea_fd = ortho_surface_fd(environment, env_size);
 	ortho_stage(bp)->manual = !path;
 	memcpy((void *)start, ortho_stub, (uintptr_t)ortho_stub_end - (uintptr_t)ortho_stub);
 	rc = trap_1_wlll(GEMDOS_MPROT, start, PAGE, PROT_M68K_TEXTDATA);

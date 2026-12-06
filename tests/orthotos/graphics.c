@@ -6,6 +6,65 @@
 #include <mt_gem.h>
 #endif
 
+#ifdef ORTHO_VDI_TEST
+#include "cdisbind.h"
+#include <mint/basepage.h>
+#include <stdio.h>
+#include <mint/mintbind.h>
+static void *parent_linea;
+
+static void *aline_init(void)
+{
+	register long d0 __asm__("d0");
+	register void *a0 __asm__("a0");
+	register const void **fonts __asm__("a1");
+	register const void **routines __asm__("a2");
+	unsigned char equal;
+	__asm__ volatile ("cmp.l %%d0,%%d0\n\t.word 0xa000\n\tseq %4"
+		: "=d"(d0),"=a"(a0),"=a"(fonts),"=a"(routines),"=d"(equal) : : "memory","cc");
+	return equal && (long)a0 == d0 && fonts && fonts[0] && routines && routines[2] ? a0 : 0;
+}
+
+/* This child uses the original A000/A001/A002/A005 instructions only. */
+static void aline_child(void)
+{
+	short *v = aline_init();
+	if (!v || v == parent_linea || v[0] != 32 || v[1] != 64) Pterm(1);
+	short **arrays = (short **)(v+2);
+	arrays[2][0] = 2; arrays[2][1] = 1; arrays[1][0] = (short)0xf81f;
+	__asm__ volatile (".word 0xa001" : : : "memory","cc");
+	register long d0 __asm__("d0");
+	__asm__ volatile (".word 0xa002" : "=d"(d0) : : "memory","cc");
+	if (d0 != 0xf81f) Pterm(2);
+	v[13] = -1; /* COLBIT1 selects red */
+	v[19] = 0; v[20] = 0; v[21] = 1; v[22] = 0;
+	__asm__ volatile (".word 0xa005" : : : "memory","cc");
+	Pterm(37);
+}
+
+static int aline_test(void)
+{
+	static const CDIS_LAYOUT layout = {CDIS_XRGB8888_LE, 3, 2, 64};
+	long fd = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
+	unsigned char pixels[76];
+	static char environment[] = "PTOS_VDI_SURFACE=00000\0";
+	static char tail[128];
+	parent_linea = aline_init();
+	if (fd < 0 || !parent_linea || Fcntl(fd, 0, F_SETFD) < 0) return 0;
+	unsigned short n = fd;
+	for (int i = sizeof(environment)-3; i >= (int)sizeof("PTOS_VDI_SURFACE=") - 1; i--) {
+		environment[i] = '0' + n % 10; n /= 10;
+	}
+	BASEPAGE *bp = (BASEPAGE *)Pexec(5, 0, tail, environment);
+	if ((long)bp <= 0) return 0;
+	bp->p_tbase = (char *)aline_child;
+	if (Pexec(4, 0, bp, 0) != 37 || Fread(fd, sizeof(pixels), pixels) != sizeof(pixels)) return 0;
+	if (pixels[0] || pixels[1] || pixels[2] != 255 || pixels[6] != 255 ||
+	    pixels[72] != 255 || pixels[73] || pixels[74] != 255) return 0;
+	return Fclose(fd) == 0 && Mfree(bp->p_env) == 0 && Mfree(bp) == 0;
+}
+#endif
+
 static long gem(long selector, const void *pb)
 {
 	register long d0 __asm__("d0") = selector;
@@ -41,6 +100,8 @@ void graphics_test(void)
 	if (gem(115, &pb)) goto failed;
 	control[0] = 2; control[5] = 0; control[6] = parent;
 	if (gem(115, &pb)) goto failed;
+	if (!aline_test()) goto failed;
+	(void)Cconws("OrthoTOS Line-A state, CCR and delegated pixels: PASS\r\n");
 	(void)Cconws("OrthoTOS legacy VDI trap and bitmap: PASS\r\n");
 #else
 	if (gem(115, 0) != -1) goto failed;
