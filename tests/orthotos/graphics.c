@@ -92,9 +92,16 @@ static void aline_child(void)
 	__asm__ volatile (".word 0xa003" : : : "memory","cc");
 	if (v[17] != 6) Pterm(3);
 	v[18] = 0;
-	v[13] = -1; /* COLBIT1 selects red */
+	v[12] = -1; /* device palette index 1 is red */
 	v[19] = 0; v[20] = 0; v[21] = 1; v[22] = 0;
 	__asm__ volatile (".word 0xa005" : : : "memory","cc");
+	v[12] = 0; v[13] = -1; /* device palette index 2 is green */
+	v[19] = 2; v[21] = 2;
+	__asm__ volatile (".word 0xa004" : : : "memory","cc");
+	v[13] = 0; v[14] = -1; /* device palette index 4 is blue */
+	v[17] = -1;
+	v[19] = 0; v[20] = 1; v[21] = 1; v[22] = 1;
+	__asm__ volatile (".word 0xa003" : : : "memory","cc");
 	child_linea = v;
 	if (fault_on_exit) {
 		child_workstation = open_child_bitmap();
@@ -138,6 +145,8 @@ static int aline_test(void)
 	control[0] = 101; control[5] = 1;
 	if (gem(115, &pb)) return 0;
 	if (pixels[0] || pixels[1] || pixels[2] != 255 || pixels[6] != 255 ||
+	    pixels[8] || pixels[9] != 255 || pixels[10] ||
+	    pixels[64] != 255 || pixels[65] || pixels[66] || pixels[68] != 255 ||
 	    pixels[72] != 255 || pixels[73] || pixels[74] != 255) return 0;
 	return Fclose(fd) == 0 && Mfree(bp->p_env) == 0 && Mfree(bp) == 0;
 }
