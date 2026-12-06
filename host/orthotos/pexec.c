@@ -44,7 +44,10 @@ long ortho_register(BASEPAGE *bp)
 {
 	long rc = mint_runtime_bind(bp);
 	if (rc < 0) return rc;
-	return (long)Psetunimpl(1, (ptos_trap_handler)((uintptr_t)bp & ~(ORTHO_PAGE-1)));
+	rc = (long)Psetunimpl(1, (ptos_trap_handler)((uintptr_t)bp & ~(ORTHO_PAGE-1)));
+	if (rc < 0) return rc;
+	rc = (long)Psetunimpl(2, ortho_gem_trap);
+	return rc < 0 ? rc : ortho_register_linea(bp);
 }
 
 static int32_t execute(uint16_t mode, const char *path, char *const argv[], char *const envp[])
@@ -129,6 +132,7 @@ static long go(BASEPAGE *parent, BASEPAGE *bp, int consume, int async)
 	 * page of the image. Both remain independently freeable after exit. */
 	stage->entry = (void *)entry;
 	stage->top = (void *)top;
+	stage->linea_fd = ortho_surface_fd(env, env_size);
 	bp->p_hitpa = (char *)top;
 	int32_t pid = 0;
 	struct {

@@ -414,3 +414,24 @@ Run the existing POSIX regression suite separately:
 
   make -C test_programs -j4
   test_programs/run_syscalls.sh --no-build
+
+Native OrthoTOS GEM graphics
+
+Before entering the first native m68k PRG, OrthoTOS checks the boot
+volume's GEMSYS/LIB/M68K directory for libvdi.so (libvdif.so for a fastcall
+interpreter). It uses the running LD.SO to open the graphics library and
+resolve vdi and vdi_linea once per enclosing ELF process. The loaded
+code and its workstation registry live in the enclosing address space.
+A missing installation leaves text programs runnable.
+
+Each staged launch installs the PROCESS TRAP #2 handler. D0=115 selects VDI
+and D1 points to the original GEM parameter block. The adapter checks array
+ranges, including the bitmap MFDB and its writable storage, then calls the
+library using its native C ABI. A successful VDI call returns zero in D0.
+Other integer registers and CCR are preserved across the adapter. D0=200
+is reserved for the native AES port in pTOS #898. Unsupported selectors and
+VDI calls without the library return -1. ParaTOS emulated guest traps use
+their own guest-memory interface.
+
+The OrthoTOS CI matrix boots the staged PRG fixture both with and without
+the graphics installation, against standard and fastcall interpreters.

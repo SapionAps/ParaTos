@@ -12,6 +12,8 @@ struct ortho_stage {
 	void *entry;
 	void *top;
 	cmpt_search_set searches;
+	void *linea;
+	int linea_fd;
 };
 static inline struct ortho_stage *ortho_stage(BASEPAGE *bp)
 {
@@ -20,6 +22,10 @@ static inline struct ortho_stage *ortho_stage(BASEPAGE *bp)
 long ortho_image(const char *path, uint32_t flags, int initial, BASEPAGE *parent,
 	const char tail[128], const char *env, size_t env_size, BASEPAGE **output);
 long ortho_set_interpreter(const char *path);
+void ortho_graphics_init(void);
+int ortho_surface_fd(const char *environment, size_t bytes);
+long ortho_register_linea(BASEPAGE *bp);
+void ortho_gem_trap(void);
 long ortho_register(BASEPAGE *bp);
 void __CDECL orthotos_enter(BASEPAGE *bp, void *entry, void *top) __attribute__((noreturn));
 struct __attribute__((packed, aligned(2))) ortho_pexec_args {

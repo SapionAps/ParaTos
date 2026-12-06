@@ -77,7 +77,9 @@ http://toshyp.atari.org/en/index.html, which is also licensed under the GNU GPL.
 
 OrthoTOS runs classic PRG code on the m68k CPU inside the interpreter's own
 process. Build the first-stage ELF with the pTOS SDK and the matched m68k
-pt/libc build from the kernel tree. The kernel must provide the low-address
+pt/libc build and ELF interpreter from the kernel tree. Build the m68k
+`obj/ldso/ld.so` target before configuring OrthoTOS. An out-of-tree interpreter
+can be selected with `-DPTOS_LDSO=/path/to/ld.so`. The kernel must provide the low-address
 mapping changes in [pTOS #1109](https://github.com/kelihlodversson/pTOS/pull/1109).
 
 ```sh
@@ -132,6 +134,17 @@ file table. A raw shared-VM child uses its own
 userspace runtime record for DTA selection and subsequent searches. Directory
 results are written directly to the PRG’s buffers. An inaccessible destination
 faults in the calling process, as it would in an ordinary library call.
+
+Native OrthoTOS also claims the Atari A0 instruction group when the matching
+libvdi is installed. A000 returns PRG-local variables, font headers and
+callable routines. A graphical launcher can grant an inherited CDIS surface
+descriptor through `PTOS_VDI_SURFACE=<fd>`. The interpreter reads the
+current environment at each launch and binds the descriptor before PRG entry.
+The Line-A tables and delegated surface mapping follow the staged child.
+The loader and VDI workstations use the enclosing ELF's shared allocation
+scope. A001/A002 read and write RGB565 pixels and A003–A005 draw clipped
+lines and fills there. Unbound drawing returns EACCDN. Scoped GEM desktop
+integration, sprites and additional historical operations are still pending.
 
 OrthoTOS handles the following historical `Pexec` modes locally. Launch
 and staging modes accept a null command tail or the full 128-byte GEMDOS

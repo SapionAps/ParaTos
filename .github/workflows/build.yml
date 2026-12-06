@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: fe67549c80a4a89069c1dc9b6ce7eafd64391915
+          ref: c8cbc05a016f458e2ebbed21fd860c3d98226d17
           submodules: recursive
       - uses: actions/checkout@v4
         with:
@@ -53,6 +53,12 @@ jobs:
           make -j2 virt-m68k.elf
           for fastcall in OFF ON; do
             make -j2 ORTHOTOS_SOURCE=paratos ORTHOTOS_FASTCALL="$fastcall" orthotos-boot-test
+            suffix=
+            if [ "$fastcall" = ON ]; then suffix=f; fi
+            make -j2 "obj/libvdi/libvdi${suffix}.so"
+            runtime=obj/ldso/runtime/GEMSYS/LIB/M68K
+            sh paratos/tests/orthotos/boot.sh "$PWD" obj/binfmt-root/BIN/ortho.tos \
+              "$runtime/LIBCMPT${suffix^^}.SO" "$runtime/LIBC${suffix^^}.SO" "obj/libvdi/libvdi${suffix}.so"
           done
 
   posix:

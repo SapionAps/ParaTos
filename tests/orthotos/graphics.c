@@ -1,0 +1,200 @@
+/* Plain m68000 PRG. All VDI calls go through GEM's original register ABI. */
+#include <mint/osbind.h>
+#include <stdint.h>
+
+static long gem(long selector, const void *pb);
+#ifdef ORTHO_VDI_TEST
+#undef AES_VERSION
+#include <mt_gem.h>
+#endif
+
+#ifdef ORTHO_VDI_TEST
+#include "cdisbind.h"
+#include "pclone.h"
+#include <mint/basepage.h>
+#include <stdio.h>
+#include <mint/mintbind.h>
+static void *parent_linea;
+static void *volatile child_linea;
+static volatile int fault_on_exit;
+static volatile short child_workstation;
+static MFDB child_bitmap;
+
+static short open_child_bitmap(void)
+{
+	static short control[15], in[20], output[45], points[12];
+	static VDIPB pb = {control, in, points, output, points};
+	control[0] = 1; control[3] = 11; in[0] = 1;
+	if (gem(115, &pb) || !control[6]) return 0;
+	short parent = control[6];
+	control[0] = 100; control[3] = 20; control[5] = 1;
+	control[7] = (uintptr_t)&child_bitmap >> 16;
+	control[8] = (uintptr_t)&child_bitmap;
+	in[9] = 2;
+	if (gem(115, &pb) || !control[6]) return 0;
+	short child = control[6];
+	control[0] = 2; control[5] = 0; control[6] = parent;
+	return gem(115, &pb) ? 0 : child;
+}
+
+static void *aline_init(void)
+{
+	register long d0 __asm__("d0");
+	register void *a0 __asm__("a0");
+	register const void **fonts __asm__("a1");
+	register const void **routines __asm__("a2");
+	unsigned char equal;
+	__asm__ volatile ("cmp.l %%d0,%%d0\n\t.word 0xa000\n\tseq %4"
+		: "=d"(d0),"=a"(a0),"=a"(fonts),"=a"(routines),"=d"(equal) : : "memory","cc");
+	return equal && (long)a0 == d0 && fonts && fonts[0] && routines && routines[2] ? a0 : 0;
+}
+
+static void inherited_linea(void *unused)
+{
+	(void)unused;
+	child_linea = aline_init();
+	Pterm(child_linea ? 0 : 1);
+}
+
+static int inherited_linea_test(void)
+{
+	void *stack = (void *)Malloc(8192);
+	if ((long)stack <= 0) return 0;
+	int32_t pid = 0;
+	static struct ptos_clone_args clone = {
+		.flags = CLONE_VM, .entry = inherited_linea, .stack_size = 8192
+	};
+	clone.stack_base = stack;
+	clone.child_pid = &pid;
+	if (trap_1_wll(GEMDOS_PCLONE, &clone, sizeof(clone)) <= 0 || pid <= 0) return 0;
+	long status = Pwaitpid(pid, 0, NULL);
+	if (status != ((long)pid << 16) || !child_linea ||
+	    Maccess(child_linea, 2, 1) != 0 || Mfree(stack) != 0) return 0;
+	parent_linea = aline_init();
+	return parent_linea == child_linea;
+}
+
+/* This child uses the original Line-A instructions. */
+static void aline_child(void)
+{
+	short *v = aline_init();
+	if (!v || v == parent_linea || v[0] != 32 || v[1] != 64) Pterm(1);
+	short **arrays = (short **)(v+2);
+	v[27] = 1; /* Clip lines and fills to (0,0), but allow raw pixels outside. */
+	arrays[2][0] = 2; arrays[2][1] = 1; arrays[1][0] = (short)0xf81f;
+	__asm__ volatile (".word 0xa001" : : : "memory","cc");
+	register long d0 __asm__("d0");
+	__asm__ volatile (".word 0xa002" : "=d"(d0) : : "memory","cc");
+	if (d0 != 0xf81f) Pterm(2);
+	v[27] = 0;
+	v[16] = 1; v[17] = (short)0x8001; v[18] = 2; /* final segment, pattern, XOR */
+	v[19] = 0; v[20] = 1; v[21] = 1; v[22] = 1;
+	__asm__ volatile (".word 0xa003" : : : "memory","cc");
+	if (v[17] != 6) Pterm(3);
+	v[18] = 0;
+	v[12] = -1; /* device palette index 1 is red */
+	v[19] = 0; v[20] = 0; v[21] = 1; v[22] = 0;
+	__asm__ volatile (".word 0xa005" : : : "memory","cc");
+	v[12] = 0; v[13] = -1; /* device palette index 2 is green */
+	v[19] = 2; v[21] = 2;
+	__asm__ volatile (".word 0xa004" : : : "memory","cc");
+	v[13] = 0; v[14] = -1; /* device palette index 4 is blue */
+	v[17] = -1;
+	v[19] = 0; v[20] = 1; v[21] = 1; v[22] = 1;
+	__asm__ volatile (".word 0xa003" : : : "memory","cc");
+	child_linea = v;
+	if (fault_on_exit) {
+		child_workstation = open_child_bitmap();
+		if (!child_workstation) Pterm(4);
+		__asm__ volatile ("illegal");
+	}
+	Pterm(37);
+}
+
+static int aline_test(void)
+{
+	static const CDIS_LAYOUT layout = {CDIS_XRGB8888_LE, 3, 2, 64};
+	long fd = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
+	unsigned char pixels[76];
+	static char environment[] = "PTOS_VDI_SURFACE=00000\0";
+	static char tail[128];
+	if (fd < 0 || !inherited_linea_test() || Fcntl(fd, 0, F_SETFD) < 0) return 0;
+	BASEPAGE *bp = (BASEPAGE *)Pexec(5, 0, tail, environment);
+	if ((long)bp <= 0) return 0;
+	unsigned short n = fd;
+	for (int i = sizeof(environment)-3; i >= (int)sizeof("PTOS_VDI_SURFACE=") - 1; i--) {
+		environment[i] = '0' + n % 10; n /= 10;
+	}
+	for (unsigned i = 0; i < sizeof(environment); i++)
+		bp->p_env[i] = environment[i];
+	bp->p_tbase = (char *)aline_child;
+	if (Pexec(4, 0, bp, 0) != 37 || Fread(fd, sizeof(pixels), pixels) != sizeof(pixels)) return 0;
+	if (!child_linea || Maccess(child_linea, 2, 1) == 0) return 0;
+	child_linea = NULL;
+	fault_on_exit = 1;
+	long pid = Pexec(104, 0, bp, 0);
+	if (pid <= 0 || Pwaitpid(pid, 0, NULL) < 0 ||
+	    !child_linea || Maccess(child_linea, 2, 1) == 0) return 0;
+	/* The VDI registry is still shared, including a workstation that the
+	 * faulting child opened. Its instance and owned bitmap must remain live. */
+	if (!child_workstation || !child_bitmap.fd_addr) return 0;
+	static short control[15], pts[4];
+	static VDIPB pb = {control, NULL, pts, NULL, NULL};
+	control[0] = 114; control[1] = 2; control[6] = child_workstation;
+	if (gem(115, &pb) || ((unsigned char *)child_bitmap.fd_addr)[2] != 255) return 0;
+	control[0] = 101; control[5] = 1;
+	if (gem(115, &pb)) return 0;
+	if (pixels[0] || pixels[1] || pixels[2] != 255 || pixels[6] != 255 ||
+	    pixels[8] || pixels[9] != 255 || pixels[10] ||
+	    pixels[64] != 255 || pixels[65] || pixels[66] || pixels[68] != 255 ||
+	    pixels[72] != 255 || pixels[73] || pixels[74] != 255) return 0;
+	return Fclose(fd) == 0 && Mfree(bp->p_env) == 0 && Mfree(bp) == 0;
+}
+#endif
+
+static long gem(long selector, const void *pb)
+{
+	register long d0 __asm__("d0") = selector;
+	register long d1 __asm__("d1") = (long)pb;
+	__asm__ volatile ("trap #2" : "+d"(d0), "+d"(d1) : : "memory", "cc");
+	return d1 == (long)pb ? d0 : -2;
+}
+
+void graphics_test(void)
+{
+	if (gem(113, 0) != -1 || gem(200, 0) != -1) goto failed;
+#ifdef ORTHO_VDI_TEST
+	static short control[15], in[20], points[4], out[45], ptsout[12];
+	static VDIPB pb = {control, in, points, out, ptsout};
+	static uint8_t pixels[64];
+	static MFDB bitmap;
+	MFDB *form = &bitmap;
+	if (gem(115, 0) != -40) goto failed;
+	in[0] = 1; in[8] = 1; in[9] = 2;
+	control[0] = 1; control[3] = 11;
+	if (gem(0x12340073, &pb) || !control[6] || control[4] != 45) goto failed;
+	short parent = control[6];
+	control[0] = 100; control[5] = 1; control[3] = 20;
+	bitmap.fd_addr = pixels; bitmap.fd_w = 2; bitmap.fd_h = 1;
+	bitmap.fd_wdwidth = 1; bitmap.fd_nplanes = 32; in[11] = 1;
+	control[7] = (uintptr_t)form >> 16;
+	control[8] = (uintptr_t)form;
+	if (gem(115, &pb) || !control[6] || control[6] == parent) goto failed;
+	control[0] = 114; control[1] = 2; control[3] = 0; points[0] = points[2] = 1;
+	if (gem(115, &pb) || pixels[2] || pixels[4] || pixels[5] || pixels[6] != 255)
+		goto failed;
+	control[0] = 101;
+	if (gem(115, &pb)) goto failed;
+	control[0] = 2; control[5] = 0; control[6] = parent;
+	if (gem(115, &pb)) goto failed;
+	if (!aline_test()) goto failed;
+	(void)Cconws("OrthoTOS Line-A state, CCR and delegated pixels: PASS\r\n");
+	(void)Cconws("OrthoTOS legacy VDI trap and bitmap: PASS\r\n");
+#else
+	if (gem(115, 0) != -1) goto failed;
+#endif
+	return;
+failed:
+	(void)Cconws("OrthoTOS legacy GEM trap: FAIL\r\n");
+	Pterm(1);
+}
