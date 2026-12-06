@@ -46,4 +46,18 @@ ortho_trap:
 	movem.l (%sp)+,%d1-%d2/%a1-%a2
 	move.l (%sp)+,%a0
 	rts
+	| Register-based TRAP #2; the synthetic return PC is already on USP.
+	.globl ortho_gem_trap
+	.type ortho_gem_trap,@function
+ortho_gem_trap:
+	move.w %ccr,-(%sp)
+	movem.l %d1-%d2/%a0-%a2,-(%sp)
+	move.l %d1,-(%sp)
+	move.l %d0,-(%sp)
+	jsr ortho_gem
+	addq.l #8,%sp
+	movem.l (%sp)+,%d1-%d2/%a0-%a2
+	move.w (%sp)+,%ccr
+	rts
+	.size ortho_gem_trap,.-ortho_gem_trap
 	.section .note.GNU-stack,"",@progbits

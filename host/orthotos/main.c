@@ -63,7 +63,10 @@ int main(int argc, char **argv, char **envp)
 	BASEPAGE *bp;
 	rc = ortho_image(path, 0, 1, _base->p_parent, tail, environment, bytes, &bp);
 	free(environment);
-	if (!rc) rc = ortho_register(bp);
+	if (!rc) {
+		ortho_graphics_init();
+		rc = ortho_register(bp);
+	}
 	if (!rc) {
 		orthotos_enter(bp, bp->p_tbase, bp->p_hitpa);
 	}

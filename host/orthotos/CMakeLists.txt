@@ -22,11 +22,16 @@ foreach(file "${CMPT_LIBRARY}" "${PTOS_KERNEL_DIR}/include/mman.h" "${PTOS_KERNE
 		message(FATAL_ERROR "Missing native pTOS build input: ${file}")
 	endif()
 endforeach()
-add_executable(orthotos main.c image.c pexec.c gemdos.c entry.S ${PROJECT_SOURCE_DIR}/prg_image.c
+set(elfdir "${PTOS_KERNEL_DIR}/lib/ldso")
+add_executable(orthotos graphics.c "${elfdir}/file_image.c" "${elfdir}/dynamic.c"
+	"${elfdir}/image.c" "${elfdir}/image_plan.c" "${elfdir}/relocate.c"
+	"${elfdir}/arch/m68k/image_abi.c" "${elfdir}/arch/m68k/reloc.c"
+	"${elfdir}/arch/m68k/syscall.c" main.c image.c pexec.c gemdos.c entry.S ${PROJECT_SOURCE_DIR}/prg_image.c
 	${PROJECT_SOURCE_DIR}/guest_launch.c ${PROJECT_SOURCE_DIR}/guest_launch_options.c "${ortho_libdir}/objs/elfcrt0.o")
 target_compile_features(orthotos PRIVATE c_std_11)
-target_include_directories(orthotos PRIVATE "${PROJECT_SOURCE_DIR}" "${PTOS_KERNEL_DIR}/lib/ldso"
-	"${PTOS_KERNEL_DIR}/lib/pt-libc/include")
+target_include_directories(orthotos PRIVATE "${elfdir}" "${PROJECT_SOURCE_DIR}"
+	"${elfdir}/arch/m68k" "${PTOS_KERNEL_DIR}/lib/gemlib"
+	"${PTOS_KERNEL_DIR}/lib/vdi/include" "${PTOS_KERNEL_DIR}/lib/pt-libc/include")
 target_compile_options(orthotos PRIVATE "-iquote${PTOS_KERNEL_DIR}/include" -m68020 -msoft-float ${ortho_abi_flag} -mlra
 	$<$<COMPILE_LANGUAGE:C>:-fPIC> -ffunction-sections -fdata-sections -Wall -Wextra -Werror)
 target_link_options(orthotos PRIVATE -m68020 -msoft-float ${ortho_abi_flag} -nostdlib -no-pie

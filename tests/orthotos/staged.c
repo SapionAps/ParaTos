@@ -297,8 +297,11 @@ static void full_table_search(BASEPAGE *bp)
     Cconws("OrthoTOS staged Pexec with a full file table and active Fsfirst: PASS\r\n");
 }
 
+void graphics_test(void);
+
 void staged_test(BASEPAGE *bp)
 {
+	graphics_test();
 	legacy_calls(bp);
 	fork_search(bp);
 	test_clone_context(bp);

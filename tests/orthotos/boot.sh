@@ -5,6 +5,7 @@ kernel=${1:?pTOS build tree}
 interpreter=${2:?ortho.tos}
 library=${3:?m68k libcmpt.so}
 libc=${4:?matching m68k libc.so}
+vdi=${5:-}
 work=$(mktemp -d)
 pid=
 cleanup() {
@@ -22,6 +23,12 @@ esac
 cp "$library" "$work/GEMSYS/LIB/M68K/$(printf '%s' "$soname" | tr '[:lower:]' '[:upper:]')"
 cp "$libc" "$work/GEMSYS/LIB/M68K/$(printf '%s' "$libc_name" | tr '[:lower:]' '[:upper:]')"
 cp "$interpreter" "$work/BIN/ortho.tos"
+vdi_define=
+if [ -n "$vdi" ]; then
+	case "$soname" in libcmptf.so) name=LIBVDIF.SO ;; *) name=LIBVDI.SO ;; esac
+	cp "$vdi" "$work/GEMSYS/LIB/M68K/$name"
+	vdi_define=-DORTHO_VDI_TEST
+fi
 prefix=${CROSS_COMPILE:-m68k-unknown-ptos-prgelf-}
 "${prefix}gcc" -m68000 -c "$(dirname "$0")/entry.S" -o "$work/entry.o"
 "${prefix}objcopy" -O binary -j .text "$work/entry.o" "$work/EMUCON.TOS"
@@ -34,7 +41,7 @@ done
 src=$(dirname "$0")
 "${prefix}gcc" -m68000 -Os -ffreestanding -fno-builtin -nostdlib -no-pie \
 	-include "$kernel/obj/autoconf.h" -I"$kernel/lib/pt-libc/include" -iquote "$kernel/include" -Wl,-m,m68kmintelf,-e,_start,--build-id=none \
-	"$src/staged.S" "$src/staged.c" -o "$work/STAGED.PRG"
+	"$src/staged.S" "$src/staged.c" "$src/graphics.c" $vdi_define -I"$kernel/lib/gemlib" -I"$kernel/lib/vdi/include" -o "$work/STAGED.PRG"
 "${prefix}gcc" -m68000 -c "$src/return.S" -o "$work/return.o"
 "${prefix}objcopy" -O binary -j .text "$work/return.o" "$work/RETURN.PRG"
 cat > "$work/PTOS.INI" <<'INI'
@@ -43,7 +50,9 @@ magic=601a
 interpreter=/BIN/ortho.tos
 INI
 sh "$kernel/tools/mkhdisk.sh" "$work/disk.img" 33554432 "$work/BIN" "$work/GEMSYS" "$work/EMUCON.TOS" "$work/STAGED.PRG" "$work/RETURN.PRG" "$work/PTOS.INI" >/dev/null
-qemu-system-m68k -M virt -cpu m68040 -m 128 -nic none -display none -monitor none \
+set --
+if [ -n "$vdi" ]; then set -- -device virtio-gpu-device; fi
+qemu-system-m68k "$@" -M virt -cpu m68040 -m 128 -nic none -display none -monitor none \
 	-kernel "$kernel/virt-m68k.elf" -global virtio-mmio.force-legacy=false \
 	-drive "if=none,id=disk,format=raw,file=$work/disk.img" -device virtio-blk-device,drive=disk \
 	-serial "file:$work/serial" &
@@ -51,6 +60,9 @@ pid=$!
 for i in $(seq 1 40); do
 	grep -Fq "FAIL" "$work/serial" 2>/dev/null && break
 	if grep -Fq 'OrthoTOS native PRG entry and relocation: PASS' "$work/serial" 2>/dev/null; then
+		if [ -n "$vdi" ]; then
+			grep -F 'OrthoTOS legacy VDI trap and bitmap: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+		fi
 		grep -Fq 'OrthoTOS raw directory traps through libcmpt: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS raw libcmpt traps: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -E 'OrthoTOS (raw Pfork wildcard inheritance|unavailable Pfork preserves wildcard search): PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }

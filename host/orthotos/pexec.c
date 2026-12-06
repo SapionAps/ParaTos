@@ -44,7 +44,10 @@ long ortho_register(BASEPAGE *bp)
 {
 	long rc = mint_runtime_bind(bp);
 	if (rc < 0) return rc;
-	return (long)Psetunimpl(1, (ptos_trap_handler)((uintptr_t)bp & ~(ORTHO_PAGE-1)));
+	rc = (long)Psetunimpl(1, (ptos_trap_handler)((uintptr_t)bp & ~(ORTHO_PAGE-1)));
+	if (rc < 0) return rc;
+	rc = (long)Psetunimpl(2, ortho_gem_trap);
+	return rc < 0 ? rc : 0;
 }
 
 static int32_t execute(uint16_t mode, const char *path, char *const argv[], char *const envp[])
