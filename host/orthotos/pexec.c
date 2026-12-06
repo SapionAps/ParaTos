@@ -140,7 +140,7 @@ static long go(BASEPAGE *parent, BASEPAGE *bp, int consume, int async)
 		struct ptos_clone_blocks blocks;
 	} request = {
 		.clone = {
-			.flags = (consume ? CLONE_PRIVATE_PID | CLONE_MOVE_BLOCKS : CLONE_VM | CLONE_SCOPED_VM) |
+			.flags = (consume ? CLONE_PRIVATE_PID | CLONE_MOVE_BLOCKS : CLONE_VM) |
 				CLONE_COPY_ALL_HANDLES | CLONE_CLOSE_ON_EXEC | CLONE_COPY_CWD,
 			.entry = start, .argument = bp, .stack_base = (void *)(page - 16),
 			.stack_size = ORTHO_PAGE - sizeof(*bp) + 16,

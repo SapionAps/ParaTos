@@ -75,7 +75,7 @@ static int valid_vdi(VDIPB *pb)
 
 long __CDECL ortho_gem(uint32_t selector, void *block)
 {
-	switch (selector) {
+	switch ((uint16_t)selector) {
 	case 115:
 		if (!native_vdi) return -1;
 		if (!valid_vdi(block)) return TOS_EIMBA;

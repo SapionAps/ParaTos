@@ -140,8 +140,9 @@ libvdi is installed. A000 returns PRG-local variables, font headers and
 callable routines. A graphical launcher can grant an inherited CDIS surface
 descriptor through `PTOS_VDI_SURFACE=<fd>`. The interpreter reads the
 current environment at each launch and binds the descriptor before PRG entry.
-Shared-address-space staged launches use a separate allocation scope, so a
-child's Line-A tables and surface mapping are reclaimed on exit or a fault. A001/A002 read and write RGB565 pixels and A003–A005 draw clipped
+The Line-A tables and delegated surface mapping follow the staged child.
+The loader and VDI workstations use the enclosing ELF's shared allocation
+scope. A001/A002 read and write RGB565 pixels and A003–A005 draw clipped
 lines and fills there. Unbound drawing returns EACCDN. Scoped GEM desktop
 integration, sprites and additional historical operations are still pending.
 

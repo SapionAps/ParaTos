@@ -1,6 +1,8 @@
 /* Plain m68000 PRG. All VDI calls go through GEM's original register ABI. */
 #include <mint/osbind.h>
 #include <stdint.h>
+
+static long gem(long selector, const void *pb);
 #ifdef ORTHO_VDI_TEST
 #undef AES_VERSION
 #include <mt_gem.h>
@@ -14,6 +16,25 @@
 static void *parent_linea;
 static void *volatile child_linea;
 static volatile int fault_on_exit;
+static volatile short child_workstation;
+static MFDB child_bitmap;
+
+static short open_child_bitmap(void)
+{
+	static short control[15], in[20], output[45], points[12];
+	static VDIPB pb = {control, in, points, output, points};
+	control[0] = 1; control[3] = 11; in[0] = 1;
+	if (gem(115, &pb) || !control[6]) return 0;
+	short parent = control[6];
+	control[0] = 100; control[3] = 20; control[5] = 1;
+	control[7] = (uintptr_t)&child_bitmap >> 16;
+	control[8] = (uintptr_t)&child_bitmap;
+	in[9] = 2;
+	if (gem(115, &pb) || !control[6]) return 0;
+	short child = control[6];
+	control[0] = 2; control[5] = 0; control[6] = parent;
+	return gem(115, &pb) ? 0 : child;
+}
 
 static void *aline_init(void)
 {
@@ -49,7 +70,11 @@ static void aline_child(void)
 	v[19] = 0; v[20] = 0; v[21] = 1; v[22] = 0;
 	__asm__ volatile (".word 0xa005" : : : "memory","cc");
 	child_linea = v;
-	if (fault_on_exit) __asm__ volatile ("illegal");
+	if (fault_on_exit) {
+		child_workstation = open_child_bitmap();
+		if (!child_workstation) Pterm(4);
+		__asm__ volatile ("illegal");
+	}
 	Pterm(37);
 }
 
@@ -78,6 +103,15 @@ static int aline_test(void)
 	long pid = Pexec(104, 0, bp, 0);
 	if (pid <= 0 || Pwaitpid(pid, 0, NULL) < 0 ||
 	    !child_linea || Maccess(child_linea, 2, 1) == 0) return 0;
+	/* The VDI registry is still shared, including a workstation that the
+	 * faulting child opened. Its instance and owned bitmap must remain live. */
+	if (!child_workstation || !child_bitmap.fd_addr) return 0;
+	static short control[15], pts[4];
+	static VDIPB pb = {control, NULL, pts, NULL, NULL};
+	control[0] = 114; control[1] = 2; control[6] = child_workstation;
+	if (gem(115, &pb) || ((unsigned char *)child_bitmap.fd_addr)[2] != 255) return 0;
+	control[0] = 101; control[5] = 1;
+	if (gem(115, &pb)) return 0;
 	if (pixels[0] || pixels[1] || pixels[2] != 255 || pixels[6] != 255 ||
 	    pixels[72] != 255 || pixels[73] || pixels[74] != 255) return 0;
 	return Fclose(fd) == 0 && Mfree(bp->p_env) == 0 && Mfree(bp) == 0;
@@ -104,7 +138,7 @@ void graphics_test(void)
 	if (gem(115, 0) != -40) goto failed;
 	in[0] = 1; in[8] = 1; in[9] = 2;
 	control[0] = 1; control[3] = 11;
-	if (gem(115, &pb) || !control[6] || control[4] != 45) goto failed;
+	if (gem(0x12340073, &pb) || !control[6] || control[4] != 45) goto failed;
 	short parent = control[6];
 	control[0] = 100; control[5] = 1; control[3] = 20;
 	bitmap.fd_addr = pixels; bitmap.fd_w = 2; bitmap.fd_h = 1;
