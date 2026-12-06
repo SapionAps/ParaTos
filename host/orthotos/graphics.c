@@ -12,6 +12,7 @@
 
 typedef void (*vdi_entry)(VDIPB *pb);
 static vdi_entry native_vdi;
+static int32_t (*native_gdos)(void);
 static vdi_linea_fn native_linea;
 extern const unsigned char ortho_stub[], ortho_linea_stub[], ortho_linea_entries[];
 
@@ -33,6 +34,7 @@ void ortho_graphics_init(void)
 	void *handle = dlopen(soname, RTLD_NOW | RTLD_LOCAL);
 	if (!handle) return;
 	native_vdi = (vdi_entry)function(handle, "vdi");
+	native_gdos = native_vdi ? (int32_t (*)(void))function(handle, "vdi_gdos") : NULL;
 	native_linea = (vdi_linea_fn)function(handle, "vdi_linea");
 	if (!native_vdi && !native_linea) dlclose(handle);
 }
@@ -69,6 +71,8 @@ static int valid_vdi(VDIPB *pb)
 		    !range(pb->ptsout, 12 * sizeof(short), 0)) return 0;
 		return c[0] != 100 || c[5] != 1 || valid_bitmap(pb);
 	}
+	if (c[0] == 130 && pb->intout)
+		return range(pb->intout, (c[5] == 1 ? 35 : 34) * sizeof(short), 0);
 	return (!pb->intout || range(pb->intout, sizeof(short), 0)) &&
 	       (!pb->ptsout || range(pb->ptsout, 2 * sizeof(short), 0));
 }
@@ -76,6 +80,8 @@ static int valid_vdi(VDIPB *pb)
 long __CDECL ortho_gem(uint32_t selector, void *block)
 {
 	switch ((uint16_t)selector) {
+	case 0xfffe: /* vq_gdos */
+		return native_gdos ? native_gdos() : -2;
 	case 115:
 		if (!native_vdi) return -1;
 		if (!valid_vdi(block)) return TOS_EIMBA;

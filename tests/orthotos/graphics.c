@@ -169,6 +169,9 @@ void graphics_test(void)
 	static uint8_t pixels[64];
 	static MFDB bitmap;
 	MFDB *form = &bitmap;
+#ifdef ORTHO_GDOS_TEST
+	if (gem(-2, 0) != 0x5f46534d) goto failed;
+#endif
 	if (gem(115, 0) != -40) goto failed;
 	in[0] = 1; in[8] = 1; in[9] = 2;
 	control[0] = 1; control[3] = 11;

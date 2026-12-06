@@ -25,9 +25,16 @@ cp "$libc" "$work/GEMSYS/LIB/M68K/$(printf '%s' "$libc_name" | tr '[:lower:]' '[
 cp "$interpreter" "$work/BIN/ortho.tos"
 vdi_define=
 if [ -n "$vdi" ]; then
-	case "$soname" in libcmptf.so) name=LIBVDIF.SO ;; *) name=LIBVDI.SO ;; esac
+	case "$soname" in
+		libcmptf.so) name=LIBVDIF.SO; freetype=LIBFT2F.SO ;;
+		*) name=LIBVDI.SO; freetype=LIBFT2.SO ;;
+	esac
 	cp "$vdi" "$work/GEMSYS/LIB/M68K/$name"
-	vdi_define=-DORTHO_VDI_TEST
+	if [ -f "$kernel/obj/ldso/runtime/GEMSYS/LIB/M68K/$freetype" ]; then
+		cp "$kernel/obj/ldso/runtime/GEMSYS/LIB/M68K/$freetype" "$work/GEMSYS/LIB/M68K/$freetype"
+		vdi_define=-DORTHO_GDOS_TEST
+	fi
+	vdi_define="$vdi_define -DORTHO_VDI_TEST"
 fi
 prefix=${CROSS_COMPILE:-m68k-unknown-ptos-prgelf-}
 "${prefix}gcc" -m68000 -c "$(dirname "$0")/entry.S" -o "$work/entry.o"
