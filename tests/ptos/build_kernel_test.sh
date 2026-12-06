@@ -59,7 +59,9 @@ if sys.argv[1] == "x32":
     config.syms["CONF_WITH_MMAP"].set_value(2)
     config.syms["CONF_WITH_X86_64_MEMTEST"].set_value(0)
 if sys.argv[1] != "guest":
+    config.syms["CONF_WITH_ELF_SHARED"].set_value(2)
     config.syms["CONF_WITH_CDIS_SURFACES"].set_value(2)
+    assert config.syms["CONF_WITH_ELF_SHARED"].tri_value == 2
     assert config.syms["CONF_WITH_CDIS_SURFACES"].tri_value == 2
 assert config.syms["CONF_WITH_XFS"].tri_value == 2
 if sys.argv[1] != "guest":
