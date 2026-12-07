@@ -219,9 +219,54 @@ static long gem(long selector, const void *pb)
 	return d1 == (long)pb ? d0 : -2;
 }
 
+#ifdef ORTHO_AES_TEST
+static int legacy_aes_test(void)
+{
+	static short control[5], global[15], in[16], out[7];
+	static intptr_t addresses[3];
+	static AESPB pb = {control, global, in, out, addresses, NULL};
+	static short vcontrol[15], vin[11] = {1,1,1,1,1,1,1,1,1,1,2};
+	static short vout[45], vpoints[12];
+	static VDIPB vdi = {vcontrol, vin, NULL, vout, vpoints};
+	short app, workstation;
+
+	if (gem(200, NULL) != -40) return 0;
+	control[0] = 10; control[2] = 1; /* appl_init */
+	if (gem(200, &pb) || (app = out[0]) <= 0 || global[2] != app) return 0;
+	control[0] = 77; control[2] = 5; /* graf_handle */
+	if (gem(200, &pb) || (workstation = out[0]) <= 0 || !out[1] || !out[2]) return 0;
+	vcontrol[0] = 100; vcontrol[3] = 11; vcontrol[6] = workstation;
+	if (gem(115, &vdi) || !vcontrol[6] || vcontrol[6] == workstation) return 0;
+	control[0] = 100; control[1] = 5; control[2] = 1; /* wind_create */
+	in[0] = 1; in[1] = 24; in[2] = 32; in[3] = 160; in[4] = 96;
+	if (gem(200, &pb) || out[0] <= 0) return 0;
+	in[0] = out[0];
+	control[0] = 101; /* wind_open */
+	if (gem(200, &pb) || out[0] != 1) return 0;
+	control[0] = 102; control[1] = 1; /* wind_close */
+	if (gem(200, &pb) || out[0] != 1) return 0;
+	control[0] = 103; /* wind_delete */
+	if (gem(200, &pb) || out[0] != 1) return 0;
+	vcontrol[0] = 101;
+	if (gem(115, &vdi)) return 0;
+
+	control[0] = 52; control[3] = 1; /* invalid form_alert string */
+	addresses[0] = 1;
+	if (gem(200, &pb) != -40) return 0;
+	control[0] = 19; control[1] = control[3] = 0; /* appl_exit */
+	return gem(200, &pb) == 0 && out[0] == 1;
+}
+#endif
+
 void graphics_test(void)
 {
-	if (gem(113, 0) != -1 || gem(200, 0) != -1) goto failed;
+	if (gem(113, 0) != -1) goto failed;
+#ifdef ORTHO_AES_TEST
+	if (!legacy_aes_test()) goto failed;
+	(void)Cconws("OrthoTOS legacy AES and VDI interleave: PASS\r\n");
+#else
+	if (gem(200, 0) != -1) goto failed;
+#endif
 #ifdef ORTHO_VDI_TEST
 	static short control[15], in[20], points[4], out[45], ptsout[12];
 	static VDIPB pb = {control, in, points, out, ptsout};

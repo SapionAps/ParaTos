@@ -13,6 +13,8 @@
 #include "tos_errors.h"
 
 typedef void (*vdi_entry)(VDIPB *pb);
+typedef long (*aes_entry)(AESPB *pb);
+static aes_entry native_aes;
 static vdi_entry native_vdi;
 static int32_t (*native_gdos)(void);
 static vdi_linea_fn native_linea;
@@ -29,16 +31,22 @@ static void *function(void *handle, const char *name)
 void ortho_graphics_init(void)
 {
 #ifdef __FASTCALL__
-	const char soname[] = "libvdif.so";
+	const char vdi_name[] = "libvdif.so", aes_name[] = "libaesf.so";
 #else
-	const char soname[] = "libvdi.so";
+	const char vdi_name[] = "libvdi.so", aes_name[] = "libaes.so";
 #endif
-	void *handle = dlopen(soname, RTLD_NOW | RTLD_LOCAL);
-	if (!handle) return;
-	native_vdi = (vdi_entry)function(handle, "vdi");
-	native_gdos = native_vdi ? (int32_t (*)(void))function(handle, "vdi_gdos") : NULL;
-	native_linea = (vdi_linea_fn)function(handle, "vdi_linea");
-	if (!native_vdi && !native_linea) dlclose(handle);
+	void *handle = dlopen(vdi_name, RTLD_NOW | RTLD_LOCAL);
+	if (handle) {
+		native_vdi = (vdi_entry)function(handle, "vdi");
+		native_gdos = native_vdi ? (int32_t (*)(void))function(handle, "vdi_gdos") : NULL;
+		native_linea = (vdi_linea_fn)function(handle, "vdi_linea");
+		if (!native_vdi && !native_linea) dlclose(handle);
+	}
+	handle = dlopen(aes_name, RTLD_NOW | RTLD_LOCAL);
+	if (handle) {
+		native_aes = (aes_entry)function(handle, "aes");
+		if (!native_aes) dlclose(handle);
+	}
 }
 
 long ortho_register_gem(void)
@@ -112,7 +120,8 @@ long __CDECL ortho_gem(uint32_t selector, void *block)
 		if (!valid_vdi(block)) return TOS_EIMBA;
 		native_vdi(block);
 		return 0;
-	case 200: /* Native libaes support is tracked by pTOS #898. */
+	case 200:
+		return native_aes ? native_aes(block) : -1;
 	default:
 		return -1;
 	}

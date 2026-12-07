@@ -428,9 +428,11 @@ and D1 points to the original GEM parameter block. The adapter checks array
 ranges, including the bitmap MFDB and its writable storage, then calls the
 library using its native C ABI. A successful VDI call returns zero in D0.
 Other integer registers and CCR are preserved across the adapter. D0=200
-is reserved for the native AES port in pTOS #898. Unsupported selectors and
-VDI calls without the library return -1. ParaTOS emulated guest traps use
-their own guest-memory interface.
+uses the legacy AES parameter block in D1. OrthoTOS resolves the ordinary
+aes() entry of libaes.so (libaesf.so for fastcall), which checks the arrays
+and executes the AES operation in the caller's address space. Unsupported
+selectors and calls without the corresponding graphics library return -1.
+ParaTOS emulated guest traps use their own guest-memory interface.
 
 The OrthoTOS CI matrix boots the staged PRG fixture both with and without
 the graphics installation, against standard and fastcall interpreters.

@@ -6,6 +6,7 @@ interpreter=${2:?ortho.tos}
 library=${3:?m68k libcmpt.so}
 libc=${4:?matching m68k libc.so}
 vdi=${5:-}
+aes=${6:-}
 work=$(mktemp -d)
 pid=
 cleanup() {
@@ -35,6 +36,14 @@ if [ -n "$vdi" ]; then
 		vdi_define=-DORTHO_GDOS_TEST
 	fi
 	vdi_define="$vdi_define -DORTHO_VDI_TEST"
+fi
+if [ -n "$aes" ]; then
+	case "$soname" in
+		libcmptf.so) name=LIBAESF.SO ;;
+		*) name=LIBAES.SO ;;
+	esac
+	cp "$aes" "$work/GEMSYS/LIB/M68K/$name"
+	vdi_define="$vdi_define -DORTHO_AES_TEST"
 fi
 prefix=${CROSS_COMPILE:-m68k-unknown-ptos-prgelf-}
 "${prefix}gcc" -m68000 -c "$(dirname "$0")/entry.S" -o "$work/entry.o"
@@ -67,6 +76,10 @@ pid=$!
 for i in $(seq 1 40); do
 	grep -Fq "FAIL" "$work/serial" 2>/dev/null && break
 	if grep -Fq 'OrthoTOS native PRG entry and relocation: PASS' "$work/serial" 2>/dev/null; then
+		if [ -n "$aes" ]; then
+			grep -Fq 'OrthoTOS legacy AES and VDI interleave: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+			echo 'OrthoTOS legacy AES and VDI interleave: PASS'
+		fi
 		if [ -n "$vdi" ]; then
 			grep -F 'OrthoTOS Line-A state, CCR and delegated pixels: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 			grep -F 'OrthoTOS legacy VDI trap and bitmap: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
