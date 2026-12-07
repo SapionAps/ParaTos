@@ -89,7 +89,7 @@ foreach(fixture IN LISTS PTOS_FIXTURES)
 		list(APPEND fixture_definitions -DPTOS_TEST_GUEST_AES=1)
 	endif()
 	if(fixture STREQUAL "aes_image")
-		list(APPEND fixture_definitions "-I${PTOS_KERNEL_DIR}/lib/gemlib")
+		list(APPEND fixture_definitions "-iquote${PTOS_KERNEL_DIR}/include")
 	endif()
 	set(output ${PTOS_FIXTURES_DIR}/${fixture}.tos)
 	add_custom_command(OUTPUT ${output}

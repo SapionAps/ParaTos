@@ -5,7 +5,8 @@
 #include <stddef.h>
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
-#include <mt_gem.h>
+#include "libaes.h"
+#include "vdipb.h"
 
 static int16_t global[15], input[16], output[16];
 static void *addresses[8], *result_address;
@@ -27,13 +28,14 @@ static int aes_call(int16_t op, int16_t inputs, int16_t outputs, int16_t addr_in
 	return status < 0 ? status : output[0];
 }
 
+/* Reserve space for the complete classic control array. */
 static short vcontrol[15], vout[45], voutpoints[12];
 static short vin[11] = {1,1,1,1,1,1,1,1,1,1,2};
 static short vpoints[4];
-static VDIPB vdi_block = {vcontrol,vin,vpoints,vout,voutpoints};
+static VDIPB vdi_block = {(VDICONTROL *)vcontrol,vin,vpoints,vout,voutpoints};
 static int callback_count;
 
-static short __CDECL redraw(PARMBLK *parameters)
+static short redraw(PARMBLK *parameters)
 {
 	if (!parameters || parameters->pb_parm != 0x1234) return 0;
 	short control[5] = {13,0,1,1,0}, app;
