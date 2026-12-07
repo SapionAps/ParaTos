@@ -138,6 +138,50 @@ static int load_resource(void)
 	return 0;
 }
 
+/* A version 4 RSC with a placeholder table and one packed colour icon. */
+typedef struct {
+	RSHDR header;
+	OBJECT object;
+	uint32_t tree;
+	uint32_t length, colours, palette;
+	uint32_t table[2];
+	ICONBLK mono;
+	uint32_t variants;
+	uint16_t pixels, mask;
+	char label[12];
+	uint16_t planes;
+	uint32_t colour_data, colour_mask, selected_data, selected_mask, next;
+	uint16_t colour_pixels, colour_bits;
+} colour_resource;
+
+static int fix_colour_resource(void)
+{
+	static colour_resource r = {
+		.header = {
+			.rsh_vrsn = 4, .rsh_object = offsetof(colour_resource,object),
+			.rsh_trindex = offsetof(colour_resource,tree), .rsh_nobs = 1,
+			.rsh_ntree = 1, .rsh_rssize = offsetof(colour_resource,length)
+		},
+		.object = {-1,-1,-1,G_CICON,OF_LASTOB,0,{.index = 0},0,0,8,1},
+		.tree = offsetof(colour_resource,object),
+		.length = sizeof(colour_resource), .colours = offsetof(colour_resource,table),
+		.table = {0,UINT32_MAX}, .mono = {.ib_wicon = 16, .ib_hicon = 1},
+		.variants = 1, .pixels = 0x8000, .mask = 0xffff, .label = "icon",
+		.planes = 1, .colour_pixels = 0x4000, .colour_bits = 0xffff
+	};
+	addresses[0] = &r;
+	if (aes_call(115,0,1,1) != 1 || aes_call(115,0,1,1) != 0) return 36;
+	input[0] = R_TREE;
+	input[1] = 0;
+	if (aes_call(112,2,1,0) != 1 || result_address != &r.object) return 37;
+	const CICONBLK *icon = r.object.ob_spec.ciconblk;
+	if (!icon || r.table[0] != (uintptr_t)icon || icon->monoblk.ib_wicon != 16 ||
+	    (uint16_t)icon->monoblk.ib_pdata[0] != 0x8000 || !icon->mainlist ||
+	    icon->mainlist->num_planes != 1 || icon->mainlist->col_data[0] != 0x4000)
+		return 38;
+	return aes_call(111,0,1,0) == 1 ? 0 : 39;
+}
+
 int main(void)
 {
 	long available = (long)Malloc(-1);
@@ -162,6 +206,8 @@ int main(void)
 	input[1] = 0;
 	if (aes_call(24, 2, 1, 0) != 1) return 12; /* evnt_timer */
 	int status = load_resource();
+	if (status) return status;
+	status = fix_colour_resource();
 	if (status) return status;
 	status = draw(workstation);
 	if (status) return status;
