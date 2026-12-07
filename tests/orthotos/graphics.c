@@ -220,6 +220,16 @@ static long gem(long selector, const void *pb)
 }
 
 #ifdef ORTHO_AES_TEST
+static VDIPB *callback_vdi;
+static unsigned callback_count;
+
+static short __CDECL redraw_callback(PARMBLK *params)
+{
+	if (params && params->pb_parm == 0x1234 && gem(115, callback_vdi) == 0)
+		callback_count++;
+	return params->pb_currstate;
+}
+
 static int legacy_aes_test(void)
 {
 	static short control[5], global[15], in[16], out[7];
@@ -228,7 +238,9 @@ static int legacy_aes_test(void)
 	static short vcontrol[15], vin[11] = {1,1,1,1,1,1,1,1,1,1,2};
 	static short vout[45], vpoints[12];
 	static VDIPB vdi = {vcontrol, vin, NULL, vout, vpoints};
-	short app, workstation;
+	static USERBLK user = {redraw_callback, 0x1234};
+	static OBJECT object = {-1,-1,-1,G_USERDEF,OF_LASTOB,0,{0},28,64,80,24};
+	short app, workstation, window;
 
 	if (gem(200, NULL) != -40) return 0;
 	control[0] = 10; control[2] = 1; /* appl_init */
@@ -240,10 +252,26 @@ static int legacy_aes_test(void)
 	control[0] = 100; control[1] = 5; control[2] = 1; /* wind_create */
 	in[0] = 1; in[1] = 24; in[2] = 32; in[3] = 160; in[4] = 96;
 	if (gem(200, &pb) || out[0] <= 0) return 0;
-	in[0] = out[0];
+	window = in[0] = out[0];
 	control[0] = 101; /* wind_open */
 	if (gem(200, &pb) || out[0] != 1) return 0;
-	control[0] = 102; control[1] = 1; /* wind_close */
+	control[0] = 107; control[1] = 1; in[0] = 1; /* BEG_UPDATE */
+	if (gem(200, &pb) || out[0] != 1) return 0;
+	control[0] = 104; control[1] = 2; control[2] = 5; /* WF_FIRSTXYWH */
+	in[0] = window; in[1] = 11;
+	if (gem(200, &pb) || out[0] != 1 || out[3] <= 0 || out[4] <= 0) return 0;
+	control[0] = 42; control[1] = 6; control[2] = 1; control[3] = 1; /* objc_draw */
+	in[0] = in[1] = 0;
+	in[2] = out[1]; in[3] = out[2]; in[4] = out[3]; in[5] = out[4];
+	object.ob_x = in[2]; object.ob_y = in[3];
+	object.ob_spec.userblk = &user;
+	addresses[0] = (intptr_t)&object;
+	callback_vdi = &vdi;
+	vcontrol[0] = 102; vcontrol[3] = 1; vin[0] = 1;
+	if (gem(200, &pb) || out[0] != 1 || callback_count != 1) return 0;
+	control[0] = 107; control[1] = 1; control[3] = 0; in[0] = 0; /* END_UPDATE */
+	if (gem(200, &pb) || out[0] != 1) return 0;
+	control[0] = 102; in[0] = window; /* wind_close */
 	if (gem(200, &pb) || out[0] != 1) return 0;
 	control[0] = 103; /* wind_delete */
 	if (gem(200, &pb) || out[0] != 1) return 0;

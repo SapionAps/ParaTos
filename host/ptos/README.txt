@@ -432,6 +432,8 @@ uses the legacy AES parameter block in D1. OrthoTOS resolves the ordinary
 aes() entry of libaes.so (libaesf.so for fastcall), which checks the arrays
 and executes the AES operation in the caller's address space. Unsupported
 selectors and calls without the corresponding graphics library return -1.
+A redirected accessory retains the ELF launch role and receives its classic
+basepage in A0. Ordinary PRGs receive the basepage at 4(SP) with A0 cleared.
 ParaTOS emulated guest traps use their own guest-memory interface.
 
 The OrthoTOS CI matrix boots the staged PRG fixture both with and without

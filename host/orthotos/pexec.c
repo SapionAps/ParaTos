@@ -74,7 +74,7 @@ static void __CDECL start(void *argument)
 	/* A reusable staged TPA starts with fresh directory ownership. */
 	memset(&ortho_stage(bp)->searches, 0, sizeof(cmpt_search_set));
 	cmpt_fsetdta(bp, (_DTA *)bp->p_cmdlin);
-	orthotos_enter(bp, ortho_stage(bp)->entry, ortho_stage(bp)->top);
+	orthotos_enter(bp, ortho_stage(bp)->entry, ortho_stage(bp)->top, 0);
 }
 
 static long go(BASEPAGE *parent, BASEPAGE *bp, int consume, int async)

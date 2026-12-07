@@ -5,11 +5,16 @@
 orthotos_enter:
 	move.l 4(%sp),%a0	| basepage
 	move.l 8(%sp),%a1	| entry selected by GO
+	move.l 16(%sp),%d0	| nonzero for accessory startup
 	move.l 12(%sp),%sp	| captured high TPA
 	lea -32(%sp),%sp
 	move.l %a0,-(%sp)	| basepage at 4(sp) on entry
 	clr.l -(%sp)		| initial return slot
 	move.l %a1,-(%sp)	| consumed by rts below
+	tst.l %d0
+	bne.s .Laccessory
+	sub.l %a0,%a0		| normal application startup
+.Laccessory:
 	moveq #0,%d0
 	moveq #0,%d1
 	moveq #0,%d2
@@ -18,7 +23,6 @@ orthotos_enter:
 	moveq #0,%d5
 	moveq #0,%d6
 	moveq #0,%d7
-	sub.l %a0,%a0		| normal application startup
 	sub.l %a1,%a1
 	sub.l %a2,%a2
 	sub.l %a3,%a3

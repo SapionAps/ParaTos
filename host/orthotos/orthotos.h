@@ -28,7 +28,7 @@ int ortho_surface_fd(const char *environment, size_t bytes);
 long ortho_register_linea(BASEPAGE *bp);
 void ortho_gem_trap(void);
 long ortho_register(BASEPAGE *bp);
-void __CDECL orthotos_enter(BASEPAGE *bp, void *entry, void *top) __attribute__((noreturn));
+void __CDECL orthotos_enter(BASEPAGE *bp, void *entry, void *top, int accessory) __attribute__((noreturn));
 struct __attribute__((packed, aligned(2))) ortho_pexec_args {
 	uint16_t mode;
 	const char *path;
