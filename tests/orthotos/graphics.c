@@ -230,6 +230,27 @@ static short __CDECL redraw_callback(PARMBLK *params)
 	return params->pb_currstate;
 }
 
+static int legacy_shell_buffer(AESPB *pb, intptr_t *addresses)
+{
+	static char saved[8], marker[8] = {'A','E','S','P','B'}, result[8];
+	short *control = pb->control, *in = pb->intin, *out = pb->intout;
+	int matches, i;
+
+	control[0] = 122; control[1] = control[2] = control[3] = 1; /* shel_get */
+	in[0] = -1; addresses[0] = 0;
+	if (gem(200, pb) || out[0] < sizeof(saved)) return 0;
+	in[0] = sizeof(saved); addresses[0] = (intptr_t)saved;
+	if (gem(200, pb) || out[0] != 1) return 0;
+	control[0] = 123; addresses[0] = (intptr_t)marker; /* shel_put */
+	if (gem(200, pb) || out[0] != 1) return 0;
+	control[0] = 122; addresses[0] = (intptr_t)result;
+	matches = !gem(200, pb) && out[0] == 1;
+	for (i = 0; i < sizeof(result); i++)
+		if (result[i] != marker[i]) matches = 0;
+	control[0] = 123; addresses[0] = (intptr_t)saved;
+	return !gem(200, pb) && out[0] == 1 && matches;
+}
+
 static int legacy_aes_test(void)
 {
 	static short control[5], global[15], in[16], out[7];
@@ -245,7 +266,8 @@ static int legacy_aes_test(void)
 	if (gem(200, NULL) != -40) return 0;
 	control[0] = 10; control[2] = 1; /* appl_init */
 	if (gem(200, &pb) || (app = out[0]) <= 0 || global[2] != app) return 0;
-	control[0] = 77; control[2] = 5; /* graf_handle */
+	if (!legacy_shell_buffer(&pb, addresses)) return 0;
+	control[0] = 77; control[1] = control[3] = 0; control[2] = 5; /* graf_handle */
 	if (gem(200, &pb) || (workstation = out[0]) <= 0 || !out[1] || !out[2]) return 0;
 	vcontrol[0] = 100; vcontrol[3] = 11; vcontrol[6] = workstation;
 	if (gem(115, &vdi) || !vcontrol[6] || vcontrol[6] == workstation) return 0;
@@ -255,7 +277,12 @@ static int legacy_aes_test(void)
 	window = in[0] = out[0];
 	control[0] = 101; /* wind_open */
 	if (gem(200, &pb) || out[0] != 1) return 0;
-	control[0] = 107; control[1] = 1; in[0] = 1; /* BEG_UPDATE */
+	control[0] = 104; control[1] = 3; control[2] = 5; /* wind_get */
+	in[0] = window; in[1] = WF_COLOR; in[2] = 3; /* W_NAME */
+	if (gem(200, &pb) || out[0] != 1 || out[1] != in[2]) return 0;
+	in[0] = 0; in[1] = WF_DCOLOR;
+	if (gem(200, &pb) || out[0] != 1 || out[1] != in[2]) return 0;
+	control[0] = 107; control[1] = control[2] = 1; in[0] = 1; /* BEG_UPDATE */
 	if (gem(200, &pb) || out[0] != 1) return 0;
 	control[0] = 104; control[1] = 2; control[2] = 5; /* WF_FIRSTXYWH */
 	in[0] = window; in[1] = 11;

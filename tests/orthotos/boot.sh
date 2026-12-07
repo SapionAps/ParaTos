@@ -7,6 +7,10 @@ library=${3:?m68k libcmpt.so}
 libc=${4:?matching m68k libc.so}
 vdi=${5:-}
 aes=${6:-}
+if [ -n "$aes" ] && [ -z "$vdi" ]; then
+	echo "The AES interleave test also requires the matching VDI library." >&2
+	exit 1
+fi
 work=$(mktemp -d)
 pid=
 cleanup() {

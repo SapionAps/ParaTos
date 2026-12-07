@@ -25,7 +25,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: 6bd1dd9a95363af8c997e0c937728ac135caf00d
+          # Includes the native AESPB dispatcher and both m68k libaes builds.
+          ref: d5f1c2e121f31ff093f10541262f38742d36dad6
           submodules: recursive
       - uses: actions/checkout@v4
         with:
@@ -41,7 +42,7 @@ jobs:
         env:
           M68K_KERNEL_ABI: ${{ matrix.kernel }}
         run: |
-          make virt-m68k-aspace_defconfig
+          make virt-m68k-desktop_defconfig
           CONFIG_= python3 - <<'PYCONFIG'
           import os
           import kconfiglib
@@ -50,8 +51,7 @@ jobs:
           fastcall = os.environ["M68K_KERNEL_ABI"] == "fastcall"
           config.syms["CONF_WITH_MFASTCALL"].set_value(2 if fastcall else 0)
           assert config.syms["CONF_WITH_MFASTCALL"].str_value == ("y" if fastcall else "n")
-          for name in ("CONF_WITH_CDIS_SURFACES", "CONF_WITH_CUIS", "CONF_WITH_USER_CALLBACKS"):
-              config.syms[name].set_value(2)
+          for name in ("CONF_WITH_CDIS_SURFACES", "CONF_WITH_CUIS", "CONF_WITH_USER_CALLBACKS", "CONF_WITH_LIBAES"):
               assert config.syms[name].str_value == "y", name
           config.write_config()
           PYCONFIG
