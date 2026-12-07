@@ -1,5 +1,6 @@
 	.text
 	.globl _start
 _start:
-	move.l 4(%sp),-(%sp)
+	move.l %a0,-(%sp)
+	move.l 8(%sp),-(%sp)
 	jsr staged_test

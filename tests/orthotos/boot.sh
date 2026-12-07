@@ -6,6 +6,11 @@ interpreter=${2:?ortho.tos}
 library=${3:?m68k libcmpt.so}
 libc=${4:?matching m68k libc.so}
 vdi=${5:-}
+aes=${6:-}
+if [ -n "$aes" ] && [ -z "$vdi" ]; then
+	echo "The AES interleave test also requires the matching VDI library." >&2
+	exit 1
+fi
 work=$(mktemp -d)
 pid=
 cleanup() {
@@ -36,6 +41,14 @@ if [ -n "$vdi" ]; then
 	fi
 	vdi_define="$vdi_define -DORTHO_VDI_TEST"
 fi
+if [ -n "$aes" ]; then
+	case "$soname" in
+		libcmptf.so) name=LIBAESF.SO ;;
+		*) name=LIBAES.SO ;;
+	esac
+	cp "$aes" "$work/GEMSYS/LIB/M68K/$name"
+	vdi_define="$vdi_define -DORTHO_AES_TEST"
+fi
 prefix=${CROSS_COMPILE:-m68k-unknown-ptos-prgelf-}
 "${prefix}gcc" -m68000 -c "$(dirname "$0")/entry.S" -o "$work/entry.o"
 "${prefix}objcopy" -O binary -j .text "$work/entry.o" "$work/EMUCON.TOS"
@@ -49,6 +62,13 @@ src=$(dirname "$0")
 "${prefix}gcc" -m68000 -Os -ffreestanding -fno-builtin -nostdlib -no-pie \
 	-include "$kernel/obj/autoconf.h" -I"$kernel/lib/pt-libc/include" -iquote "$kernel/include" -Wl,-m,m68kmintelf,-e,_start,--build-id=none \
 	"$src/staged.S" "$src/staged.c" "$src/graphics.c" $vdi_define -I"$kernel/lib/gemlib" -I"$kernel/lib/vdi/include" -o "$work/STAGED.PRG"
+set --
+if [ -n "$aes" ]; then
+	mkdir -p "$work/APPS"
+	cp "$work/STAGED.PRG" "$work/APPS/AESCHILD.PRG"
+	cp "$work/STAGED.PRG" "$work/APPS/AESACC01.ACC"
+	set -- "$work/APPS"
+fi
 "${prefix}gcc" -m68000 -c "$src/return.S" -o "$work/return.o"
 "${prefix}objcopy" -O binary -j .text "$work/return.o" "$work/RETURN.PRG"
 cat > "$work/PTOS.INI" <<'INI'
@@ -56,7 +76,7 @@ cat > "$work/PTOS.INI" <<'INI'
 magic=601a
 interpreter=/BIN/ortho.tos
 INI
-sh "$kernel/tools/mkhdisk.sh" "$work/disk.img" 33554432 "$work/BIN" "$work/GEMSYS" "$work/EMUCON.TOS" "$work/STAGED.PRG" "$work/RETURN.PRG" "$work/PTOS.INI" >/dev/null
+sh "$kernel/tools/mkhdisk.sh" "$work/disk.img" 33554432 "$work/BIN" "$work/GEMSYS" "$work/EMUCON.TOS" "$work/STAGED.PRG" "$work/RETURN.PRG" "$work/PTOS.INI" "$@" >/dev/null
 set --
 if [ -n "$vdi" ]; then set -- -device virtio-gpu-device; fi
 qemu-system-m68k "$@" -M virt -cpu m68040 -m 128 -nic none -display none -monitor none \
@@ -67,6 +87,12 @@ pid=$!
 for i in $(seq 1 40); do
 	grep -Fq "FAIL" "$work/serial" 2>/dev/null && break
 	if grep -Fq 'OrthoTOS native PRG entry and relocation: PASS' "$work/serial" 2>/dev/null; then
+		if [ -n "$aes" ]; then
+			grep -Fq 'OrthoTOS legacy AES and VDI interleave: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+			echo 'OrthoTOS legacy AES and VDI interleave: PASS'
+			grep -F 'OrthoTOS staged AES launch metadata: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+			grep -F 'OrthoTOS redirected AES accessory startup: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+		fi
 		if [ -n "$vdi" ]; then
 			grep -F 'OrthoTOS Line-A state, CCR and delegated pixels: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 			grep -F 'OrthoTOS legacy VDI trap and bitmap: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }

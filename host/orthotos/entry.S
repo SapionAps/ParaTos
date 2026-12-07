@@ -5,11 +5,16 @@
 orthotos_enter:
 	move.l 4(%sp),%a0	| basepage
 	move.l 8(%sp),%a1	| entry selected by GO
+	move.l 16(%sp),%d0	| nonzero for accessory startup
 	move.l 12(%sp),%sp	| captured high TPA
 	lea -32(%sp),%sp
 	move.l %a0,-(%sp)	| basepage at 4(sp) on entry
 	clr.l -(%sp)		| initial return slot
 	move.l %a1,-(%sp)	| consumed by rts below
+	tst.l %d0
+	bne.s .Laccessory
+	sub.l %a0,%a0		| normal application startup
+.Laccessory:
 	moveq #0,%d0
 	moveq #0,%d1
 	moveq #0,%d2
@@ -18,7 +23,6 @@ orthotos_enter:
 	moveq #0,%d5
 	moveq #0,%d6
 	moveq #0,%d7
-	sub.l %a0,%a0		| normal application startup
 	sub.l %a1,%a1
 	sub.l %a2,%a2
 	sub.l %a3,%a3
@@ -41,6 +45,12 @@ ortho_linea_stub:
 	movem.l %d0-%d2/%a0-%a2,-(%sp)
 	lea (0xf00- (. - ortho_stub) - 2)(%pc),%a0
 	jmp ortho_linea_trap.l
+	.globl ortho_gem_stub
+ortho_gem_stub:
+	move.w %ccr,-(%sp)
+	movem.l %d1-%d2/%a0-%a2,-(%sp)
+	lea (0xf00- (. - ortho_stub) - 2)(%pc),%a0
+	jmp ortho_gem_trap.l
 ortho_stub_end:
 	.if (ortho_stub_end-ortho_stub)>64
 	.error "PRG trap entries overlap the per-image metadata"
@@ -56,15 +66,13 @@ ortho_trap:
 	move.l (%sp)+,%a0
 	rts
 	| Register-based TRAP #2; the synthetic return PC is already on USP.
-	.globl ortho_gem_trap
 	.type ortho_gem_trap,@function
 ortho_gem_trap:
-	move.w %ccr,-(%sp)
-	movem.l %d1-%d2/%a0-%a2,-(%sp)
+	move.l %a0,-(%sp)	| image basepage supplied by the bound stub
 	move.l %d1,-(%sp)
 	move.l %d0,-(%sp)
 	jsr ortho_gem
-	addq.l #8,%sp
+	lea 12(%sp),%sp
 	movem.l (%sp)+,%d1-%d2/%a0-%a2
 	move.w (%sp)+,%ccr
 	rts

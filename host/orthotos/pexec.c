@@ -17,7 +17,7 @@
 static char interpreter[PEXECVE_PATH_MAX];
 extern const unsigned char ortho_stub[], ortho_stub_end[];
 
-long ortho_set_interpreter(const char *path)
+long ortho_absolute_path(const char *path, char destination[PEXECVE_PATH_MAX])
 {
 	if (!path || !*path) return TOS_EINVAL;
 	int drive = Dgetdrv();
@@ -33,11 +33,16 @@ long ortho_set_interpreter(const char *path)
 		if (rc < 0) return rc;
 	}
 	char *directory = cwd + (*cwd == '/' || *cwd == '\\');
-	int n = snprintf(interpreter, sizeof(interpreter), "%c:\\%s%s%s", 'A'+drive,
+	int n = snprintf(destination, PEXECVE_PATH_MAX, "%c:\\%s%s%s", 'A'+drive,
 		directory, *directory ? "\\" : "", path);
-	if (n < 0 || (size_t)n >= sizeof(interpreter)) return TOS_EBADARG;
-	for (char *p = interpreter; *p; ++p) if (*p == '/') *p = '\\';
+	if (n < 0 || (size_t)n >= PEXECVE_PATH_MAX) return TOS_EBADARG;
+	for (char *p = destination; *p; ++p) if (*p == '/') *p = '\\';
 	return 0;
+}
+
+long ortho_set_interpreter(const char *path)
+{
+	return ortho_absolute_path(path, interpreter);
 }
 
 long ortho_register(BASEPAGE *bp)
@@ -46,7 +51,7 @@ long ortho_register(BASEPAGE *bp)
 	if (rc < 0) return rc;
 	rc = (long)Psetunimpl(1, (ptos_trap_handler)((uintptr_t)bp & ~(ORTHO_PAGE-1)));
 	if (rc < 0) return rc;
-	rc = ortho_register_gem();
+	rc = ortho_register_gem(bp);
 	return rc < 0 ? rc : ortho_register_linea(bp);
 }
 
@@ -74,7 +79,7 @@ static void __CDECL start(void *argument)
 	/* A reusable staged TPA starts with fresh directory ownership. */
 	memset(&ortho_stage(bp)->searches, 0, sizeof(cmpt_search_set));
 	cmpt_fsetdta(bp, (_DTA *)bp->p_cmdlin);
-	orthotos_enter(bp, ortho_stage(bp)->entry, ortho_stage(bp)->top);
+	orthotos_enter(bp, ortho_stage(bp)->entry, ortho_stage(bp)->top, 0);
 }
 
 static long go(BASEPAGE *parent, BASEPAGE *bp, int consume, int async)
@@ -106,7 +111,7 @@ static long go(BASEPAGE *parent, BASEPAGE *bp, int consume, int async)
 	if (top > end) top = end;
 	if (top < base + sizeof(*bp) + 0x28 || (top & 1) ||
 		Maccess((void *)(top - 0x28), 0x28, 0)) return TOS_EIMBA;
-	char *env = stage->environment;
+	const char *env = stage->aes.environment;
 	long env_size = trap_1_wlll(GEMDOS_MBINDALLOC, env, MBLOCK_IDLE_SIZE, base);
 	if (env_size < 2 || env != bp->p_env ||
 		((uintptr_t)env + env_size + ORTHO_PAGE - 1) / ORTHO_PAGE != page / ORTHO_PAGE)
@@ -133,6 +138,7 @@ static long go(BASEPAGE *parent, BASEPAGE *bp, int consume, int async)
 	stage->entry = (void *)entry;
 	stage->top = (void *)top;
 	stage->linea_fd = ortho_surface_fd(env, env_size);
+	memcpy(stage->tail, bp->p_cmdlin, sizeof(stage->tail));
 	bp->p_hitpa = (char *)top;
 	int32_t pid = 0;
 	struct {

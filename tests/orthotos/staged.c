@@ -45,7 +45,7 @@ __asm__(".text\n"
 	"2: move.w #0x4c,-(%sp)\n"
 	" trap #1\n"
 	"child_end:\n");
-static void diagnostic(unsigned long value)
+void diagnostic(unsigned long value)
 {
 	static const char digits[] = "0123456789abcdef";
 	char out[10]; out[8] = ' '; out[9] = 0;
@@ -298,9 +298,22 @@ static void full_table_search(BASEPAGE *bp)
 }
 
 void graphics_test(void);
+#ifdef ORTHO_AES_TEST
+void graphics_child_aes(int accessory);
+#endif
 
-void staged_test(BASEPAGE *bp)
+void staged_test(BASEPAGE *bp, BASEPAGE *entry_basepage)
 {
+#ifdef ORTHO_AES_TEST
+	if (bp->p_cmdlin[0] == 4 && bp->p_cmdlin[1] == 'A' && bp->p_cmdlin[2] == 'E' &&
+		bp->p_cmdlin[3] == 'S' && (bp->p_cmdlin[4] == 'C' || bp->p_cmdlin[4] == 'A')) {
+		int accessory = bp->p_cmdlin[4] == 'A';
+		CHECK(entry_basepage == (accessory ? bp : NULL));
+		graphics_child_aes(accessory);
+	}
+#else
+	(void)entry_basepage;
+#endif
 	graphics_test();
 	legacy_calls(bp);
 	fork_search(bp);

@@ -17,12 +17,14 @@ int main(int argc, char **argv, char **envp)
 	}
 	const char *path = argv[1], *executable = argv[0];
 	char **guest = argv + 1;
-	int count = argc - 1, redirected = 0;
+	int count = argc - 1, redirected = 0, accessory = 0;
 	char **last = envp;
 	while (*last) last++;
 	for (const uint32_t *aux = (const uint32_t *)(last + 1); aux[0]; aux += 2) {
-		if (aux[0] == DL_AT_PTOS_ENTRY_TYPE && aux[1] != PTOS_ENTRY_PROGRAM)
-			return 1;
+		if (aux[0] == DL_AT_PTOS_ENTRY_TYPE) {
+			if (aux[1] > PTOS_ENTRY_ACCESSORY) return 1;
+			accessory = aux[1] == PTOS_ENTRY_ACCESSORY;
+		}
 		if (aux[0] == 31) executable = (const char *)aux[1]; /* AT_EXECFN */
 		if (aux[0] == DL_AT_PTOS_LAUNCH_VECTORS) {
 			const DL_LAUNCH_VECTORS *saved = (const void *)aux[1];
@@ -64,12 +66,13 @@ int main(int argc, char **argv, char **envp)
 	rc = ortho_image(path, 0, 1, _base->p_parent, tail, environment, bytes, &bp);
 	free(environment);
 	if (!rc) {
+		ortho_stage(bp)->aes.accessory = accessory;
 		ortho_stage(bp)->linea_fd = ortho_surface_fd(bp->p_env, bytes);
 		ortho_graphics_init();
 		rc = ortho_register(bp);
 	}
 	if (!rc) {
-		orthotos_enter(bp, bp->p_tbase, bp->p_hitpa);
+		orthotos_enter(bp, bp->p_tbase, bp->p_hitpa, accessory);
 	}
 failed:
 	fprintf(stderr, "OrthoTOS: %s: launch failed (%ld)\n", path, rc);
