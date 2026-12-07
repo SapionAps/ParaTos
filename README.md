@@ -135,6 +135,11 @@ userspace runtime record for DTA selection and subsequent searches. Directory
 results are written directly to the PRG’s buffers. An inaccessible destination
 faults in the calling process, as it would in an ordinary library call.
 
+When the kernel provides typed callbacks and libvdi is installed, OrthoTOS
+registers a process-owned callback stack before starting the PRG. VDI timer
+and pointer vectors keep the classic register and packed-stack conventions.
+An image replacement retires the old callback stack and registrations.
+
 Native OrthoTOS also claims the Atari A0 instruction group when the matching
 libvdi is installed. A000 returns PRG-local variables, font headers and
 callable routines. A graphical launcher can grant an inherited CDIS surface

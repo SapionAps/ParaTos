@@ -46,7 +46,7 @@ long ortho_register(BASEPAGE *bp)
 	if (rc < 0) return rc;
 	rc = (long)Psetunimpl(1, (ptos_trap_handler)((uintptr_t)bp & ~(ORTHO_PAGE-1)));
 	if (rc < 0) return rc;
-	rc = (long)Psetunimpl(2, ortho_gem_trap);
+	rc = ortho_register_gem();
 	return rc < 0 ? rc : ortho_register_linea(bp);
 }
 

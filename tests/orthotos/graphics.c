@@ -20,6 +20,37 @@ static volatile int fault_on_exit;
 static volatile short child_workstation;
 static MFDB child_bitmap;
 
+#if CONF_WITH_USER_CALLBACKS
+static volatile unsigned int timer_ticks;
+
+static void timer_tick(void)
+{
+	timer_ticks++;
+}
+
+static int timer_test(VDIPB *pb)
+{
+	short *control = pb->control;
+	uintptr_t handler = (uintptr_t)timer_tick;
+	volatile unsigned long spin;
+	short previous_high, previous_low;
+
+	control[0] = 118;
+	control[3] = 0;
+	control[7] = handler >> 16;
+	control[8] = handler;
+	timer_ticks = 0;
+	if (gem(115, pb) || control[4] != 1 || pb->intout[0] <= 0 ||
+	    !(control[9] || control[10])) return 0;
+	previous_high = control[9];
+	previous_low = control[10];
+	for (spin = 0; spin < 10000000UL && timer_ticks < 2; spin++) { }
+	control[7] = previous_high;
+	control[8] = previous_low;
+	return gem(115, pb) == 0 && timer_ticks >= 2;
+}
+#endif
+
 static short open_child_bitmap(void)
 {
 	static short control[15], in[20], output[45], points[12];
@@ -187,6 +218,10 @@ void graphics_test(void)
 	control[0] = 1; control[3] = 11;
 	if (gem(0x12340073, &pb) || !control[6] || control[4] != 45) goto failed;
 	short parent = control[6];
+#if CONF_WITH_USER_CALLBACKS
+	if (!timer_test(&pb)) goto failed;
+	(void)Cconws("OrthoTOS legacy VDI timer callback: PASS\r\n");
+#endif
 	control[0] = 100; control[5] = 1; control[3] = 20;
 	bitmap.fd_addr = pixels; bitmap.fd_w = 2; bitmap.fd_h = 1;
 	bitmap.fd_wdwidth = 1; bitmap.fd_nplanes = 32; in[11] = 1;

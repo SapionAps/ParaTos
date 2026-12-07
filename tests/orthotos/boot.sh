@@ -70,6 +70,9 @@ for i in $(seq 1 40); do
 		if [ -n "$vdi" ]; then
 			grep -F 'OrthoTOS Line-A state, CCR and delegated pixels: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 			grep -F 'OrthoTOS legacy VDI trap and bitmap: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+			if grep -q '^#define CONF_WITH_USER_CALLBACKS 1$' "$kernel/obj/autoconf.h"; then
+				grep -F 'OrthoTOS legacy VDI timer callback: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+			fi
 		fi
 		grep -Fq 'OrthoTOS raw directory traps through libcmpt: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS raw libcmpt traps: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }

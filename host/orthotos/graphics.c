@@ -5,6 +5,7 @@
 #include <string.h>
 #include "orthotos.h"
 #include "psetunimpl.h"
+#include "user_callback.h"
 #include "vdi_linea.h"
 
 #include "dlfcn.h"
@@ -37,6 +38,27 @@ void ortho_graphics_init(void)
 	native_gdos = native_vdi ? (int32_t (*)(void))function(handle, "vdi_gdos") : NULL;
 	native_linea = (vdi_linea_fn)function(handle, "vdi_linea");
 	if (!native_vdi && !native_linea) dlclose(handle);
+}
+
+long ortho_register_gem(void)
+{
+	long rc = (long)Psetunimpl(2, ortho_gem_trap);
+#ifdef USER_CALLBACK_M68K_SELECTOR
+	/* A PRG runs on its TPA stack, outside the ELF launcher's tracked
+	 * stack. Give typed vectors a PROCESS-owned stack before entering it. */
+	USER_CALLBACK_STACK stack;
+
+	if (rc < 0 || !native_vdi) return rc < 0 ? rc : 0;
+	rc = Psigaltstack(NULL, &stack);
+	if (rc == TOS_EINVFN) return 0;
+	if (rc < 0 || !(stack.ss_flags & USER_CALLBACK_SS_DISABLE)) return rc;
+	long address = Malloc(USER_CALLBACK_MIN_STACK);
+	if (address <= 0) return address < 0 ? address : TOS_ENSMEM;
+	stack = (USER_CALLBACK_STACK){(uintptr_t)address, USER_CALLBACK_MIN_STACK, 0};
+	rc = Psigaltstack(&stack, NULL);
+	if (rc < 0) Mfree((void *)address);
+#endif
+	return rc < 0 ? rc : 0;
 }
 
 static int range(const void *p, uint32_t bytes, short mode)

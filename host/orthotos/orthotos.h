@@ -23,6 +23,7 @@ long ortho_image(const char *path, uint32_t flags, int initial, BASEPAGE *parent
 	const char tail[128], const char *env, size_t env_size, BASEPAGE **output);
 long ortho_set_interpreter(const char *path);
 void ortho_graphics_init(void);
+long ortho_register_gem(void);
 int ortho_surface_fd(const char *environment, size_t bytes);
 long ortho_register_linea(BASEPAGE *bp);
 void ortho_gem_trap(void);
