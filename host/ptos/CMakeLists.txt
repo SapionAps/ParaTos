@@ -95,6 +95,7 @@ if(PARATOS_GUEST_AES)
 	target_sources(paratos PRIVATE aes_image.c aes_host.c aes_vdi.c
 		"${PTOS_KERNEL_DIR}/lib/aes/vdi_binding.c"
 		"${CMAKE_CURRENT_BINARY_DIR}/aes_embed.S")
+	target_link_options(paratos PRIVATE -Wl,-z,separate-code)
 	target_compile_definitions(paratos PRIVATE PARATOS_GUEST_AES=1)
 endif()
 

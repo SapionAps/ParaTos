@@ -5,6 +5,9 @@
 #include "m68k.h"
 #include "host.h"
 #include "aes_image.h"
+#ifdef PARATOS_GUEST_AES
+#include "cuisbind.h"
+#endif
 #include "memory.h"
 #include "guest.h"
 #include "tasks.h"
@@ -212,6 +215,18 @@ int32_t ptos_task_io4(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t 
 	end_io(t);
 	return poll_interrupted && result == 0 ? TOS_EINTR : result;
 }
+
+#ifdef PARATOS_GUEST_AES
+int32_t ptos_task_cuis(unsigned op, const uint64_t a[6])
+{
+	/* A guest waiting for a peer to release display or queue space must
+	 * allow that peer to reenter Musashi. The native call holds no CPU state. */
+	task *t = begin_io(NULL);
+	int32_t result = cuis_native_call(op,a[0],a[1],a[2],a[3],a[4],a[5]);
+	end_io(t);
+	return result;
+}
+#endif
 
 int32_t ptos_task_bios_io(uint16_t fn, uint16_t device, uint16_t value)
 {

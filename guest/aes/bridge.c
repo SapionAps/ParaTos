@@ -5,6 +5,8 @@
 #include "vdi_binding.h"
 #include "libvdi_display.h"
 #include "image.h"
+#include "pexecve.h"
+#include <string.h>
 
 static LONG host_call(ULONG service, ULONG operation, UQUAD a, UQUAD b, UQUAD c,
                       UQUAD d, UQUAD e, UQUAD f)
@@ -62,13 +64,41 @@ LONG aes_drive_map(void)
     return host_call(AES_HOST_DRVMAP,0,0,0,0,0,0,0);
 }
 
+extern char **environ;
+
+/* The image has no separate CRT startup. libc's per-image environ points
+ * into the classic environment, stopping before the trailing ARGV record. */
+static void import_environment(const AES_PRG_LAUNCH *launch)
+{
+    size_t i, end, count, limit = launch->environment_bytes;
+    const char *flat = launch->environment;
+    char **vector;
+    if (environ) return;
+    for (i = 0, count = 0; i < limit && flat[i] && count < PEXECVE_MAX_ENTRIES;) {
+        for (end = i; end < limit && flat[end]; end++) ;
+        if (end == limit || (end-i >= 5 && !memcmp(flat+i,"ARGV=",5))) break;
+        count++;
+        i = end+1;
+    }
+    vector = (char **)(uintptr_t)aes_memory_call(0x48,(count+1)*sizeof(*vector));
+    if ((LONG)(uintptr_t)vector <= 0) return;
+    for (i = 0, end = 0; end < count; end++) {
+        vector[end] = (char *)(flat+i);
+        i += strlen(flat+i)+1;
+    }
+    vector[count] = NULL;
+    environ = vector;
+}
+
 LONG aes_guest_entry(AESPB *pb)
 {
-    char command[1024];
+    char command[PEXECVE_PATH_MAX];
     AES_PRG_LAUNCH launch;
     LONG result = host_call(AES_HOST_LAUNCH,0,(uintptr_t)&launch,
                             (uintptr_t)command,sizeof(command),0,0,0);
-    return result < 0 ? result : aes_prg(pb, &launch);
+    if (result < 0) return result;
+    import_environment(&launch);
+    return aes_prg(pb, &launch);
 }
 
 /* The host returns positive opaque, image-local handles rather than pointers. */

@@ -13,7 +13,7 @@ typedef struct block {
 	int image;
 #ifdef PARATOS_GUEST_AES
 	char *command;
-	uint32_t environment_bytes;
+	uint32_t environment_bytes, accessory;
 #endif
 } block;
 
@@ -29,14 +29,24 @@ static void release_block(block *b)
 }
 
 #ifdef PARATOS_GUEST_AES
-const char *ptos_aes_launch_command(uint32_t image, uint32_t *environment_bytes)
+const char *ptos_aes_launch_command(uint32_t image, uint32_t *environment_bytes, uint32_t *accessory)
 {
 	for (const block *b = blocks; b; b = b->next) {
 		if (b->start != image || !b->image) continue;
 		*environment_bytes = b->environment_bytes;
+		*accessory = b->accessory;
 		return b->command ? b->command : "GUEST.PRG";
 	}
 	return NULL;
+}
+
+void ptos_aes_set_launch_role(uint32_t image, uint32_t accessory)
+{
+	for (block *b = blocks; b; b = b->next)
+		if (b->start == image && b->image) {
+			b->accessory = accessory;
+			return;
+		}
 }
 #endif
 

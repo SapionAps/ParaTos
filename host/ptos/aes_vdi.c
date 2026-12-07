@@ -15,7 +15,7 @@ typedef struct render_resource {
 	uint32_t owner, token;
 	VDI_RENDER_CONTEXT *context;
 	VDI_SURFACE *surface;
-	int fd;
+	int fd, pid;
 } render_resource;
 
 static render_resource *resources;
@@ -29,6 +29,7 @@ static render_resource *create_resource(void)
 	resource->owner = ptos_process;
 	resource->token = ++last_token;
 	resource->fd = -1;
+	resource->pid = ptos_call(GEMDOS_OP_PGETPID,0,0,0,0);
 	resource->next = resources;
 	resources = resource;
 	return resource;
@@ -62,10 +63,20 @@ void ptos_aes_vdi_drop(uint32_t image)
 		}
 		if (r->context) vdi_context_release(r->context);
 		if (r->surface) vdi_surface_unmap(r->surface);
-		if (r->fd >= 0) aes_vdi_surface_close(r->fd);
+		if (r->fd >= 0 && r->owner == ptos_process &&
+			r->pid == ptos_call(GEMDOS_OP_PGETPID,0,0,0,0))
+			aes_vdi_surface_close(r->fd);
 		*at = r->next;
 		free(r);
 	}
+}
+
+int ptos_aes_vdi_private_fd(int16_t fd)
+{
+	for (render_resource *r = resources; r; r = r->next)
+		if (r->fd == fd && r->pid == ptos_call(GEMDOS_OP_PGETPID,0,0,0,0))
+			return 1;
+	return 0;
 }
 
 int32_t ptos_aes_surface_fd(uint64_t token)

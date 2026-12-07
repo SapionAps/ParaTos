@@ -1,10 +1,13 @@
 /* A classic 68000 client. No native libaes linkage or delegated VDI surface. */
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <stddef.h>
+#include <mint/osbind.h>
 #include <mt_gem.h>
 
 static int16_t global[15], input[16], output[16];
-static void *addresses[8];
+static void *addresses[8], *result_address;
 
 static long gem(uint32_t function, void *block)
 {
@@ -17,8 +20,8 @@ static long gem(uint32_t function, void *block)
 
 static int aes_call(int16_t op, int16_t inputs, int16_t outputs, int16_t addr_inputs)
 {
-	int16_t control[5] = {op, inputs, outputs, addr_inputs, 0};
-	void *block[6] = {control, global, input, output, addresses, NULL};
+	int16_t control[5] = {op, inputs, outputs, addr_inputs, op == 112};
+	void *block[6] = {control, global, input, output, addresses, &result_address};
 	long status = gem(200,block);
 	return status < 0 ? status : output[0];
 }
@@ -32,6 +35,10 @@ static int callback_count;
 static short __CDECL redraw(PARMBLK *parameters)
 {
 	if (!parameters || parameters->pb_parm != 0x1234) return 0;
+	short control[5] = {13,0,1,1,0}, app;
+	void *self = (void *)1;
+	void *block[6] = {control,global,NULL,&app,&self,NULL};
+	if (gem(200,block) || app != global[2]) return 0;
 	vcontrol[0] = 114; /* vr_recfl */
 	vcontrol[1] = 2;
 	vcontrol[3] = 0;
@@ -81,12 +88,71 @@ static int draw(short workstation)
 	return gem(115,&vdi_block) ? 29 : 0;
 }
 
+/* The on-disk RSC uses big-endian metadata and image-relative offsets. */
+typedef struct {
+	RSHDR header;
+	OBJECT object;
+	TEDINFO ted;
+	uint32_t tree;
+	char text[8], format[8], valid[8];
+} resource;
+
+static int load_resource(void)
+{
+	static resource r = {
+		.header = {
+			.rsh_object = offsetof(resource,object),
+			.rsh_tedinfo = offsetof(resource,ted),
+			.rsh_trindex = offsetof(resource,tree),
+			.rsh_string = offsetof(resource,text),
+			.rsh_nobs = 1, .rsh_ntree = 1, .rsh_nted = 1,
+			.rsh_rssize = sizeof(resource)
+		},
+		.object = {-1,-1,-1,G_TEXT,OF_LASTOB,0,{.index = offsetof(resource,ted)},0,0,8,1},
+		.ted = {
+			.te_ptext = (char *)offsetof(resource,text),
+			.te_ptmplt = (char *)offsetof(resource,format),
+			.te_pvalid = (char *)offsetof(resource,valid),
+			.te_font = 3, .te_just = 0, .te_color = 0x1180,
+			.te_txtlen = 8, .te_tmplen = 8
+		},
+		.tree = offsetof(resource,object),
+		.text = "AES", .format = "_______", .valid = "XXXXXXX"
+	};
+	char filename[] = "C:\\IMAGE.RSC";
+	long handle = Fcreate(filename,0);
+	if (handle < 0) return 30;
+	long bytes = Fwrite(handle,sizeof(r),&r);
+	if (Fclose(handle) || bytes != sizeof(r)) return 31;
+	addresses[0] = filename;
+	if (aes_call(110,0,1,1) != 1) return 32;
+	input[0] = R_TREE;
+	input[1] = 0;
+	if (aes_call(112,2,1,0) != 1 || !result_address) return 33;
+	const OBJECT *tree = result_address;
+	if (tree->ob_type != G_TEXT || tree->ob_width <= 8 ||
+	    !tree->ob_spec.tedinfo || tree->ob_spec.tedinfo->te_ptext[0] != 'A')
+		return 34;
+	if (aes_call(111,0,1,0) != 1 || Fdelete(filename)) return 35;
+	return 0;
+}
+
 int main(void)
 {
+	long available = (long)Malloc(-1);
+	char *arena = (char *)Malloc(available);
+	if (available <= 0 || (long)arena <= 0 || (uintptr_t)arena + available > 0x00e00000UL ||
+	    Mfree((void *)0x00e00000UL) != -40L) return 9;
+	arena[available-1] = 'Z';
+	if (*(const volatile uint32_t *)0x00e00000UL != 0x41455349 || Mfree(arena)) return 8;
 	int application = aes_call(10, 0, 1, 0); /* appl_init */
 	if (application <= 0 || global[0] != 0x0400) {
 		printf("guest AES appl_init returned %d\n", application);
 		return 10;
+	}
+	if (getenv("AES_IMAGE_CHILD")) {
+		/* The native PROCESS and emulator teardown clean up this endpoint. */
+		return aes_call(77,0,5,0) > 0 ? 0 : 14;
 	}
 	if (aes_call(77, 0, 5, 0) <= 0 || output[1] <= 0 || output[2] <= 0)
 		return 11; /* graf_handle */
@@ -94,8 +160,17 @@ int main(void)
 	input[0] = 20;
 	input[1] = 0;
 	if (aes_call(24, 2, 1, 0) != 1) return 12; /* evnt_timer */
-	int status = draw(workstation);
+	int status = load_resource();
 	if (status) return status;
+	status = draw(workstation);
+	if (status) return status;
+	static char command_tail[128];
+	static char environment[] = "AES_IMAGE_CHILD=yes\0";
+	long child = Pexec(3, "C:\\AES.TOS",command_tail,environment);
+	if (child <= 0) return 15;
+	if (Pexec(6,NULL,(void *)child,NULL)) return 16;
+	addresses[0] = (void *)1;
+	if (aes_call(13,0,1,1) != application) return 17;
 	if (aes_call(19, 0, 1, 0) != 1) return 13; /* appl_exit */
 	puts("68k AES image: PASS");
 	return 0;

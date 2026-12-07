@@ -10,9 +10,11 @@
 #include "tasks.h"
 #include "cuisbind.h"
 #include "cuis_poll.h"
+#include "cuis_process_receipt.h"
 #include "fpoll_abi.h"
 #include "mform.h"
 #include "process_identity.h"
+#include "pexecve.h"
 #include "../../tos_errors.h"
 
 void *ptos_aes_span(uint64_t address, uint32_t length, int writing)
@@ -57,10 +59,10 @@ static int write_fields(uint64_t address, const void *value, const char *fields)
 	return 1;
 }
 
-static const char *string(uint64_t address)
+static const char *bounded_string(uint64_t address, uint32_t limit)
 {
 	if (address > UINT32_MAX) return NULL;
-	for (uint32_t i = 0; i < PTOS_PATH_MAX; i++) {
+	for (uint32_t i = 0; i < limit; i++) {
 		const char *p = ptos_aes_span(address + i,1,0);
 		if (!p) break;
 		if (!*p) return (const char *)(uintptr_t)address;
@@ -68,8 +70,16 @@ static const char *string(uint64_t address)
 	return NULL;
 }
 
+static const char *path_at(uint64_t address)
+{
+	return bounded_string(address,PTOS_PATH_MAX);
+}
+
 static int32_t native_cuis(unsigned op, const uint64_t a[6])
 {
+	if (((op == CUIS_DISPLAY_LOCK || op == CUIS_MOUSE_LOCK) && a[2]) ||
+		(op == CUIS_STREAM_WRITE && a[3]))
+		return ptos_task_cuis(op,a);
 	return cuis_native_call(op,a[0],a[1],a[2],a[3],a[4],a[5]);
 }
 
@@ -89,7 +99,7 @@ static int32_t cuis_record(unsigned op, const uint64_t a[6], unsigned index,
 typedef struct aes_endpoint {
 	struct aes_endpoint *next;
 	uint32_t image;
-	int32_t pid, session, wait_fd;
+	int32_t pid, session, wait_fd, receipt_fd;
 } aes_endpoint;
 
 static aes_endpoint *endpoints;
@@ -108,20 +118,31 @@ static void remove_endpoint(aes_endpoint **at)
 	free(endpoint);
 }
 
+int ptos_aes_host_private_fd(int16_t fd)
+{
+	for (aes_endpoint *p = endpoints; p; p = p->next)
+		if ((p->wait_fd == fd || p->receipt_fd == fd) &&
+			p->pid == ptos_call(GEMDOS_OP_PGETPID,0,0,0,0)) return 1;
+	return ptos_aes_vdi_private_fd(fd);
+}
+
 void ptos_aes_host_drop(uint32_t image)
 {
 	aes_endpoint **at = endpoint_link(image);
 	if (!*at) return;
 	aes_endpoint *endpoint = *at;
-	if (endpoint->wait_fd >= 0)
-		cuis_native_call(CUIS_ENDPOINT_FD,endpoint->session,CUIS_FD_RELEASE,0,0,0,0);
-	cuis_native_call(CUIS_SESSION_END,endpoint->session,0,0,0,0,0);
+	if (endpoint->pid == ptos_call(GEMDOS_OP_PGETPID,0,0,0,0)) {
+		if (endpoint->wait_fd >= 0)
+			cuis_native_call(CUIS_ENDPOINT_FD,endpoint->session,CUIS_FD_RELEASE,0,0,0,0);
+		cuis_native_call(CUIS_SESSION_END,endpoint->session,0,0,0,0,0);
+	}
 	remove_endpoint(at);
 }
 
 static int32_t start_endpoint(uintptr_t metadata)
 {
 	int32_t pid = ptos_call(GEMDOS_OP_PGETPID,0,0,0,0);
+	if (pid <= 0) return TOS_EACCDN;
 	/* Implicit window operations in CUIS bind to the default endpoint
 	 * of the native PROCESS. An in-place overlay can't borrow its parent. */
 	for (aes_endpoint *p = endpoints; p; p = p->next)
@@ -133,9 +154,78 @@ static int32_t start_endpoint(uintptr_t metadata)
 		free(endpoint);
 		return session;
 	}
-	*endpoint = (aes_endpoint){endpoints,ptos_process,pid,session,-1};
+	*endpoint = (aes_endpoint){endpoints,ptos_process,pid,session,-1,-1};
 	endpoints = endpoint;
 	return session;
+}
+
+static int32_t guest_receipt(aes_endpoint *endpoint, const uint64_t a[6])
+{
+	if (a[0] != (uint32_t)endpoint->session) return TOS_EACCDN;
+	unsigned op = a[1];
+	if (op == CUIS_RECEIPT_RESERVE_FD) {
+		if (endpoint->receipt_fd >= 0) return TOS_EACCDN;
+		int32_t r = native_cuis(CUIS_STREAM_RECEIPT,a);
+		if (r >= 0) endpoint->receipt_fd = r;
+		return r;
+	}
+	if (op == CUIS_RECEIPT_FINISH_LAUNCH) {
+		if (endpoint->receipt_fd < 0 || a[2] != (uint32_t)endpoint->receipt_fd)
+			return PTOS_EIHNDL;
+		int32_t r = native_cuis(CUIS_STREAM_RECEIPT,a);
+		endpoint->receipt_fd = -1;
+		return r;
+	}
+	CUIS_PROCESS_RECEIPT receipt;
+	const char *fields = "lllllllllwwll";
+	if (a[3] != sizeof(receipt)) return PTOS_EINVAL;
+	if (op == CUIS_RECEIPT_NEXT_COMPLETION) {
+		if (!ptos_aes_span(a[2],sizeof(receipt),1)) return PTOS_EIMBA;
+		int32_t r = cuis_native_call(CUIS_STREAM_RECEIPT,a[0],op,(uintptr_t)&receipt,a[3],a[4],a[5]);
+		if (r == 1) write_fields(a[2],&receipt,fields);
+		return r;
+	}
+	if (op == CUIS_RECEIPT_PUBLISH_COMPLETION) {
+		uint16_t message[8];
+		if (a[5] != sizeof(message) || !read_fields(a[2],&receipt,fields) ||
+			!read_fields(a[4],message,"wwwwwwww")) return PTOS_EIMBA;
+		return cuis_native_call(CUIS_STREAM_RECEIPT,a[0],op,(uintptr_t)&receipt,a[3],
+		                         (uintptr_t)message,sizeof(message));
+	}
+	return PTOS_ENOSYS;
+}
+
+static int32_t guest_batch(aes_endpoint *endpoint, const uint64_t a[6])
+{
+	if (a[0] != (uint32_t)endpoint->session) return TOS_EACCDN;
+	unsigned op = a[1] >> 32;
+	if (op == CUIS_BATCH_QUERY) {
+		CUIS_BATCH_STATUS status;
+		if (!ptos_aes_span(a[2],sizeof(status),1)) return PTOS_EIMBA;
+		int32_t r = cuis_native_call(CUIS_STREAM_BATCH,a[0],a[1],(uintptr_t)&status,a[3],a[4],a[5]);
+		if (r >= 0) write_fields(a[2],&status,"llllllll");
+		return r;
+	}
+	if (op == CUIS_BATCH_SEAL) return native_cuis(CUIS_STREAM_BATCH,a);
+	unsigned pointer = op == CUIS_BATCH_STAGE ? 3 : 2;
+	unsigned count = pointer + 1;
+	uint16_t message[CUIS_BATCH_BYTES / sizeof(uint16_t)];
+	uint64_t native[6];
+	memcpy(native,a,sizeof(native));
+	/* Batches used by libaes are arrays of conventional 8-word messages. */
+	if (a[count] > sizeof(message) || a[count] % 16) return PTOS_EINVAL;
+	if (a[count]) {
+		if (!ptos_aes_span(a[pointer],a[count],op == CUIS_BATCH_READ)) return PTOS_EIMBA;
+		if (op != CUIS_BATCH_READ)
+			for (unsigned i = 0; i < a[count] / 2; i++)
+				message[i] = m68k_read_memory_16(a[pointer]+2*i);
+		native[pointer] = (uintptr_t)message;
+	} else if (a[pointer]) return PTOS_EINVAL;
+	int32_t r = native_cuis(CUIS_STREAM_BATCH,native);
+	if (op == CUIS_BATCH_READ && r > 0 && (uint32_t)r <= a[count])
+		for (unsigned i = 0; i < (unsigned)r / 2; i++)
+			m68k_write_memory_16(a[pointer]+2*i,message[i]);
+	return r;
 }
 
 static int32_t guest_cuis(unsigned op, uint64_t a[6])
@@ -201,6 +291,8 @@ static int32_t guest_cuis(unsigned op, uint64_t a[6])
 		}
 		return r;
 	}
+	case CUIS_STREAM_RECEIPT: return guest_receipt(endpoint,a);
+	case CUIS_STREAM_BATCH: return guest_batch(endpoint,a);
 	case CUIS_ENTRY_PUBLISH:
 		if (a[4] > CUIS_ENTRY_BYTES || (a[4] && !ptos_aes_span(a[3],a[4],0))) return PTOS_EIMBA;
 		return native_cuis(op,a);
@@ -351,6 +443,61 @@ static int32_t guest_poll(const uint64_t a[6])
 	return r;
 }
 
+static int32_t guest_vector(uint32_t address, const char ***output, uint32_t *remaining)
+{
+	if (!address) return 0;
+	const char **vector = calloc(PEXECVE_MAX_ENTRIES + 1,sizeof(*vector));
+	if (!vector) return PTOS_ENSMEM;
+	int32_t result = PTOS_ERANGE;
+	for (unsigned i = 0; i <= PEXECVE_MAX_ENTRIES; i++) {
+		uint64_t slot = (uint64_t)address + 4*i;
+		if (!ptos_aes_span(slot,4,0)) {
+			result = PTOS_EIMBA;
+			break;
+		}
+		uint32_t value = m68k_read_memory_32(slot);
+		if (!value) {
+			*output = vector;
+			return 0;
+		}
+		if (i == PEXECVE_MAX_ENTRIES) break;
+		vector[i] = bounded_string(value,*remaining);
+		if (!vector[i]) {
+			result = PTOS_EIMBA;
+			break;
+		}
+		*remaining -= strlen(vector[i]) + 1;
+	}
+	free(vector);
+	return result;
+}
+
+static int32_t guest_exec(const uint64_t a[6])
+{
+	PEXECVE_LAUNCH launch;
+	if (a[0] != PEXECVE_START_ATTRS && a[0] != PEXECVE_DEFER_ATTRS) return PTOS_ENOSYS;
+	if (a[2] != sizeof(launch) || a[3] || !read_fields(a[1],&launch,"llllllll"))
+		return PTOS_EIMBA;
+	aes_endpoint *endpoint = *endpoint_link(ptos_process);
+	if (launch.process_fd != -1 &&
+		(!endpoint || endpoint->receipt_fd < 0 || endpoint->receipt_fd != launch.process_fd))
+		return PTOS_EIHNDL;
+	if (!path_at(launch.path) || (launch.directory && !path_at(launch.directory)) ||
+		(launch.classic_tail && !ptos_aes_span(launch.classic_tail,128,0))) return PTOS_EIMBA;
+	const char **argv = NULL, **envp = NULL;
+	uint32_t remaining = PEXECVE_ARG_MAX;
+	int32_t result = guest_vector(launch.argv,&argv,&remaining);
+	if (result >= 0) result = guest_vector(launch.envp,&envp,&remaining);
+	if (result >= 0) {
+		launch.argv = (uintptr_t)argv;
+		launch.envp = (uintptr_t)envp;
+		result = ptos_call(GEMDOS_PEXECVE,a[0],(uintptr_t)&launch,sizeof(launch),0);
+	}
+	free(argv);
+	free(envp);
+	return result;
+}
+
 static int32_t guest_gemdos(unsigned op, const uint64_t a[6])
 {
 	const char *path;
@@ -365,7 +512,7 @@ static int32_t guest_gemdos(unsigned op, const uint64_t a[6])
 	case GEMDOS_OP_MFREE: return a[0] <= UINT32_MAX ? ptos_free(a[0]) : PTOS_EIMBA;
 	case GEMDOS_OP_FOPEN:
 	case GEMDOS_OP_FCREATE:
-		path = string(a[0]);
+		path = path_at(a[0]);
 		return path ? ptos_file_open(op,path,(uint16_t)a[1]) : PTOS_EIMBA;
 	case GEMDOS_OP_FCLOSE: return ptos_file_close((int16_t)a[0]);
 	case GEMDOS_OP_FSEEK:
@@ -387,9 +534,13 @@ static int32_t guest_gemdos(unsigned op, const uint64_t a[6])
 			if (r >= 0) write_fields(a[1],&id,"llll");
 			return r;
 		}
-		if (a[0] == 11 && a[1] == 0x446)
-			return ptos_call(op,11,0x446,0,0);
+		if ((a[0] == 11 && a[1] == 0x446) || (a[0] == 10 && a[1] == 0x4ba))
+			return ptos_call(op,a[0],a[1],0,0);
 		return PTOS_ENOSYS;
+	case GEMDOS_PEXECVE: return guest_exec(a);
+	case GEMDOS_OP_CCONWS:
+		path = path_at(a[0]);
+		return path ? ptos_call(op,(uintptr_t)path,0,0,0) : PTOS_EIMBA;
 	case GEMDOS_OP_SYIELD: ptos_task_yield(); return 0;
 	case 0x104: return guest_fcntl(a);
 	case GEMDOS_FPOLL_TIME64: return guest_poll(a);
@@ -401,14 +552,14 @@ static int32_t guest_gemdos(unsigned op, const uint64_t a[6])
 
 static int32_t guest_launch(const uint64_t a[6])
 {
-	uint32_t env_size;
-	const char *command = ptos_aes_launch_command(ptos_process,&env_size);
+	uint32_t env_size, accessory;
+	const char *command = ptos_aes_launch_command(ptos_process,&env_size,&accessory);
 	if (!command || a[2] > PTOS_PATH_MAX || strlen(command) >= a[2] ||
 		!ptos_aes_span(a[0],20,1) || !ptos_aes_span(a[1],a[2],1)) return PTOS_EIMBA;
 	uint32_t env = m68k_read_memory_32(ptos_process + BP_ENV);
 	if (!ptos_aes_span(env,env_size,0)) return PTOS_EIMBA;
 	memcpy((void *)(uintptr_t)a[1],command,strlen(command)+1);
-	uint32_t result[] = {a[1], ptos_process + BP_TAIL, env, env_size, 0};
+	uint32_t result[] = {a[1], ptos_process + BP_TAIL, env, env_size, accessory};
 	write_fields(a[0],result,"lllll");
 	return 0;
 }
