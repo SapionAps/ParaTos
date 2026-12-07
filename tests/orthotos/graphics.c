@@ -21,7 +21,10 @@ static volatile short child_workstation;
 static MFDB child_bitmap;
 
 #if CONF_WITH_USER_CALLBACKS
+#include "user_callback.h"
+
 static volatile unsigned int timer_ticks;
+static void *volatile child_callback_stack;
 
 static void timer_tick(void)
 {
@@ -108,6 +111,12 @@ static int inherited_linea_test(void)
 /* This child uses the original Line-A instructions. */
 static void aline_child(void)
 {
+#if CONF_WITH_USER_CALLBACKS
+	USER_CALLBACK_STACK stack;
+	if (Psigaltstack(NULL, &stack) || (stack.ss_flags & USER_CALLBACK_SS_DISABLE) ||
+	    Maccess((void *)(uintptr_t)stack.ss_sp, stack.ss_size, 0) != 0) Pterm(6);
+	child_callback_stack = (void *)(uintptr_t)stack.ss_sp;
+#endif
 	short *v = aline_init();
 	if (!v || v == parent_linea || v[0] != 32 || v[1] != 64) Pterm(1);
 	short **arrays = (short **)(v+2);
@@ -171,11 +180,20 @@ static int aline_test(void)
 	bp->p_tbase = (char *)aline_child;
 	if (Pexec(4, 0, bp, 0) != 37 || Fread(fd, sizeof(pixels), pixels) != sizeof(pixels)) return 0;
 	if (!child_linea || Maccess(child_linea, 2, 1) == 0) return 0;
+#if CONF_WITH_USER_CALLBACKS
+	if (!child_callback_stack || Maccess(child_callback_stack, USER_CALLBACK_MIN_STACK, 1) == 0)
+		return 0;
+	child_callback_stack = NULL;
+#endif
 	child_linea = NULL;
 	fault_on_exit = 1;
 	long pid = Pexec(104, 0, bp, 0);
 	if (pid <= 0 || Pwaitpid(pid, 0, NULL) < 0 ||
 	    !child_linea || Maccess(child_linea, 2, 1) == 0) return 0;
+#if CONF_WITH_USER_CALLBACKS
+	if (!child_callback_stack || Maccess(child_callback_stack, USER_CALLBACK_MIN_STACK, 1) == 0)
+		return 0;
+#endif
 	/* The VDI registry is still shared, including a workstation that the
 	 * faulting child opened. Its instance and owned bitmap must remain live. */
 	if (!child_workstation || !child_bitmap.fd_addr) return 0;

@@ -4,6 +4,7 @@
 #include <mt_gem.h>
 #include <string.h>
 #include "orthotos.h"
+#include "mman.h"
 #include "psetunimpl.h"
 #include "user_callback.h"
 #include "vdi_linea.h"
@@ -45,18 +46,20 @@ long ortho_register_gem(void)
 	long rc = (long)Psetunimpl(2, ortho_gem_trap);
 #ifdef USER_CALLBACK_M68K_SELECTOR
 	/* A PRG runs on its TPA stack, outside the ELF launcher's tracked
-	 * stack. Give typed vectors a PROCESS-owned stack before entering it. */
+	 * stack. Give typed vectors a scoped stack so it is reclaimed after
+	 * exit even when a staged launch shares the parent's address space. */
 	USER_CALLBACK_STACK stack;
 
 	if (rc < 0 || !native_vdi) return rc < 0 ? rc : 0;
 	rc = Psigaltstack(NULL, &stack);
 	if (rc == TOS_EINVFN) return 0;
 	if (rc < 0 || !(stack.ss_flags & USER_CALLBACK_SS_DISABLE)) return rc;
-	long address = Malloc(USER_CALLBACK_MIN_STACK);
+	long address = trap_1_wllllll(GEMDOS_MMAP, 0, USER_CALLBACK_MIN_STACK,
+		PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_SCOPED, -1, 0);
 	if (address <= 0) return address < 0 ? address : TOS_ENSMEM;
 	stack = (USER_CALLBACK_STACK){(uintptr_t)address, USER_CALLBACK_MIN_STACK, 0};
 	rc = Psigaltstack(&stack, NULL);
-	if (rc < 0) Mfree((void *)address);
+	if (rc < 0) trap_1_wll(GEMDOS_MUNMAP, address, USER_CALLBACK_MIN_STACK);
 #endif
 	return rc < 0 ? rc : 0;
 }
