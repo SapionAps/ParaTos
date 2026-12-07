@@ -8,7 +8,6 @@
 #include "guest.h"
 #include "tasks.h"
 #include "filesystem.h"
-#include "vdi.h"
 #include "signals.h"
 #include "../../tos_errors.h"
 
@@ -269,15 +268,13 @@ static void reap_finished(void)
 				t->stack = 0;
 				if (!t->done)
 				{
-					/* The kernel has released the startup stack, so the
-					 * suspended PROCESS cannot resume. Its native resources
-					 * have already been closed in that PROCESS. */
+					/* The kernel closed the suspended PROCESS's resources.
+					 * finish() still closes workstations in shared libvdi. */
 					t->native_exit = 1;
 					free(t->io_buffer);
 					t->io_buffer = NULL;
 					for (task *peer = children; peer; peer = peer->next)
 						if (peer->parent == t) peer->synchronous = 0;
-					ptos_vdi_forget(t->bp);
 					finish(t);
 				}
 			}

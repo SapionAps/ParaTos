@@ -8,6 +8,8 @@
 #include "vdi.h"
 #include "vdi_contract.h"
 
+static const uint8_t packed_pattern[] = {0xd4, 0xc3, 0xb2, 0xa1};
+
 void dispatch_gem_trap(void);
 static unsigned int calls, active, close_calls;
 static int16_t next_handle = 20, opened[128];
@@ -68,6 +70,20 @@ int32_t ptos_native_vdi(paratos_vdi_pb *block)
 	case VDI_COPY: case VDI_TRANSFORM: {
 		paratos_vdi_fdb *s = c->args.raster.source, *d = c->args.raster.destination;
 		assert(s && d && s->address && d->address && s->address != d->address);
+		if (c->code == VDI_TRANSFORM && s->planes >= 16) {
+			const uint16_t planar_pattern[] = {0x8c21, 0x4abc};
+			unsigned int bytes = s->planes / 8;
+			assert(d->planes == s->planes && d->standard == s->standard);
+			if (s->standard) {
+				assert(((uint16_t *)s->address)[0] == 0x8001);
+				memcpy(d->address, packed_pattern, bytes);
+			} else {
+				assert(memcmp(s->address, packed_pattern, bytes) == 0);
+				memcpy(d->address, planar_pattern, sizeof(planar_pattern));
+			}
+			d->standard = !s->standard;
+			break;
+		}
 		if (check_raster == 8) {
 			assert(s->width == 3 && s->height == 2 && s->stride == 1 && s->planes == 32);
 			assert(d->width == 3 && d->height == 2 && d->stride == 1 && d->planes == 32);
@@ -253,6 +269,25 @@ void test_vdi(void)
 	m68k_write_memory_32(CONTROL + 14, SOURCE); m68k_write_memory_32(CONTROL + 18, DEST);
 	m68k_write_memory_16(DEST_DATA, 0x1234);
 	assert(invoke() == 0 && m68k_read_memory_16(DEST + 10) == 0);
+	for (int planes = 16; planes <= 32; planes += 16) {
+		for (int standard = 0; standard <= 1; standard++) {
+			request(110, 0, 0, handle);
+			mfdb(SOURCE, SOURCE_DATA, planes, standard);
+			mfdb(DEST, DEST_DATA, planes, standard);
+			m68k_write_memory_32(CONTROL + 14, SOURCE);
+			m68k_write_memory_32(CONTROL + 18, DEST);
+			if (standard) m68k_write_memory_16(SOURCE_DATA, 0x8001);
+			else if (planes == 16) m68k_write_memory_16(SOURCE_DATA, 0xc3d4);
+			else m68k_write_memory_32(SOURCE_DATA, 0xa1b2c3d4);
+			assert(invoke() == 0 && m68k_read_memory_16(DEST + 10) == !standard);
+			assert(m68k_read_memory_32(DEST) == DEST_DATA);
+			if (!standard) {
+				assert(m68k_read_memory_16(DEST_DATA) == 0x8c21);
+				assert(m68k_read_memory_16(DEST_DATA + 2) == 0x4abc);
+			} else if (planes == 16) assert(m68k_read_memory_16(DEST_DATA) == 0xc3d4);
+			else assert(m68k_read_memory_32(DEST_DATA) == 0xa1b2c3d4);
+		}
+	}
 	before = calls;
 	mfdb(DEST, PTOS_RAM_END - 2, 32, 0); request(109, 1, 4, handle);
 	m68k_write_memory_32(CONTROL + 14, SOURCE); m68k_write_memory_32(CONTROL + 18, DEST);
