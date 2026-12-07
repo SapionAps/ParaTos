@@ -22,7 +22,7 @@ int32_t ptos_native_vdi(paratos_vdi_pb *block)
 	paratos_vdi_control *c = block->control;
 	calls++;
 	assert(c->reserved == 0);
-	assert(c->subcode == (c->code == VDI_GDP ? 1 : 0));
+	assert(c->code == VDI_GDP || c->subcode == 0);
 	if (c->code == VDI_OPEN)
 	{
 		assert(c->nintin == 11 && c->nptsin == 0 && block->intin[10] == 2);
@@ -60,13 +60,27 @@ int32_t ptos_native_vdi(paratos_vdi_pb *block)
 	{
 	case VDI_LINE_COLOR:
 		last_input = block->intin[0]; block->intout[0] = 0x2345; c->nintout = 1; break;
+	case VDI_LOAD_FONTS: case VDI_UNLOAD_FONTS:
+		assert(c->nintin == 1 && c->nptsin == 0);
+		last_input = block->intin[0];
+		if (c->code == VDI_LOAD_FONTS) {
+			block->intout[0] = 3;
+			c->nintout = 1;
+		}
+		break;
 	case VDI_POLYLINE:
 		last_x = block->ptsin[0]; last_y = block->ptsin[1];
 		assert(block->ptsin[c->nptsin * 2 - 1] == 0x5678); break;
 	case VDI_TEXT:
 		assert(c->nintin == 3 && block->intin[0] == 'A' && block->intin[1] == 0x1234);
 		assert(block->intin[2] == 0x00ff && block->ptsin[0] == -123); break;
-	case VDI_GDP: assert(c->nintin == 0 && c->nptsin == 2); break;
+	case VDI_GDP:
+		assert(c->nptsin == 2);
+		if (c->subcode == VDI_GDP_JUSTIFIED) {
+			assert(c->nintin == 3 && block->intin[0] == 1 && block->intin[2] == 'A');
+			assert(block->ptsin[0] == 3 && block->ptsin[2] == 80);
+		} else assert(c->subcode == VDI_GDP_BAR && c->nintin == 0);
+		break;
 	case VDI_COPY: case VDI_TRANSFORM: {
 		paratos_vdi_fdb *s = c->args.raster.source, *d = c->args.raster.destination;
 		assert(s && d && s->address && d->address && s->address != d->address);
@@ -179,8 +193,17 @@ void test_vdi(void)
 	assert(m68k_read_memory_16(CONTROL + 10) == 0x4567);
 	request(17, 1, 0, handle); m68k_write_memory_32(PB + 12, CONTROL + 22);
 	assert(invoke() == 0 && m68k_read_memory_16(CONTROL + 22) == 0x2345);
+	request(VDI_LOAD_FONTS, 0, 0, handle);
+	m68k_write_memory_32(PB + 4, PTOS_NATIVE_BASE);
+	assert(invoke() == 0 && last_input == 0 && m68k_read_memory_16(OUTPUT) == 3);
+	request(VDI_UNLOAD_FONTS, 1, 0, handle); m68k_write_memory_16(INPUT, 0x1234);
+	assert(invoke() == 0 && last_input == 0x1234 && m68k_read_memory_16(CONTROL + 8) == 0);
 	request(11, 0, 2, handle); m68k_write_memory_16(CONTROL + 10, 1);
 	assert(invoke() == 0 && m68k_read_memory_16(CONTROL + 10) == 1);
+	request(VDI_GDP, 3, 3, handle); m68k_write_memory_16(CONTROL + 10, VDI_GDP_JUSTIFIED);
+	m68k_write_memory_16(INPUT, 1); m68k_write_memory_16(INPUT + 4, 'A');
+	m68k_write_memory_16(POINTS, 3); m68k_write_memory_16(POINTS + 4, 80);
+	assert(invoke() == 0 && m68k_read_memory_16(CONTROL + 2) == 3);
 	request(6, 0, 256, handle);
 	for (unsigned int i = 0; i < 512; i++) m68k_write_memory_16(POINTS + i * 2, 0x5678);
 	m68k_write_memory_16(POINTS, -1000); m68k_write_memory_16(POINTS + 2, -2000);
@@ -207,10 +230,12 @@ void test_vdi(void)
 	request(17, 0xffff, 0, handle); assert(invoke() == PTOS_EINVAL);
 	request(11, 0, 2, handle); m68k_write_memory_16(CONTROL + 10, 2);
 	assert(invoke() == PTOS_ENOSYS);
+	request(VDI_GDP, 1, 3, handle); m68k_write_memory_16(CONTROL + 10, VDI_GDP_JUSTIFIED);
+	assert(invoke() == PTOS_EINVAL);
 	request(6, 0, 2, handle); m68k_write_memory_16(CONTROL + 10, 13);
 	assert(invoke() == PTOS_ENOSYS);
 	request(118, 0, 0, handle); assert(invoke() == PTOS_ENOSYS); /* guest callback never reaches native */
-	request(119, 0, 0, handle); assert(invoke() == PTOS_ENOSYS);
+	request(VDI_LOAD_FONTS, 2, 0, handle); assert(invoke() == PTOS_EINVAL);
 	request(17, 1, 0, handle); m68k_write_memory_32(PB + 12, PTOS_NATIVE_BASE);
 	assert(invoke() == PTOS_EIMBA);
 	request(17, 1, 0, handle); m68k_write_memory_32(PB + 4, UINT32_MAX - 1);

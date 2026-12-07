@@ -314,8 +314,10 @@ launches per architecture:
   under native cursor-table pressure,
   classic DTA field offsets and byte order, and native/guest status comparison
   for Fxattr, Dpathconf and Ssync, including host ENOSYS.
-- ARM and x32 VDI array and MFDB translation, drawing, inquiries, raster byte
-  order and workstation cleanup after retained and transferred overlays.
+- ARM and x32 VDI array and MFDB translation, drawing, justified text, inquiries, font and
+  drawing attributes, raster byte order and workstation cleanup after retained
+  and transferred overlays. Classic font load/unload calls may omit the font
+  selector, which ParaTOS supplies as zero when calling native VDI.
 - Quoted/empty arguments, environment, console and file I/O, status 37.
 - Guest Super/Supexec, live Ssystem-backed low memory, guest CPU cookies,
   denied writes and unsupported calls. All native execution stays in userspace.

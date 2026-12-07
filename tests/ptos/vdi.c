@@ -48,6 +48,35 @@ static int packed_transform(short handle, short planes)
 		memcmp(planar, roundtrip, planes * 2 * sizeof(*planar)) == 0;
 }
 
+static int guest_attributes(short handle)
+{
+	static const struct { short op, input; } single[] = {
+		{13, 900}, {18, 3}, {20, 2}, {21, 1}, {104, 0}, {106, 1}
+	};
+	for (unsigned i = 0; i < sizeof(single) / sizeof(single[0]); i++) {
+		request(single[i].op, 1, 0, handle);
+		integers[0] = single[i].input;
+		if (call() || control[4] != 1 || results[0] != integers[0]) return 0;
+	}
+	request(19, 0, 1, handle); points[0] = 0; points[1] = 20;
+	if (call() || control[2] != 1 || control[4] || outpoints[1] <= 0) return 0;
+	request(39, 2, 0, handle); integers[0] = 2; integers[1] = 5;
+	if (call() || control[4] != 2 || results[0] != 2 || results[1] != 5) return 0;
+	request(107, 1, 0, handle); integers[0] = 12;
+	if (call() || control[4] != 1 || results[0] <= 0 || control[2] != 2 ||
+		outpoints[0] <= 0 || outpoints[1] <= 0) return 0;
+	request(108, 2, 0, handle); integers[0] = 1; integers[1] = 2;
+	if (call() || control[4] != 2 || results[0] != 1 || results[1] != 2) return 0;
+	request(119, 0, 0, handle);
+	if (call() || control[4] != 1 || results[0] < 0) return 0;
+	request(120, 0, 0, handle);
+	if (call() || control[2] || control[4]) return 0;
+	request(11, 3, 3, handle); control[5] = 10; /* Classic three-point v_justified. */
+	integers[0] = 1; integers[1] = 1; integers[2] = 'A';
+	points[0] = 2; points[1] = 20; points[2] = 12;
+	return !call() && !control[2] && !control[4];
+}
+
 #if defined(PTOS_TEST_CLONED_GUESTS) && defined(PTOS_TEST_MINT_CALLS)
 static volatile short cancelled_workstation;
 
@@ -153,6 +182,7 @@ int main(void)
 	if (result != -40L) return 9;
 	request(125, 0, 0, handle);
 	if (call() != -32L) return 10; /* no native registration of guest code */
+	if (!guest_attributes(handle)) return 25;
 	char tail[128] = {0};
 	for (unsigned int cycle = 0; cycle < 32; cycle++)
 		for (int mode = 4; mode <= 6; mode += 2)
