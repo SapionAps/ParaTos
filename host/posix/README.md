@@ -60,69 +60,81 @@ status propagation and nested Pexec through a renamed emulator with a
 deliberately unrelated native `argv[0]`. Linux additionally checks the existing
 SIGSEGV recovery and guest diagnostics. All test fixtures are temporary.
 
-## Pexec and guest threads
+## Pexec and guest processes
 
 | Mode | POSIX behavior |
 | --- | --- |
-| 0 | Start a native program or another ParaTos process and wait for its status. |
-| 3 | Load and relocate a TOS PRG into this process's guest memory; return its basepage. Native executables are rejected. |
-| 4 | Run the basepage in argument 2 on a host thread and wait; retain its image and environment for the caller. |
-| 5 | Create a basepage/TPA and copy the command tail and environment; the caller supplies an entry point before using mode 4/6/104. Argument 1 is ignored. |
-| 6 | Run a loaded basepage on a host thread and wait; transfer its image/environment ownership to the child and release them at termination. |
-| 100 | Start as for mode 0 and return a child ID immediately, without waiting. |
-| 104 | Run as for mode 4 and return a guest thread ID immediately. The caller retains the image/environment. |
-| 200 | Replace the host process; return ENOSYS while guest threads or the native-child reaper are registered. |
+| 0 | Fork and exec a native program or another ParaTOS process, then wait for its status. |
+| 3 | Load and relocate a TOS PRG into guest RAM and return its basepage. |
+| 4 | Fork a child to run the staged basepage in shared guest RAM and wait. The caller retains the image and environment. |
+| 5 | Create a basepage and copy the command tail and environment. The caller supplies the entry point. |
+| 6 | Run as for mode 4 and transfer image and environment ownership to the child. |
+| 100 | Fork and exec as for mode 0, returning a child ID for Pwait. |
+| 104 | Fork as for mode 4, returning a child ID for Pwait. |
+| 106 | Fork as for mode 6, returning a child ID for Pwait. |
+| 200 | Replace the host process with execve. Return ENOSYS while staged guests still need this process to manage their lifetimes. |
 
 Modes 3 and 5 allocate a separate environment block and the largest available
-TPA, as on TOS. A caller must shrink its own TPA before loading children. A
-program that shrinks its TPA must also move its stack into the retained area.
-The child gets its own basepage, default DTA, command tail, copied environment
-and parent-basepage link. A zero environment argument inherits the caller's
-environment. Mode 6 executes the PRG already loaded into the supplied basepage;
-it does not start another emulator process.
+TPA. The caller must shrink its own TPA and move its stack into the retained
+area before loading children. A zero environment argument inherits the caller's
+environment.
 
-Musashi's CPU registers, cycle counters, tracing/address-error state and
-callbacks are thread local, as is `current_process`. Opcode tables are shared
-and initialized with `pthread_once`. Guest execution is serialized in bounded
-CPU slices to protect shared guest RAM and allocator/runtime lists. Blocking
-reads, writes, polling, child-process waits and thread joins release the
-execution mutex so another guest thread can run.
+Guest RAM starts private. The first staged launch copies the accessible RAM
+windows and allocator state into a shared anonymous mapping. Guest addresses
+and guard gaps are preserved. The child inherits that mapping at fork, with a
+fresh emulated CPU context and its own host descriptor table and current
+directory. Further staged launches within the same family reuse the mapping.
 
-`Pterm` and `Pterm0` end only the calling guest thread. The host waits for
-remaining guest threads before returning the initial guest's status. Owned
-allocations remain alive while descendant threads need them. Standard streams
-are duplicated per execution thread, so a child's stdio cleanup cannot close
-its parent's streams. Other descriptors and the working directory are shared
-by threads. Modes 0/100 remain separate host processes. `Pfork`/`Pvfork` are
-rejected while guest threads exist; duplicating a live threaded runtime through
-fork without exec is unsupported.
-
-Mode 200 also requires a single-threaded runtime. Exporting the caller's stream
-mapping changes host descriptors 0–2, which could redirect peers' in-flight I/O
-even if exec fails. Both root and worker replacement attempts return ENOSYS
-before exporting handles while guest threads or the reaper are registered.
-The root can replace itself after guest threads have been reaped and the reaper
-has finished.
+A process lock serializes guest CPU slices, allocation and child publication.
+Blocking host I/O and waits release it. On private RAM, Pfork uses the host's
+copy-on-write fork path. On shared RAM, the Pfork child takes a private snapshot
+while the parent holds the lock, then acknowledges it before the parent reports
+success. Pvfork uses the same behavior. Fork/exec launches and successful
+replacement discard the old mapping. A fresh ParaTOS instance starts private.
 
 The host catches SIGPIPE so a guest write to a pipe with no readers returns
 `TOS_EPIPE` instead of terminating all guests. This also protects host diagnostic
 writes. The disposition is caught rather than ignored: successful native exec
 automatically restores the default disposition, while a failed replacement
-leaves the runtime protected. This is host isolation, not emulation of guest
-SIGPIPE handlers (`Psigaction` remains unimplemented).
+leaves the runtime protected. A guest that installs a SIGPIPE handler receives
+it on the emulated CPU and can inspect the Fwrite result.
+Guest-ignored SIGPIPE and SIGCHLD dispositions survive a host exec.
+Replacement with ignored SIGCHLD returns `TOS_ENOSYS` while the guest owns a
+native child, so an unsuccessful exec cannot discard its wait status.
 
-`Pwait`, `Pwait3` and `Pwaitpid` can reap mode 100 processes and mode 104 guest
-threads. IDs share a positive 16-bit namespace; nonblocking waits return zero
-while a child is running. Guest-thread rusage currently reports zero.
+Guest Pkill addresses the current guest and its owned child PIDs. Psignal,
+Psigaction, Psigblock, Psigsetmask, Psigpending, Pause, Psigpause and Psigreturn
+use MiNT signal numbers. Caught signals enter the 68k handler at a guest
+trap return or CPU slice boundary. The runtime keeps the return frame and
+stores the packed 10-byte Psigaction record in guest byte order. Host memory
+faults remain under the emulator's fault handler. Job-control signals are
+outside this interface.
 
-The root guest's ID stays reserved for the entire runtime lifetime, including
-while nested threads allocate their own identities. When a guest terminates,
-its unclaimed native children transfer to a central reaper. Completed native
-statuses are collected before their registry entries and IDs are released,
-even if every surviving guest is blocked on I/O. Pfork remains unavailable
-while that reaper is active; its finished thread is joined before permitting
-fork again. At host shutdown, still-running native children may outlive the
-emulator and are adopted by the OS rather than delaying mode-100 termination.
+A staged guest posts SIGCHLD when its guest status becomes waitable. The
+Linux runtime uses SIGRTMIN and the macOS runtime uses SIGINFO to wake the
+host parent at that boundary. The later host supervisor exit is reaped
+without sending another guest notification for the same completion.
+
+Signal-aware blocking reads and writes keep the original file status flags
+and terminal settings. A private notification pipe wakes a short-lived host
+worker that interrupts the transfer when a guest signal is posted. The
+worker uses SIGRTMIN+1 on Linux and SIGEMT on macOS, leaving the child-exit
+wake signal restartable for unrelated host operations.
+
+Fpoll_time64 takes a signed 64-bit timeout in milliseconds. Use -1 to wait
+indefinitely or 0 to query readiness immediately. Descriptor binding tokens
+are available on the native pTOS backend.
+
+Pwait, Pwait3 and Pwaitpid collect staged and native children. Positive guest
+PIDs share a namespace within a staged family. A nonblocking wait returns zero
+while an eligible child is running. Staged waits currently report zero rusage.
+
+Pterm ends the calling guest and closes its descriptors. The initial guest
+waits for surviving staged guests before returning its status. Owned
+allocations remain alive while descendants can still reach the parent's
+image. An exited staged guest can remain as the host parent of its native
+children until it has reaped them. Its guest exit status is already available
+to its caller.
 
 The generated `posix_pexec` fixtures cover split execution, shared-memory
 effects, CPU/TLS and DTA/environment isolation, ownership and repeated cleanup,
@@ -140,21 +152,26 @@ native PIDs and never use a host-wide `wait4(-1)`. Registry capacity is reserved
 before fork. A close-on-exec pipe reports native launch errors separately from
 normal exit status 127. Pfork propagates its reserved guest identity to the child.
 Automatically launched ParaTos processes receive their reserved identity through
-internal launcher arguments, consumed before constructing the guest command tail.
-Blocking FIFO opens release the execution mutex so a peer guest can open the
+`--paratos-child PID PPID`, followed by the shared PRG launch options. The child
+restores the original 128-byte command tail and any explicit environment in its
+basepage. For inherited variables, it builds `ARGV` from the arguments after `--`.
+Large explicit environments use repeated Base64 environment options, sized to fit
+individual host arguments. The host's aggregate `execve()` limit still applies.
+The option layout is documented in [the native backend README](../ptos/README.txt).
+Blocking FIFO opens release the family lock so a peer guest can open the
 other end.
 
 Basepage allocations are explicitly tagged. Retired basepages cannot be reused
-until descendants finish. Terminal mode sessions have a separate mutex, and
+until descendants finish. Terminal mode sessions have a separate lock, and
 blocking I/O uses host staging buffers so guest RAM is accessed only while the
-execution mutex is held. Environment scans are bounded before argument parsing;
+family lock is held. Environment scans are bounded before argument parsing;
 fault diagnostics have their own recovery point.
 
 Executable probes inspect regular files only, with nonblocking opens and a
 descriptor type check so FIFO/device paths cannot rendezvous under the execution
 mutex. Pause/Psigpause release that mutex while waiting for signals. Host trap,
 warning and debug output is formatted into host-owned buffers before writing
-without the execution mutex. Fault reports are likewise captured in memory while
+without the family lock. Fault reports are likewise captured in memory while
 CPU/disassembler state is stable, then emitted unlocked; a guest can therefore
 drain a full diagnostic-output pipe while another guest reports a fault.
 
@@ -167,7 +184,7 @@ unexpected descriptors.
 
 Linux additionally runs `posix_pid_registry` (allocation-failure injection and
 child ownership/reservation) and `posix_io_staging` (buffer isolation while I/O
-releases the execution mutex):
+releases the family lock):
 
 ```sh
 ctest --test-dir build -R '^posix_(pid_registry|io_staging)$' --output-on-failure

@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -11,6 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 
 #include "tasks.h"
@@ -162,6 +164,37 @@ static void check_pending_termination(int one_shot)
 	assert(!"terminal was not restored after signal termination");
 }
 
+static void check_guardian_closes_high_descriptors(void)
+{
+	pid_t child = fork();
+	assert(child >= 0);
+	if (!child)
+	{
+		struct sigaction action = {0};
+		action.sa_sigaction = previous_handler;
+		action.sa_flags = SA_SIGINFO;
+		sigemptyset(&action.sa_mask);
+		assert(sigaction(SIGTERM, &action, NULL) == 0);
+		int channel[2];
+		assert(pipe(channel) == 0);
+		int writer = fcntl(channel[1], F_DUPFD, 128);
+		assert(writer >= 128 && close(channel[1]) == 0);
+		struct rlimit limit = { .rlim_cur = 64, .rlim_max = 64 };
+		assert(setrlimit(RLIMIT_NOFILE, &limit) == 0);
+		assert(PosixTerminalBegin(slave) == 1);
+		assert(close(writer) == 0);
+		struct pollfd reader = { .fd = channel[0], .events = POLLIN };
+		int ready = poll(&reader, 1, 2000);
+		assert(PosixTerminalEnd() == 0);
+		assert(ready == 1 && (reader.revents & POLLHUP));
+		close(channel[0]);
+		_exit(0);
+	}
+	int status;
+	assert(waitpid(child, &status, 0) == child);
+	assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
 int main(int argc, char **argv)
 {
 	int master = posix_openpt(O_RDWR | O_NOCTTY);
@@ -238,6 +271,7 @@ int main(int argc, char **argv)
 	assert(actual.sa_handler == SIG_DFL);
 	check_pending_termination(0);
 	check_pending_termination(1);
+	check_guardian_closes_high_descriptors();
 	close(channel[0]); close(channel[1]); close(slave); close(master);
 	check_background_cleanup();
 	return 0;

@@ -5,7 +5,7 @@ This repository is a C11 project built with CMake.
 
 ## 1) Project Snapshot
 
-- Binary: `paratos` (userspace Atari TOS/MiNT emulator)
+- Binary: `para.tos` (userspace Atari TOS/MiNT emulator)
 - Root build script: `CMakeLists.txt`
 - POSIX backend: `host/posix/` (Linux/macOS startup and native adapters)
 - Native pTOS backend: `host/ptos/` (ARM/x32)
@@ -32,7 +32,7 @@ cmake --build build --target clean
 Run emulator:
 
 ```bash
-./build/paratos <program.tos> [args...]
+./build/para.tos <program.tos> [args...]
 ```
 
 ## 3) Test Commands (Including Single-Test Workflow)

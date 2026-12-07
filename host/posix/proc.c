@@ -12,16 +12,25 @@
 #include "host.h"
 #include "gemdos.h"
 #include "tasks.h"
+#include "signals.h"
 
 typedef struct pid_map {
 	int16_t tos_pid;
 	pid_t host_pid;
 	uint64_t owner;
 	int synchronous;
+	int notified;
 	struct pid_map *next;
 } pid_map_t;
 
 static pid_map_t *pid_map_head;
+
+pid_t PosixChildHostPid(int16_t pid)
+{
+	for (pid_map_t *p = pid_map_head; p; p = p->next)
+		if (p->tos_pid == pid && p->owner == PosixTaskOwner() && p->host_pid > 0) return p->host_pid;
+	return 0;
+}
 
 int16_t PosixRegisterPid(int host_pid)
 {
@@ -36,16 +45,18 @@ int16_t PosixRegisterPid(int host_pid)
 	{
 		if (id == (uint16_t)getpid() || id == (uint16_t)getppid()) continue;
 		if (id == (uint16_t)PosixTaskPid() || id == (uint16_t)PosixTaskParentPid()) continue;
-		if (id == (uint16_t)PosixRuntimeRootPid()) continue;
+		if (id == (uint16_t)PosixRuntimeRootPid() || PosixFamilyPidUsed(id)) continue;
 		pid_map_t *p;
 		for (p = pid_map_head; p && p->tos_pid != id; p = p->next) {}
 		if (!p) break;
 	}
 	if (id > 32767) { free(entry); return -1; }
 	entry->tos_pid = (int16_t)id;
+	PosixFamilyReservePid(id, 1);
 	entry->host_pid = host_pid;
 	entry->owner = PosixTaskOwner();
 	entry->synchronous = 0;
+	entry->notified = 0;
 	entry->next = pid_map_head;
 	pid_map_head = entry;
 	return entry->tos_pid;
@@ -67,6 +78,39 @@ void PosixBindPid(int16_t id, int native_pid, int synchronous)
 		if (p->tos_pid == id) { p->host_pid = native_pid; p->synchronous = synchronous; return; }
 }
 
+int PosixObserveNativeExits(void)
+{
+	int completed = 0;
+	for (pid_map_t *p = pid_map_head; p; p = p->next)
+	{
+		if (p->notified || p->host_pid <= 0 || p->owner != PosixTaskOwner()) continue;
+		if (PosixHostExited(p->host_pid))
+		{
+			p->notified = 1;
+			completed = 1;
+		}
+	}
+	return completed;
+}
+
+int PosixHasNativeChildren(void)
+{
+	for (pid_map_t *p = pid_map_head; p; p = p->next)
+		if (p->host_pid > 0) return 1;
+	return 0;
+}
+
+void PosixObserveWaitedChild(pid_t native_pid)
+{
+	for (pid_map_t *p = pid_map_head; p; p = p->next)
+		if (p->host_pid == native_pid && !p->notified)
+		{
+			p->notified = 1;
+			PosixSignalChildComplete();
+			return;
+		}
+}
+
 void PosixReleasePid(int16_t id)
 {
 	for (pid_map_t *p = pid_map_head; p; p = p->next)
@@ -80,10 +124,23 @@ void PosixForgetPid(int host_pid)
 		if ((*current)->host_pid == host_pid) {
 			pid_map_t *victim = *current;
 			*current = victim->next;
+			PosixFamilyReservePid(victim->tos_pid, 0);
 			free(victim);
 			return;
 		}
 		current = &(*current)->next;
+	}
+}
+
+/* On fork these are copies of the parent's local entries. Their
+ * reservations still belong to the parent in the original family. */
+void PosixResetPidMap(void)
+{
+	while (pid_map_head)
+	{
+		pid_map_t *next = pid_map_head->next;
+		free(pid_map_head);
+		pid_map_head = next;
 	}
 }
 
@@ -114,9 +171,10 @@ int PosixReapOrphans(void)
 		int status;
 		pid_t result;
 		do { result = wait4(p->host_pid, &status, WNOHANG, NULL); } while (result < 0 && errno == EINTR);
-		if (result == p->host_pid)
+		if (result == p->host_pid || (result < 0 && errno == ECHILD))
 		{
 			*at = p->next;
+			PosixFamilyReservePid(p->tos_pid, 0);
 			free(p);
 		}
 		else { pending = 1; at = &p->next; }
@@ -143,22 +201,11 @@ int PosixReapOrphans(void)
  */
 int16_t Pfork ( void )
 {
-	if (PosixHasThreads()) return TOS_ENOSYS;
 	int16_t id = PosixReservePid(0);
 	if (id < 0) return TOS_ENHNDL;
-	int16_t parent = PosixTaskPid();
-	pid_t pid = fork();
-	if (pid < 0)
-	{
-		int32_t error = MapErrno();
-		PosixReleasePid(id);
-		return error;
-	}
-	if (pid > 0) { PosixBindPid(id, pid, 0); return id; }
-	/* The child inherits the reserved identity but none of its parent's children. */
-	while (pid_map_head) PosixForgetPid(pid_map_head->host_pid);
-	PosixRootIdentity(id, parent);
-	return 0;
+	int32_t result = PosixForkGuest(id, PosixTaskPid());
+	if (result < 0) PosixReleasePid(id);
+	return result;
 }
 
 /**
@@ -817,9 +864,9 @@ int32_t Pwaitpid ( int16_t pid, int16_t flag, emuptr32_t rusagep )
 {
 	if (rusagep && (rusagep >= memory_sz || memory_sz - rusagep < 8)) return TOS_EINVAL;
 retry:;
-	int32_t thread_result;
-	int pending = PosixWaitThread(pid, flag | 1, rusagep, &thread_result);
-	if (pending && thread_result) return thread_result;
+	int32_t staged_result;
+	int pending = PosixWaitStage(pid, rusagep, &staged_result);
+	if (pending && staged_result) return staged_result;
 	struct rusage usage;
 	int status = 0;
 	int16_t tos_childpid = 0;
@@ -840,6 +887,7 @@ retry:;
 	{
 		if (!pending) return TOS_ECHILD;
 		if (flag & 1) return 0;
+		if (PosixSignalPending()) return TOS_EINTR;
 		const struct timespec delay = {0, 1000000};
 		PosixPause();
 		nanosleep(&delay, NULL);
@@ -855,6 +903,7 @@ retry:;
 
 	uint32_t retval = (uint32_t)(uint16_t)tos_childpid << 16;
 	if (WIFEXITED(status) || WIFSIGNALED(status)) {
+		PosixObserveWaitedChild(childpid);
 		PosixForgetPid(childpid);
 	}
 	uint32_t signum = 0;
@@ -865,7 +914,7 @@ retry:;
 	}
 	else if (WIFSIGNALED(status))
 	{
-		signum = WTERMSIG(status);
+		signum = PosixSignalNumber(WTERMSIG(status));
 		if (WCOREDUMP(status))
 		{
 			retval |= 0x8000;
@@ -873,7 +922,7 @@ retry:;
 	}
 	else if (WIFSTOPPED(status))
 	{
-		signum = WSTOPSIG(status);
+		signum = PosixSignalNumber(WSTOPSIG(status));
 		code = 0x1f;
 	}
 

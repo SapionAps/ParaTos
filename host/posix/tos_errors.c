@@ -19,8 +19,12 @@ int32_t MapErrno(void)
 		return TOS_E_SEEK;
 	case ENOENT:
 		return TOS_EFILNF;
+	case ENOMEM:
+		return TOS_ENSMEM;
 	case ESRCH:
 		return TOS_ESRCH;
+	case EINTR:
+		return TOS_EINTR;
 	case EBADF:
 		return TOS_EBADF;
 	case ECHILD:
@@ -45,6 +49,10 @@ int32_t MapErrno(void)
 		return TOS_EPERM;
 	case ENFILE:
 		return TOS_ENFILE;
+	case EMFILE:
+		return TOS_ENHNDL;
+	case ENOTDIR:
+		return TOS_EPTHNF;
 	case EFBIG:
 		return TOS_EFBIG;
 	case ELOOP:

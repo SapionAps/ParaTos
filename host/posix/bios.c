@@ -4,6 +4,7 @@
 #include "common.h"
 #include "host.h"
 #include "tasks.h"
+#include "signals.h"
 
 static int32_t bconin(uint16_t device)
 {
@@ -14,10 +15,9 @@ static int32_t bconin(uint16_t device)
 	if (session < 0) return MapErrno();
 
 	uint8_t input;
-	ssize_t count;
-	do {
-		count = PosixRead(STDIN_FILENO, &input, 1);
-	} while (count < 0 && errno == EINTR);
+	/* PosixRead retries host-only EINTR. A guest interruption must reach
+	 * signal delivery after leaving the terminal in its original mode. */
+	ssize_t count = PosixRead(STDIN_FILENO, &input, 1);
 	int32_t result = count < 0 ? MapErrno() : (count ? input : 4);
 	/* BIOS has no EOF result; expose redirected EOF as console Ctrl-D. */
 	if (session && PosixTerminalEnd() < 0) result = MapErrno();
@@ -38,4 +38,5 @@ void dispatch_bios_trap(void)
 		PosixLog(1, "BIOS(0x%02x)\n", num);
 
 	m68k_set_reg(M68K_REG_D0, (uint32_t)result);
+	PosixSignalDeliver();
 }

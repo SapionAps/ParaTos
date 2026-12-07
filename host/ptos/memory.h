@@ -19,6 +19,7 @@ int32_t ptos_memory_init(void);
 void ptos_memory_destroy(void);
 void ptos_memory_reset_low(void);
 void *ptos_guest_buffer(uint32_t address, uint32_t length);
+int ptos_guest_range(uint32_t address, uint32_t length);
 const char *ptos_guest_string(uint32_t address, uint32_t limit);
 int32_t ptos_low_read(uint32_t address, unsigned int width, uint32_t *value);
 int32_t ptos_low_write(uint32_t address, unsigned int width, uint32_t value);

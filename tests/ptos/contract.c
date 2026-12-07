@@ -9,12 +9,18 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <pthread.h>
+#include <sched.h>
+#include <poll.h>
 #include "m68k.h"
 #include "host.h"
 #include "memory.h"
 #include "guest.h"
+#include "tasks.h"
+#include "signals.h"
 #include "filesystem_contract.h"
 #include "vdi_contract.h"
+#include "../../tos_errors.h"
 
 static char output[8192];
 static size_t output_size;
@@ -24,9 +30,37 @@ static uint16_t unavailable_read;
 static int32_t narrow_read_error;
 static unsigned int system_calls, exec_calls;
 static int32_t last_mode;
+static const char *expected_exec_environment;
+static size_t expected_exec_environment_size;
+static int expect_compact_launch;
 static uint32_t retained_image;
 static int expect_retained;
 static int fail_dup;
+static int clone_enabled;
+enum { FAKE_FILES = 256, FAKE_PID = 730, FAKE_TID = 200 };
+typedef struct native_process {
+	pthread_t thread;
+	void (*entry)(void *);
+	void *argument;
+	uintptr_t stack;
+	int pid, parent, status, done;
+	int files[FAKE_FILES];
+} native_process;
+static native_process clones[16];
+static _Thread_local native_process *native_self;
+static pthread_mutex_t native_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t native_finished = PTHREAD_COND_INITIALIZER;
+static size_t stack_bytes;
+static int32_t clone_error;
+static uint32_t shutdown_file;
+static int shutdown_fd;
+static int console_test;
+enum { EXIT_ON_INPUT = 1, EXIT_BEFORE_ENTRY, EXIT_WITH_CPU_LOCK };
+static int external_exit;
+static int signal_io_test;
+static uint32_t signal_io_mask;
+static int console_pipe[2];
+static int console_waiting;
 static int current_drive = 2;
 static char directories[2][128] = {"PARENT", "OTHER"};
 static uint16_t bios_function;
@@ -42,10 +76,23 @@ int32_t ptos_bios_call(uint16_t function, int16_t device, int16_t value)
 static int32_t native_file(int fd)
 {
 	if (fd < 0) return errno == EBADF ? PTOS_EIHNDL : -36;
+	if (native_self)
+	{
+		for (int i = 6; i < FAKE_FILES; i++)
+			if (native_self->files[i] < 0) { native_self->files[i] = fd; return i; }
+		close(fd);
+		return PTOS_ENHNDL;
+	}
 	if (fd >= 6) return fd;
 	int copy = fcntl(fd, F_DUPFD, 6);
 	close(fd);
 	return copy;
+}
+
+static int native_fd(int handle)
+{
+	if (!native_self || handle < 6) return handle;
+	return handle < FAKE_FILES ? native_self->files[handle] : -1;
 }
 
 static void capture(const void *data, size_t n)
@@ -53,6 +100,68 @@ static void capture(const void *data, size_t n)
 	assert(n < sizeof(output) - output_size);
 	memcpy(output + output_size, data, n);
 	output_size += n; output[output_size] = 0;
+}
+
+static void *run_clone(void *argument)
+{
+	native_self = argument;
+	if (external_exit == EXIT_BEFORE_ENTRY)
+		ptos_call(GEMDOS_OP_PTERM, -32, 0, 0, 0);
+	native_self->entry(native_self->argument);
+	return NULL;
+}
+
+static int32_t fake_clone(const ptos_clone_args *args, size_t bytes)
+{
+	if (!clone_enabled) return PTOS_ENOSYS;
+	if (clone_error) return clone_error;
+	assert(bytes == sizeof(*args));
+	assert(args->flags == (PTOS_CLONE_VM | PTOS_CLONE_COPY_ALL_HANDLES | PTOS_CLONE_COPY_CWD));
+	assert(args->child_pid && !args->child_tid);
+	assert(args->stack_size >= 256 && !((uintptr_t)args->stack_base & 15));
+	pthread_mutex_lock(&native_lock);
+	for (unsigned int i = 0; i < sizeof(clones) / sizeof(clones[0]); i++)
+	{
+		native_process *p = &clones[i];
+		if (p->pid) continue;
+		*p = (native_process){ .entry = args->entry, .argument = args->argument,
+			.stack = (uintptr_t)args->stack_base - (stack_bytes - args->stack_size),
+			.pid = FAKE_PID + (int)i, .parent = native_self ? native_self->pid : 42 };
+		for (int h = 6; h < FAKE_FILES; h++) p->files[h] = fcntl(native_fd(h), F_DUPFD, FAKE_FILES);
+		*args->child_pid = p->pid;
+		assert(!pthread_create(&p->thread, NULL, run_clone, p));
+		pthread_mutex_unlock(&native_lock);
+		return FAKE_TID + (int32_t)i;
+	}
+	pthread_mutex_unlock(&native_lock);
+	return PTOS_ENSMEM;
+}
+
+static int32_t fake_wait(int pid, int flags)
+{
+	pthread_mutex_lock(&native_lock);
+	for (;;)
+	{
+		int pending = 0;
+		for (unsigned int i = 0; i < sizeof(clones) / sizeof(clones[0]); i++)
+		{
+			native_process *p = &clones[i];
+			if (!p->pid || p->parent != (native_self ? native_self->pid : 42) ||
+				(pid != -1 && p->pid != pid)) continue;
+			if (!p->done) { pending = 1; continue; }
+			int32_t result = (p->pid << 16) | (p->status & 255);
+			assert(!pthread_join(p->thread, NULL));
+			p->pid = 0;
+			pthread_mutex_unlock(&native_lock);
+			return result;
+		}
+		if (!pending || (flags & 1))
+		{
+			pthread_mutex_unlock(&native_lock);
+			return pending ? 0 : -33;
+		}
+		pthread_cond_wait(&native_finished, &native_lock);
+	}
 }
 
 int32_t ptos_map(uint32_t address, uint32_t length)
@@ -73,7 +182,108 @@ int32_t ptos_call(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d)
 	if (filesystem_test_native(fn, a, b, c, d, &filesystem_result)) return filesystem_result;
 	switch (fn)
 	{
-	case 0x154:
+	case GEMDOS_OP_PSIGBLOCK:
+		return signal_io_test ? (int32_t)signal_io_mask : PTOS_ENOSYS;
+	case GEMDOS_OP_FPOLL_TIME64:
+		if (!signal_io_test) return PTOS_ENOSYS;
+		assert((uint32_t)c == (signal_io_mask ? UINT32_MAX : 0));
+		assert((uint32_t)d == (signal_io_mask ? UINT32_MAX : 0));
+		if (!b) return 0;
+		assert(b == 1 && a);
+		((uint16_t *)a)[3] = 2;
+		return 1;
+	case GEMDOS_OP_PCLONE: return fake_clone((const void *)a, b);
+	case GEMDOS_OP_MALLOC: {
+		stack_bytes = a;
+		for (uint32_t address = 0x20000000; address < 0x20400000; address += 0x20000)
+			if (ptos_map(address, a) == (int32_t)address) return address;
+		return PTOS_ENSMEM;
+	}
+	case GEMDOS_OP_MFREE:
+		pthread_mutex_lock(&native_lock);
+		for (unsigned int i = 0; i < sizeof(clones) / sizeof(clones[0]); i++)
+			if (clones[i].pid && clones[i].stack == (uintptr_t)a && !clones[i].done)
+			{
+				pthread_mutex_unlock(&native_lock);
+				return -1;
+			}
+		pthread_mutex_unlock(&native_lock);
+		assert(!munmap((void *)a, stack_bytes));
+		return 0;
+	case GEMDOS_OP_PTERM:
+		assert(native_self);
+		for (int i = 6; i < FAKE_FILES; i++) if (native_self->files[i] >= 0) close(native_self->files[i]);
+		pthread_mutex_lock(&native_lock);
+		native_self->status = a;
+		native_self->done = 1;
+		pthread_cond_broadcast(&native_finished);
+		pthread_mutex_unlock(&native_lock);
+		pthread_exit(NULL);
+	case GEMDOS_OP_PWAITPID:
+		if (signal_io_test) { assert(b & 1); return 0; }
+		return fake_wait(a, b);
+	case GEMDOS_OP_SYIELD: return sched_yield();
+	case GEMDOS_OP_PGETPID:
+		if (native_self && external_exit == EXIT_WITH_CPU_LOCK)
+			return ptos_call(GEMDOS_OP_PTERM, -32, 0, 0, 0);
+		return native_self ? native_self->pid : 42;
+	case GEMDOS_OP_PKILL: {
+		if (b) return PTOS_ENOSYS;
+		if (a == 42) return 0;
+		int32_t result = TOS_EFILNF;
+		pthread_mutex_lock(&native_lock);
+		for (unsigned i = 0; i < sizeof(clones) / sizeof(clones[0]); i++)
+			if (clones[i].pid == a && !clones[i].done) result = 0;
+		pthread_mutex_unlock(&native_lock);
+		return result;
+	}
+	case GEMDOS_OP_PGETPPID: return native_self ? native_self->parent : 1;
+	case GEMDOS_OP_PEXECVE: {
+		const char *path = (const char *)b;
+		char **argv = (char **)c, **envp = (char **)d;
+		exec_calls++; last_mode = a;
+		if (!strcmp(path, "C:\\NATIVE.TOS"))
+		{
+			assert(!strcmp(envp[0], "X=1") && !envp[1]);
+			assert(!strcmp(argv[0], path));
+			assert(!strcmp(argv[1], "two words") && !argv[2][0] && !argv[3]);
+			return 37;
+		}
+		assert(!strcmp(path, "C:\\BIN\\RENAMED.PRG") && !strcmp(argv[0], path));
+		assert(!strcmp(argv[1], "--guest-prg") && !strcmp(argv[2], "C:\\APP.PRG"));
+		int argc = 0;
+		while (argv[argc]) argc++;
+		int envc = 0;
+		while (envp[envc]) envc++;
+		assert(argc + envc <= 1024);
+		char tail[128], *environment = NULL;
+		size_t size = 0;
+		int index = guest_decode_options(argc, argv, tail, &environment, PTOS_GUEST_ENV_MAX, &size);
+		assert(index > 0 && !strcmp(argv[index - 1], "--") && tail[127] == 0x5a);
+		if (expected_exec_environment)
+		{
+			assert((index == argc) == expect_compact_launch && !envc);
+			assert(size == expected_exec_environment_size && environment);
+			assert(!memcmp(environment, expected_exec_environment, size));
+			free(environment);
+			return 37;
+		}
+		argv += index;
+		if (last_mode == 100)
+		{
+			static const char extended[] = "X=1\0ARGV=NULL:1\0chosen zero\0 \0two words\0";
+			assert(tail[0] == 127 && environment && !memcmp(environment, extended, sizeof(extended)));
+			assert(!envp[0] && !strcmp(argv[0], "chosen zero") && !argv[1][0]);
+			assert(!strcmp(argv[2], "two words") && !argv[3]);
+			free(environment);
+			return 123;
+		}
+		assert(!environment && !strcmp(envp[0], "X=1") && !envp[1]);
+		assert(!strcmp(argv[0], "C:\\APP.PRG"));
+		assert(!strcmp(argv[1], "two words") && !argv[2][0] && !argv[3]);
+		return last_mode == 200 ? PTOS_ENOSYS : 37;
+	}
+	case GEMDOS_OP_SSYSTEM:
 		system_calls++;
 		if (a == SSYSTEM_OP_INQUIRE) return b == unavailable_read ? PTOS_ENOSYS : 0;
 		if (a >= 0xd && a <= 0xf) return -36;
@@ -82,9 +292,34 @@ int32_t ptos_call(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d)
 		if (b == 0x462) return vbclock;
 		if (b == 0x466) return frclock;
 		return 0;
+	case GEMDOS_OP_CCONIN: {
+		if (external_exit == EXIT_ON_INPUT) return ptos_call(GEMDOS_OP_PTERM, -32, 0, 0, 0);
+		assert(console_test);
+		__atomic_store_n(&console_waiting, 1, __ATOMIC_RELEASE);
+		struct pollfd input = { .fd = console_pipe[0], .events = POLLIN };
+		char byte;
+		assert(poll(&input, 1, 3000) == 1);
+		assert(read(console_pipe[0], &byte, 1) == 1);
+		return byte;
+	}
+	case GEMDOS_OP_CCONIS:
+		return __atomic_load_n(&console_waiting, __ATOMIC_ACQUIRE);
 	case 9: capture((const char *)a, strlen((const char *)a)); return 0;
 	case 2: {
 		char ch = a;
+		if (console_test)
+		{
+			assert(write(console_pipe[1], &ch, 1) == 1);
+			return a;
+		}
+		if (shutdown_file && ch == '@')
+		{
+			shutdown_fd = ptos_file_open(GEMDOS_OP_FCREATE, "contract-exit.tmp", 0);
+			assert(shutdown_fd >= 6);
+			m68k_write_memory_16(shutdown_file, shutdown_fd);
+		}
+		if (shutdown_file && ch == '!')
+			assert(fcntl(shutdown_fd, F_GETFD) >= 0);
 		capture(&ch, 1);
 		if (retained_image) assert(ptos_image_valid(retained_image) == expect_retained);
 		return a;
@@ -92,24 +327,22 @@ int32_t ptos_call(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d)
 	case 0x3c: return native_file(open((const char *)a, O_CREAT | O_TRUNC | O_RDWR, 0600));
 	case 0x3a: return -34;
 	case 0x3d: return native_file(open((const char *)a, b == 0 ? O_RDONLY : b == 1 ? O_WRONLY : O_RDWR));
-	case 0x3e: return a >= 6 ? (close(a) < 0 ? PTOS_EIHNDL : 0) : 0;
-	case 0x3f: { ssize_t r = read(a, (void *)c, b); return r < 0 ? (errno == EBADF ? PTOS_EIHNDL : -36) : r; }
+	case 0x3e:
+		if (a < 6) return 0;
+		if (close(native_fd(a)) < 0) return PTOS_EIHNDL;
+		if (native_self) native_self->files[a] = -1;
+		return 0;
+	case 0x3f: { ssize_t r = read(native_fd(a), (void *)c, b); return r < 0 ? (errno == EBADF ? PTOS_EIHNDL : -36) : r; }
 	case GEMDOS_OP_FDUP:
 		if (fail_dup && a == 2) return PTOS_ENHNDL;
 		return a >= 0 && a < 3 ? native_file(fcntl(a, F_DUPFD, 6)) : PTOS_EIHNDL;
 	case GEMDOS_OP_FFORCE: return 0;
 	case 0x40:
 		if (a == 1 || a == 2) { capture((const void *)c, b); return b; }
-		return write(a, (const void *)c, b);
+		return write(native_fd(a), (const void *)c, b);
 	case 0x41: return unlink((const char *)a);
-	case 0x42: { off_t pos = lseek(b, a, c); return pos < 0 ? -64 : (int32_t)pos; }
+	case 0x42: { off_t pos = lseek(native_fd(b), a, c); return pos < 0 ? -64 : (int32_t)pos; }
 	case 0x57: return 0;
-	case 0x4b:
-		exec_calls++; last_mode = a;
-		assert(!strcmp((const char *)b, "C:\\APP.PRG"));
-		assert(((const char *)c)[0] == 0);
-		assert(!strcmp((const char *)d, "X=1"));
-		return a == 200 ? PTOS_ENOSYS : 37;
 	case 0x30: return 0x2000;
 	case GEMDOS_OP_DGETDRV: return current_drive;
 	case GEMDOS_OP_DSETDRV: current_drive = a; return 12;
@@ -164,6 +397,33 @@ static void test_memory_requirements(void)
 		assert(ptos_memory_init() == PTOS_ENOSYS);
 	}
 	unavailable_read = 0;
+}
+
+static void test_late_signal_before_native_io(void)
+{
+	reset();
+	signal_io_test = 1;
+	guest_signals state = {0};
+	const int signal = 29;
+	const uint32_t poll = PTOS_ALLOC_START + 0x400;
+	ptos_signal_bind(&state, 42);
+	ptos_signal_init_root();
+	/* Model a native callback posted by a staging syscall after the
+	 * guest trap checkpoint. The kernel no longer has a pending bit. */
+	ptos_signal_post(42, signal);
+	assert(ptos_file_poll(0, 0, UINT32_MAX, UINT32_MAX) == TOS_EINTR);
+	assert(ptos_task_io(GEMDOS_OP_FREAD, 0, 1, 0, NULL) == TOS_EINTR);
+	assert(ptos_task_wait(-1, 0, 0) == TOS_EINTR);
+	m68k_write_memory_32(poll, 0);
+	m68k_write_memory_16(poll + 4, 2);
+	assert(ptos_file_poll(poll, 1, UINT32_MAX, UINT32_MAX) == 1);
+	assert(m68k_read_memory_16(poll + 6) == 2);
+	signal_io_mask = UINT32_C(1) << signal;
+	assert(ptos_file_poll(0, 0, UINT32_MAX, UINT32_MAX) == 0);
+	ptos_signal_forget(42);
+	ptos_signal_bind(NULL, 0);
+	signal_io_mask = 0;
+	signal_io_test = 0;
 }
 
 static void test_memory(void)
@@ -229,20 +489,30 @@ static void test_arguments(void)
 {
 	char tail[128];
 	char *simple[] = {"one", "two"};
-	ptos_command_tail(tail, 2, simple);
+	guest_command_tail(tail, 2, simple);
 	assert(tail[0] == 7 && !strcmp(tail + 1, "one two"));
 	char *quoted[] = {"two words", "it's"};
-	ptos_command_tail(tail, 2, quoted);
-	assert(tail[0] == 19 && !strcmp(tail + 1, "'two words' 'it''s'"));
+	guest_command_tail(tail, 2, quoted);
+	assert(tail[0] == 127 && !strcmp(tail + 1, "'two words' 'it''s'"));
+	char *double_quote[] = {"a\"b", NULL};
+	guest_command_tail(tail, 1, double_quote);
+	assert(tail[0] == 127 && !strcmp(tail + 1, "'a\"b'"));
 	char *empty[] = {"two words", ""};
-	ptos_command_tail(tail, 2, empty);
+	guest_command_tail(tail, 2, empty);
 	assert(tail[0] == 127 && !strcmp(tail + 1, "'two words' ''"));
 	char long_arg[200]; memset(long_arg, 'a', sizeof(long_arg) - 1); long_arg[199] = 0;
 	char *long_args[] = {long_arg};
-	ptos_command_tail(tail, 1, long_args);
+	guest_command_tail(tail, 1, long_args);
 	assert(tail[0] == 127 && strlen(tail + 1) == 126 && tail[127] == 0);
-	ptos_command_tail(tail, 0, NULL);
+	guest_command_tail(tail, 0, NULL);
 	assert(tail[0] == 0 && tail[1] == 0);
+	char *const env[] = {NULL};
+	char *const args[] = {"ignored", "1", "2", "3", "4", "5", "6", "7", "8", "9", ""};
+	const char expected[] = "ARGV=NULL:0,10\0 \0"
+		"1\0" "2\0" "3\0" "4\0" "5\0" "6\0" "7\0" "8\0" "9\0 \0";
+	char *packed = guest_build_environment(11, args, "", env, PTOS_GUEST_ENV_MAX, NULL);
+	assert(packed && !memcmp(packed, expected, sizeof(expected)));
+	free(packed);
 }
 
 static void test_file_lifetimes(void)
@@ -387,15 +657,138 @@ static void test_loaded_context_cleanup(void)
 static void test_delegation(void)
 {
 	reset();
+	assert(!ptos_set_executable("c:/BIN/RENAMED.PRG"));
+	FILE *file = fopen("C:\\APP.PRG", "wb");
+	assert(file && fwrite("\x60\x1a", 1, 2, file) == 2 && !fclose(file));
+	file = fopen("C:\\NATIVE.TOS", "wb");
+	assert(file && fwrite("\x7f" "ELF", 1, 4, file) == 4 && !fclose(file));
 	uint32_t bp = ptos_alloc(512); ptos_process = bp;
 	m68k_write_memory_32(bp + BP_ENV, bp + 256);
 	strcpy(ptos_guest_buffer(bp + 256, 8), "X=1");
 	m68k_write_memory_8(bp + 260, 0);
 	strcpy(ptos_guest_buffer(bp + 300, 16), "C:/APP.PRG");
+	char *tail = ptos_guest_buffer(bp + 384, 128);
+	static const char classic[] = "\"two words\" ''";
+	tail[0] = sizeof(classic) - 1;
+	memcpy(tail + 1, classic, sizeof(classic));
+	tail[127] = 0x5a;
 	assert(ptos_exec(0, bp + 300, bp + 384, 0) == 37);
 	assert(last_mode == 0);
 	assert(ptos_exec(200, bp + 300, bp + 384, 0) == PTOS_ENOSYS);
 	assert(last_mode == 200 && exec_calls == 2);
+	static const char extended[] = "X=1\0ARGV=NULL:1\0chosen zero\0 \0two words\0";
+	uint32_t environment = ptos_alloc(sizeof(extended));
+	assert(environment > 0);
+	memcpy(ptos_guest_buffer(environment, sizeof(extended)), extended, sizeof(extended));
+	tail[0] = 127;
+	assert(ptos_exec(100, bp + 300, bp + 384, environment) == 123);
+	assert(last_mode == 100 && exec_calls == 3);
+	/* A marker in the inherited environment does not replace this tail. */
+	m68k_write_memory_32(bp + BP_ENV, environment);
+	assert(ptos_exec(0, bp + 300, bp + 384, 0) == 37 && exec_calls == 4);
+	/* Out-of-range NULL indices fail before the syscall. */
+	((char *)ptos_guest_buffer(environment, sizeof(extended)))[14] = '9';
+	assert(ptos_exec(100, bp + 300, bp + 384, environment) == PTOS_EINVAL);
+	assert(exec_calls == 4);
+	/* Inherited ARGV is ignored and CR ends both classic and marker tails. */
+	static const char terminated[] = "\"two words\" ''\rpadding";
+	memcpy(tail + 1, terminated, sizeof(terminated));
+	tail[0] = sizeof(terminated) - 1;
+	assert(ptos_exec(0, bp + 300, bp + 384, 0) == 37 && exec_calls == 5);
+	tail[0] = 127;
+	assert(ptos_exec(0, bp + 300, bp + 384, 0) == 37 && exec_calls == 6);
+	strcpy(ptos_guest_buffer(bp + 300, 16), "C:/NATIVE.TOS");
+	assert(ptos_exec(0, bp + 300, bp + 384, 0) == 37 && exec_calls == 7);
+	strcpy(ptos_guest_buffer(bp + 300, 16), "C:/APP.PRG");
+	static const char argv_prefix[] = "ARGV=\0chosen zero\0";
+	uint32_t large = ptos_alloc(sizeof(argv_prefix) + 4 * 1024 + 64);
+	char *block = ptos_guest_buffer(large, sizeof(argv_prefix) + 4 * 1024 + 64);
+	static const int counts[] = {1016, 1017, 1024, 1025};
+	for (size_t i = 0; i < sizeof(counts) / sizeof(*counts); i++)
+	{
+		memcpy(block, argv_prefix, sizeof(argv_prefix));
+		char *end = block + sizeof(argv_prefix) - 1;
+		for (int j = 1; j < counts[i]; j++, end += 2) memcpy(end, "x", 2);
+		*end++ = 0;
+		expected_exec_environment = block;
+		expected_exec_environment_size = end - block;
+		expect_compact_launch = counts[i] > 1016;
+		int result = ptos_exec(0, bp + 300, bp + 384, large);
+		assert(result == (counts[i] > 1024 ? PTOS_ERANGE : 37));
+	}
+	assert(exec_calls == 10);
+
+	/* Ordinary inherited entries also count toward the native vector limit. */
+	char *end = block;
+	for (int i = 0; i < 1021; i++, end += 4) memcpy(end, "X=1", 4);
+	*end = 0;
+	static const char suffix[] = "ARGV=NULL:2\0C:\\APP.PRG\0two words\0 \0";
+	char inherited[4 * 1021 + sizeof(suffix)];
+	memcpy(inherited, block, end - block);
+	memcpy(inherited + (end - block), suffix, sizeof(suffix));
+	expected_exec_environment = inherited;
+	expected_exec_environment_size = sizeof(inherited);
+	expect_compact_launch = 1;
+	m68k_write_memory_32(bp + BP_ENV, large);
+	assert(ptos_exec(0, bp + 300, bp + 384, 0) == 37 && exec_calls == 11);
+	expected_exec_environment = NULL;
+	assert(!unlink("C:\\APP.PRG") && !unlink("C:\\NATIVE.TOS"));
+
+	static char full_env[PTOS_GUEST_ENV_MAX] = "X=1\0ARGV=NULL:1\0name\0arbitrary placeholder\0";
+	size_t prefix = sizeof("X=1\0ARGV=NULL:1\0name\0arbitrary placeholder\0") - 1;
+	memset(full_env + prefix, 'x', sizeof(full_env) - prefix - 2);
+	guest_launch_args args;
+	char **options, *decoded = NULL, restored[128];
+	assert(!guest_capture_launch("C:\\APP.PRG", tail, full_env, sizeof(full_env), 1, &args));
+	assert(!guest_encode_options("C:\\BIN\\RENAMED.PRG", "C:\\APP.PRG", &args, &options));
+	assert(guest_decode_options(11, options, restored, &decoded, PTOS_GUEST_ENV_MAX, NULL) == 8);
+	assert(!memcmp(restored, tail, 128) && !memcmp(decoded, full_env, sizeof(full_env)));
+	free(decoded);
+	decoded = NULL;
+	options[4][0] = '!';
+	assert(guest_decode_options(11, options, restored, &decoded, PTOS_GUEST_ENV_MAX, NULL) == PTOS_EINVAL && !decoded);
+	free(options);
+	free(args.envp);
+}
+
+static void test_basepage_environment_limit(void)
+{
+	reset();
+	static char environment[PTOS_GUEST_ENV_MAX];
+	char tail[128] = {0};
+	memset(environment, 'x', sizeof(environment) - 2);
+	int32_t bp = ptos_basepage(tail, environment);
+	assert(bp > 0);
+	uint32_t env = m68k_read_memory_32(bp + BP_ENV);
+	assert(!memcmp(ptos_guest_buffer(env, sizeof(environment)), environment, sizeof(environment)));
+	assert(ptos_free(bp) == 0 && ptos_free(env) == 0);
+	environment[sizeof(environment) - 2] = 'x';
+	assert(ptos_basepage(tail, environment) == PTOS_ERANGE);
+}
+
+static void test_inherited_environment_limit(void)
+{
+	static char inherited[PTOS_GUEST_ENV_MAX];
+	static const char path[] = "C:\\CLI.TOS";
+	static const char suffix[] = "ARGV=\0C:\\CLI.TOS\0child\0";
+	const char tail[128] = "\005child";
+	const size_t size = sizeof(inherited) - sizeof(suffix);
+	guest_launch_args launch;
+
+	memcpy(inherited, "PAD=", 4);
+	memset(inherited + 4, 'x', size - 5);
+	assert(guest_capture_launch(path, tail, inherited, size + 1, 0, &launch) == 0);
+	assert(!launch.environment && !memcmp(launch.tail, tail, sizeof(tail)));
+	char *packed = guest_build_environment(2, launch.argv, launch.argv[0], launch.envp, PTOS_GUEST_ENV_MAX, NULL);
+	assert(packed && !memcmp(packed, inherited, size));
+	assert(!memcmp(packed + size, suffix, sizeof(suffix)));
+	free(packed);
+	free(launch.envp);
+
+	inherited[size - 1] = 'x';
+	assert(guest_capture_launch(path, tail, inherited, size + 2, 0, &launch) == 0);
+	assert(!guest_build_environment(2, launch.argv, launch.argv[0], launch.envp, PTOS_GUEST_ENV_MAX, NULL));
+	free(launch.envp);
 }
 
 static void test_guest_super(void)
@@ -484,6 +877,163 @@ static void test_bad_images(void)
 	assert(ptos_alloc(-1) == PTOS_RAM_END - PTOS_ALLOC_START);
 }
 
+static void test_async_go(int mode, int32_t error)
+{
+	reset();
+	unsigned char caller[] = {
+		0x42,0xa7, 0x48,0x79, 0,0,0,0, 0x42,0xa7, /* env, basepage, path */
+		0x3f,0x3c, 0,0, 0x3f,0x3c, 0,0x4b, 0x4e,0x41,
+		0x4f,0xef, 0,16,
+		0x23,0xc0, 0,0,0,0,                       /* save guest PID */
+		0x4a,0x80, 0x6b,0x18,                     /* skip waits on launch error */
+		0x42,0xa7, 0x3f,0x3c, 0,0, 0x3f,0x00,    /* usage, flags, pid */
+		0x3f,0x3c, 0x01,0x3a, 0x4e,0x41,          /* Pwaitpid */
+		0x4f,0xef, 0,10,
+		0x23,0xc0, 0,0,0,0,                       /* save wait result */
+		0x42,0x67, 0x4e,0x41                     /* Pterm0 */
+	};
+	unsigned char callee[] = {
+		0x3f,0x3c, 0x01,0x0c, 0x4e,0x41,          /* Pgetppid */
+		0x54,0x8f,
+		0x23,0xc0, 0,0,0,0,
+		0x3f,0x3c, 0,37, 0x3f,0x3c, 0,0x4c, 0x4e,0x41
+	};
+	uint32_t bp = load_fixture(caller, sizeof(caller));
+	assert(ptos_shrink(bp, 4096) == 0);
+	ptos_process = bp;
+	uint32_t child = load_fixture(callee, sizeof(callee));
+	uint32_t code = m68k_read_memory_32(bp + BP_TEXT);
+	uint32_t results = bp + 1024;
+	m68k_write_memory_32(code + 4, child);
+	m68k_write_memory_16(code + 12, mode);
+	m68k_write_memory_32(code + 26, results);
+	m68k_write_memory_32(code + 54, results + 4);
+	m68k_write_memory_32(child + BP_SIZE + 10, results + 8);
+
+	clone_error = error;
+	assert(ptos_run_program(bp) == 0);
+	clone_error = 0;
+	int32_t pid = m68k_read_memory_32(results);
+	if (error) assert(pid == error && !m68k_read_memory_32(results + 4));
+	else
+	{
+		assert(pid >= FAKE_PID && pid < FAKE_PID + (int32_t)(sizeof(clones) / sizeof(clones[0])));
+		assert(m68k_read_memory_32(results + 4) == ((uint32_t)pid << 16 | 37));
+		assert(m68k_read_memory_32(results + 8) == 42);
+	}
+	assert(!ptos_image_valid(bp) && !ptos_image_valid(child));
+	assert(ptos_alloc(-1) == PTOS_RAM_END - PTOS_ALLOC_START);
+}
+
+static void test_blocking_console(void)
+{
+	reset();
+	unsigned char caller[] = {
+		0x42,0xa7, 0x48,0x79, 0,0,0,0, 0x42,0xa7,
+		0x3f,0x3c, 0,106, 0x3f,0x3c, 0,0x4b, 0x4e,0x41,
+		0x4f,0xef, 0,16,                           /* Async Pexec */
+		0x3f,0x3c, 0,1, 0x4e,0x41, 0x54,0x8f,     /* Cconin */
+		0x3f,0x00, 0x3f,0x3c, 0,0x4c, 0x4e,0x41  /* Pterm(input) */
+	};
+	unsigned char callee[] = {
+		0x3f,0x3c, 0,0x0b, 0x4e,0x41, 0x54,0x8f, /* Cconis */
+		0x4a,0x80, 0x67,0xf4,                     /* Wait for pending input */
+		0x3f,0x3c, 0,'!', 0x3f,0x3c, 0,2, 0x4e,0x41, 0x58,0x8f,
+		0x42,0x67, 0x4e,0x41
+	};
+	uint32_t bp = load_fixture(caller, sizeof(caller));
+	assert(ptos_shrink(bp, 4096) == 0);
+	ptos_process = bp;
+	uint32_t child = load_fixture(callee, sizeof(callee));
+	uint32_t code = m68k_read_memory_32(bp + BP_TEXT);
+	m68k_write_memory_32(code + 4, child);
+
+	assert(pipe(console_pipe) == 0);
+	console_waiting = 0;
+	console_test = 1;
+	assert(ptos_run_program(bp) == '!');
+	console_test = 0;
+	close(console_pipe[0]);
+	close(console_pipe[1]);
+}
+
+static void test_native_exit(int asynchronous, int outcome)
+{
+	reset();
+	unsigned char caller[] = {
+		0x42,0xa7, 0x48,0x79, 0,0,0,0, 0x42,0xa7,
+		0x3f,0x3c, 0,6, 0x3f,0x3c, 0,0x4b, 0x4e,0x41,
+		0x4f,0xef, 0,16,
+		0x3f,0x00, 0x3f,0x3c, 0,0x4c, 0x4e,0x41  /* Pterm(result) */
+	};
+	unsigned char callee[] = {
+		0x3f,0x3c, 0,1, 0x4e,0x41, 0x54,0x8f,     /* Native Cconin exits */
+		0x42,0x67, 0x4e,0x41
+	};
+	uint32_t bp = load_fixture(caller, sizeof(caller));
+	assert(ptos_shrink(bp, 4096) == 0);
+	ptos_process = bp;
+	uint32_t child = load_fixture(callee, sizeof(callee));
+	uint32_t code = m68k_read_memory_32(bp + BP_TEXT);
+	m68k_write_memory_32(code + 4, child);
+	if (asynchronous) m68k_write_memory_16(code + 12, 106);
+	if (outcome == EXIT_WITH_CPU_LOCK)
+	{
+		uint32_t entry = m68k_read_memory_32(child + BP_TEXT);
+		m68k_write_memory_16(entry + 2, GEMDOS_OP_PGETPID);
+	}
+
+	external_exit = outcome;
+	alarm(5);
+	int32_t result = ptos_run_program(bp);
+	alarm(0);
+	external_exit = 0;
+	if (asynchronous)
+	{
+		assert(result >= FAKE_PID);
+		assert((uint8_t)fake_wait(result, 0) == (uint8_t)-32);
+	}
+	else assert(result == (uint8_t)-32);
+	assert(!ptos_image_valid(bp) && !ptos_image_valid(child));
+	assert(ptos_alloc(-1) == PTOS_RAM_END - PTOS_ALLOC_START);
+}
+
+static void test_root_and_child_bindings(void)
+{
+	reset();
+	unsigned char caller[] = {
+		0x3f,0x3c, 0,'@', 0x3f,0x3c, 0,2, 0x4e,0x41, 0x58,0x8f,
+		0x42,0xa7, 0x48,0x79, 0,0,0,0, 0x42,0xa7,
+		0x3f,0x3c, 0,106, 0x3f,0x3c, 0,0x4b, 0x4e,0x41,
+		0x4f,0xef, 0,16,
+		0x33,0xfc, 0,1, 0,0,0,0,                 /* allow child to close the handle */
+		0x42,0x67, 0x4e,0x41                     /* Pterm0 */
+	};
+	unsigned char callee[] = {
+		0x4a,0x79, 0,0,0,0, 0x67,0xf8,           /* wait for parent's exit */
+		0x3f,0x39, 0,0,0,0, 0x3f,0x3c, 0,0x3e,
+		0x4e,0x41, 0x58,0x8f,                     /* Fclose inherited handle */
+		0x3f,0x3c, 0,'!', 0x3f,0x3c, 0,2, 0x4e,0x41, 0x58,0x8f,
+		0x42,0x67, 0x4e,0x41
+	};
+	uint32_t bp = load_fixture(caller, sizeof(caller));
+	assert(ptos_shrink(bp, 4096) == 0);
+	ptos_process = bp;
+	uint32_t child = load_fixture(callee, sizeof(callee));
+	uint32_t code = m68k_read_memory_32(bp + BP_TEXT);
+	shutdown_file = bp + 1024;
+	m68k_write_memory_32(code + 16, child);
+	m68k_write_memory_32(code + 40, shutdown_file + 2);
+	m68k_write_memory_32(child + BP_SIZE + 2, shutdown_file + 2);
+	m68k_write_memory_32(child + BP_SIZE + 10, shutdown_file);
+	assert(ptos_run_program(bp) == 0);
+	assert(!strcmp(output, "@!"));
+	assert(!close(shutdown_fd));
+	assert(fake_wait(-1, 1) > 0);
+	shutdown_file = 0;
+	remove("contract-exit.tmp");
+}
+
 static void test_nested_supervisor_stack(void)
 {
 	reset();
@@ -538,7 +1088,7 @@ int main(int argc, char **argv)
 	{
 		char tail[128];
 		char *args[] = {"two words", ""};
-		ptos_command_tail(tail, 2, args);
+		guest_command_tail(tail, 2, args);
 		const char env[] = "DEMO=present\0ARGV=NULL:2\0cli.tos\0two words\0 \0\0";
 		ptos_allocator_init();
 		int32_t bp = ptos_load(argv[1], tail, env);
@@ -550,6 +1100,7 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	test_memory();
+	test_late_signal_before_native_io();
 	test_counter_wrap();
 	test_arguments();
 	test_file_lifetimes();
@@ -558,8 +1109,23 @@ int main(int argc, char **argv)
 	test_vdi();
 	test_filesystem_lifetime();
 	test_delegation();
+	test_basepage_environment_limit();
+	test_inherited_environment_limit();
 	test_guest_super();
 	test_overlay(4); test_overlay(6);
+	clone_enabled = 1;
+	test_overlay(4); test_overlay(6);
+	test_async_go(104, 0);
+	test_async_go(106, 0);
+	test_async_go(104, PTOS_ENSMEM);
+	test_blocking_console();
+	test_native_exit(0, EXIT_ON_INPUT);
+	test_native_exit(1, EXIT_ON_INPUT);
+	test_native_exit(1, EXIT_BEFORE_ENTRY);
+	test_native_exit(0, EXIT_WITH_CPU_LOCK);
+	test_native_exit(1, EXIT_WITH_CPU_LOCK);
+	test_root_and_child_bindings();
+	clone_enabled = 0;
 	test_bad_images();
 	test_nested_supervisor_stack();
 	test_loaded_context_cleanup();

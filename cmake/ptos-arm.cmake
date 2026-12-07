@@ -1,14 +1,18 @@
 set(CMAKE_SYSTEM_NAME Generic)
 set(CMAKE_SYSTEM_PROCESSOR arm)
-set(CMAKE_C_COMPILER arm-none-eabi-gcc)
-set(CMAKE_ASM_COMPILER arm-none-eabi-gcc)
+if(NOT CMAKE_C_COMPILER)
+	set(CMAKE_C_COMPILER arm-none-eabi-gcc)
+endif()
+if(NOT CMAKE_ASM_COMPILER)
+	set(CMAKE_ASM_COMPILER arm-none-eabi-gcc)
+endif()
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 if(NOT PTOS_LIBCMINI_ROOT)
-	message(FATAL_ERROR "PTOS_LIBCMINI_ROOT must name a pTOS-capable libcmini checkout")
+	message(FATAL_ERROR "PTOS_LIBCMINI_ROOT must name a pTOS-capable pt/libc checkout")
 endif()
 execute_process(COMMAND ${CMAKE_C_COMPILER} -print-file-name=include
 	OUTPUT_VARIABLE GCC_BUILTIN_INCLUDE OUTPUT_STRIP_TRAILING_WHITESPACE)
-# ARMv6/VFP hard-float matches pTOS/libcmini and runs on Pi 1 and Cortex-A7.
+# ARMv6/VFP hard-float matches the pTOS user ABI and runs on Pi 1 and Cortex-A7.
 # Word relocations avoid MOVW/MOVT relocation pairs in the native ELF loader.
 set(PTOS_ARM_ABI "-marm -march=armv6 -mfpu=vfp -mfloat-abi=hard")
 set(CMAKE_C_FLAGS_INIT "${PTOS_ARM_ABI} -mword-relocations -ffreestanding -fno-builtin -fno-pie -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -nostdinc -isystem ${PTOS_LIBCMINI_ROOT}/include -isystem ${GCC_BUILTIN_INCLUDE}")

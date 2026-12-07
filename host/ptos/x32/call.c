@@ -9,7 +9,9 @@ int32_t ptos_native_call6(uint16_t fn, intptr_t a, intptr_t b, intptr_t c,
 {
 	register uint64_t ax __asm__("rax") = ((uint64_t)1 << 32) | fn;
 	register int64_t di __asm__("rdi") = a;
-	register int64_t si __asm__("rsi") = b;
+	/* Fpoll_time64 carries the binding-array flag in bit 31 of an
+	 * unsigned count. The kernel checks the full register before narrowing. */
+	register int64_t si __asm__("rsi") = fn == GEMDOS_OP_FPOLL_TIME64 ? (int64_t)(uint32_t)b : (int64_t)b;
 	register int64_t dx __asm__("rdx") = c;
 	register int64_t r10 __asm__("r10") = d;
 	register int64_t r8 __asm__("r8") = e;

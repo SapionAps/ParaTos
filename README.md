@@ -19,9 +19,9 @@ ParaTos uses cmake to build the project. The following should work:
 	cmake ..
 	make
 
-You should now be able to run the generated paratos executable on simple Tos executables:
+You should now be able to run the generated `para.tos` executable on simple Tos executables:
 
-	./paratos hello.tos
+	./para.tos hello.tos
 
 Currently, only a handful of trap #1 functions have been implemented, so you should get a lot of unimplemented function call errors.
 
@@ -37,7 +37,7 @@ relocation, arguments, basepages, guest allocation, cookies and 8.3 names.
 access, endian conversion and CPU setup/diagnostics. These use standard C
 and the CPU interface without POSIX headers. `mushashi/` contains the CPU.
 
-The default build selects the POSIX backend and still produces `build/paratos`.
+The default build selects the POSIX backend and produces `build/para.tos`.
 `PARATOS_PTOS=ON` selects `host/ptos` through the ARM or x32 toolchain file.
 
 Run all CTest checks, or one POSIX integration check:
@@ -72,3 +72,102 @@ a MIT-like license.
 
 The function definitions for the emulated system calls contain documentation comments extracted from
 http://toshyp.atari.org/en/index.html, which is also licensed under the GNU GPL.
+
+## OrthoTOS on native m68k pTOS
+
+OrthoTOS runs classic PRG code on the m68k CPU inside the interpreter's own
+process. Build the first-stage ELF with the pTOS SDK and the matched m68k
+pt/libc build and ELF interpreter from the kernel tree. Build the m68k
+`obj/ldso/ld.so` target before configuring OrthoTOS. An out-of-tree interpreter
+can be selected with `-DPTOS_LDSO=/path/to/ld.so`. The kernel must provide the low-address
+mapping changes in [pTOS #1109](https://github.com/kelihlodversson/pTOS/pull/1109).
+
+```sh
+cmake -S . -B build-orthotos -DCMAKE_TOOLCHAIN_FILE=cmake/ptos-m68k.cmake \
+    -DPTOS_KERNEL_DIR=/path/to/ptos \
+    -DPTOS_LIBC_BUILD_DIR=/path/to/ptos/obj/pt-libc-build
+cmake --build build-orthotos --target orthotos
+tests/orthotos/boot.sh /path/to/ptos build-orthotos/host/orthotos/ortho.tos \
+    /path/to/ptos/obj/pt-libc-build/cmpt/m68k-unknown-ptos-prgelf/libcmpt.so \
+    /path/to/ptos/obj/pt-libc-build/shared/m68k-unknown-ptos-prgelf/libc.so
+```
+
+By default OrthoTOS calls C functions with stack arguments and links
+`libc.so` and `libcmpt.so`. Set `-DORTHOTOS_FASTCALL=ON` to compile with register arguments.
+That build links `libcf.so` and `libcmptf.so` with the SDK's matching fastcall
+startup object. The pTOS target builds and boots either pair
+with `make ORTHOTOS_FASTCALL=OFF orthotos-boot-test` or
+`make ORTHOTOS_FASTCALL=ON orthotos-boot-test`. Both work on either kernel ABI.
+PRGs use the same WORD-aligned GEMDOS stack in all four combinations.
+
+Install the ELF as `BIN/ortho.tos` and put `LD.SO` and its required
+`LIBC.SO` and `LIBCMPT.SO` (fastcall builds use `LIBCF.SO` and `LIBCMPTF.SO`) in `GEMSYS/LIB/M68K`. Put this rule in
+`PTOS.INI` on the boot drive.
+
+```ini
+[binfmt.tos68k]
+magic=601a
+interpreter=/BIN/ortho.tos
+```
+
+The interpreter reserves the page at 0x6000, places the basepage at 0x6f00
+and enters TEXT at 0x7000 with the basepage at 4(SP) and A0 clear. Image
+pages are private. It reads a final partial file page into zero-filled
+memory and applies relocations. Complete TEXT pages are write-protected.
+If TEXT ends on a page that also contains DATA or BSS, that page is
+published with the native m68k `Mprot(PROT_M68K_TEXTDATA)` selector and
+stays writable. The stack is separately writable.
+Arguments use the original binfmt vectors when supplied. Loader errors after
+ELF startup terminate the interpreter process with a diagnostic.
+
+OrthoTOS registers the GEMDOS fallback with `Psetunimpl` before entering
+the guest. The retired directory traps reach this handler through the ordinary missing-call path. The handler runs in the calling PRG's address space and reads
+arguments directly from its WORD-aligned user stack. It dispatches `Fsetdta`,
+`Fgetdta`, `Fsfirst`, `Fsnext`, `Dopendir`, `Dreaddir`, `Dxreaddir`,
+`Drewinddir`, `Dclosedir`, `Fpoll` and `Fselect` to the matching compatibility library. Each staged PRG supplies
+its own basepage and search cursors. A raw `Pfork()` inherits each active
+wildcard search at the parent's next entry, with an independent cursor.
+Staged launches use `CLONE_COPY_ALL_HANDLES | CLONE_CLOSE_ON_EXEC` so the
+kernel skips these close-on-exec cursors before allocating child cursors.
+The parent can continue its search even after launching with a full system
+file table. A raw shared-VM child uses its own
+userspace runtime record for DTA selection and subsequent searches. Directory
+results are written directly to the PRG’s buffers. An inaccessible destination
+faults in the calling process, as it would in an ordinary library call.
+
+When the kernel provides typed callbacks and libvdi is installed, OrthoTOS
+registers a process-owned callback stack before starting the PRG. VDI timer
+and pointer vectors keep the classic register and packed-stack conventions.
+An image replacement retires the old callback stack and registrations.
+
+Native OrthoTOS also claims the Atari A0 instruction group when the matching
+libvdi is installed. A000 returns PRG-local variables, font headers and
+callable routines. A graphical launcher can grant an inherited CDIS surface
+descriptor through `PTOS_VDI_SURFACE=<fd>`. The interpreter reads the
+current environment at each launch and binds the descriptor before PRG entry.
+The Line-A tables and delegated surface mapping follow the staged child.
+The loader and VDI workstations use the enclosing ELF's shared allocation
+scope. A001/A002 read and write RGB565 pixels and A003–A005 draw clipped
+lines and fills there. Unbound drawing returns EACCDN. Scoped GEM desktop
+integration, sprites and additional historical operations are still pending.
+
+OrthoTOS handles the following historical `Pexec` modes locally. Launch
+and staging modes accept a null command tail or the full 128-byte GEMDOS
+tail buffer, including bytes after the declared command length.
+
+| Modes | Operation | Ownership and result |
+| --- | --- | --- |
+| 0, 100, 200 | Launch by path through native `Pexecve` using the ParaTOS option codec. | Wait for the exit word, return the child PID, or replace the current image. |
+| 3 | Load and relocate a PRG. | The caller owns the returned basepage and environment. |
+| 5, 7 | Allocate a TPA and environment. | Mode 7 records the supplied flags. A loader can fill the basepage and its TEXT. |
+| 4, 104 | Start a distinct child sharing the address space. | The caller keeps both blocks and can free them after the child exits. Mode 4 waits and 104 returns the PID. |
+| 6, 106 | Start a child with a private snapshot. | Successful publication consumes both source blocks. Mode 6 waits and 106 returns the PID. These modes require kernel private-clone support. |
+
+The native boot test runs all ten modes from actual PRGs, including the
+MiNTLib `tfork` entry convention, live-child reclamation checks, and
+`Mshrink` after switching to a guest stack. It also checks the child entry
+registers, a relocation across two pages, writable DATA on the last TEXT
+page, and PID preservation on replacement. Companion CI runs the fixture
+on standard and fastcall virt-m68k kernels.
+
+Accessory entry and release-image qualification are tracked in [pTOS #1104](https://github.com/kelihlodversson/pTOS/issues/1104).

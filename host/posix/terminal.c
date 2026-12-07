@@ -1,10 +1,14 @@
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <termios.h>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 
 #include "tasks.h"
@@ -22,14 +26,44 @@ static struct termios saved;
 static int guardian_channel = -1;
 static pid_t guardian_pid = -1;
 
+/* An inherited descriptor remains open if the process lowers RLIMIT_NOFILE.
+ * Inspect the table in the parent, where directory operations can allocate,
+ * and include the soft limit so a concurrent ordinary open is covered too. */
+static long guardian_descriptor_limit(void)
+{
+#ifdef __linux__
+	const char *path = "/proc/self/fd";
+#else
+	const char *path = "/dev/fd";
+#endif
+	struct rlimit limit;
+	if (getrlimit(RLIMIT_NOFILE, &limit) < 0) return -1;
+	DIR *entries = opendir(path);
+	if (!entries) return -1;
+	long end = limit.rlim_cur > INT_MAX ? INT_MAX : (long)limit.rlim_cur;
+	struct dirent *entry;
+	int error;
+	for (;;)
+	{
+		errno = 0;
+		entry = readdir(entries);
+		if (!entry) { error = errno; break; }
+		char *suffix;
+		long fd = strtol(entry->d_name, &suffix, 10);
+		if (suffix != entry->d_name && !*suffix && fd < INT_MAX && fd >= end)
+			end = fd + 1;
+	}
+	closedir(entries);
+	if (error) { errno = error; return -1; }
+	return end;
+}
+
 /* Darwin cannot report SA_RESETHAND through sigaction's query. Leave custom
  * actions entirely native and use an exit observer for these uncommon sessions:
  * if a one-shot action resets to default, process death still restores the tty.
  * The post-fork child uses only async-signal-safe operations. */
 static int start_guardian(void)
 {
-	long descriptor_limit = sysconf(_SC_OPEN_MAX);
-	if (descriptor_limit < 0) return -1;
 	int channel[2];
 	if (pipe(channel) < 0) return -1;
 	for (int i = 0; i < 2; i++)
@@ -47,6 +81,13 @@ static int start_guardian(void)
 			close(channel[0]); close(channel[1]); errno = error;
 			return -1;
 		}
+	}
+	long descriptor_limit = guardian_descriptor_limit();
+	if (descriptor_limit < 0)
+	{
+		int error = errno;
+		close(channel[0]); close(channel[1]); errno = error;
+		return -1;
 	}
 	pid_t pid = fork();
 	if (!pid)

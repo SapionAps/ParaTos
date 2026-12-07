@@ -2,24 +2,48 @@
  * new native Paratos process for each ordinary compiled 68k TOS program. */
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <mint/osbind.h>
-#include <mint/basepage.h>
-
-static const char cli_env[] = "DEMO=present\0ARGV=NULL:2\0C:/CLI.TOS\0two words\0 \0";
-static const char semantics_env[] = "DEMO=present\0ARGV=\0C:\\SEMANTIC.TOS\0";
-static const char filesystem_env[] = "DEMO=present\0ARGV=\0C:\\FSCOMP.TOS\0";
-#if defined(__arm__)
-static const char vdi_env[] = "VDI=kernel\0ARGV=\0C:\\VDI.TOS\0";
-#elif defined(PTOS_TEST_VDI_AVAILABLE) && PTOS_TEST_VDI_AVAILABLE
-static const char vdi_env[] = "VDI=required\0ARGV=\0C:\\VDI.TOS\0";
-#else
-static const char vdi_env[] = "VDI=absent\0ARGV=\0C:\\VDI.TOS\0";
+#include <mint/mintbind.h>
+#include "../../host/ptos/host.h"
+#ifdef PTOS_TEST_VDI_AVAILABLE
+#include "cdisbind.h"
 #endif
-static const char read_fault_env[] = "DEMO=present\0ARGV=\0C:\\FAULT.TOS\0read\0";
-static const char write_fault_env[] = "DEMO=present\0ARGV=\0C:\\FAULT.TOS\0write\0";
-static const char script_env[] = "DEMO=present\0ARGV=NULL:2\0C:/SCRIPT.SH\0two words\0 \0";
-static const char explicit_env[] = "DEMO=present\0ARGV=NULL:3\0C:\\BIN\\PARATOS.PRG\0"
-	"C:/CLI.TOS\0two words\0 \0";
+
+/* The ELF startup stack carries both live and saved launch vectors. */
+long _stksize = 128L * 1024;
+
+static char *const demo_env[] = {"DEMO=present", NULL};
+static char *const cli_env[] = {"DEMO=present", "CHECKARGV0=guest display name", NULL};
+static char *const cli_classic_env[] = {"DEMO=present", "CHECKARGV0=", NULL};
+static char *const cli_relaunch_env[] = {"DEMO=relaunch", NULL};
+static char *const cli_argv_limit_env[] = {"DEMO=argv-limit", NULL};
+#ifdef PTOS_TEST_VDI_AVAILABLE
+static char surface_variable[sizeof("PTOS_VDI_SURFACE=32767")];
+static char *const vdi_env[] = {"VDI=required", surface_variable, NULL};
+#else
+static char *const vdi_env[] = {"VDI=absent", NULL};
+#endif
+static char *const cli_args[] = {"guest display name", "two words", "", NULL};
+static char *const cli_named_no_args[] = {"guest display name", NULL};
+static char *const cli_named_short[] = {"guest display name", "plain", NULL};
+static char *const cli_classic[] = {"", "plain", NULL};
+static char *const cli_inherit[] = {"", NULL};
+/* Leave exactly enough room for the nested launch's ARGV block. */
+static char inherited_padding[PTOS_GUEST_ENV_MAX - sizeof("DEMO=inherit-limit") -
+	sizeof("ARGV=") - sizeof("C:\\CLI.TOS") - sizeof("child") - 1] = "PAD=";
+static char *const inherited_env[] = {"DEMO=inherit-limit", inherited_padding, NULL};
+static char *const semantics_args[] = {"C:\\SEMANTIC.TOS", NULL};
+static char *const filesystem_args[] = {"C:\\FSCOMP.TOS", NULL};
+static char *const vdi_args[] = {"C:\\VDI.TOS", NULL};
+static char *const read_fault_args[] = {"C:\\FAULT.TOS", "read", NULL};
+static char *const write_fault_args[] = {"C:\\FAULT.TOS", "write", NULL};
+static char *const script_args[] = {"C:/SCRIPT.SH", "two words", "", NULL};
+static char *const explicit_args[] = {"C:\\BIN\\para.tos", "C:/CLI.TOS", "two words", "", NULL};
+static char *const relaunch_args[] = {"arbitrary native argv zero", "C:/CLI.TOS", NULL};
+#ifdef PTOS_TEST_EXEC_REPLACEMENT
+static char *const replace_prg_env[] = {"DEMO=replace-prg", NULL};
+#endif
 
 static int userspace(void)
 {
@@ -36,63 +60,71 @@ static int userspace(void)
 #endif
 }
 
-static long launch(int mode, const char *path, const char *environment)
-{
-	char tail[128] = {127, 0};
-	if (!mode) return Pexec(0, path, tail, environment);
-	BASEPAGE *bp = (BASEPAGE *)Pexec(3, path, tail, environment);
-	if ((long)bp <= 0) return (long)bp;
-	if ((uintptr_t)bp->p_tbase < 0x41000000UL || (uintptr_t)bp->p_tbase >= 0x42000000UL ||
-		(uintptr_t)bp < 0x01000000UL || (uintptr_t)bp->p_env < 0x01000000UL)
-	{
-		puts("pTOS Paratos kernel integration: FAIL (native layout)");
-		return -1;
-	}
-	void *env = bp->p_env;
-	long result = Pexec(mode, "", bp, 0);
-	if (mode == 4)
-	{
-		/* PE_GO lends the image and returns it as a Malloc block. */
-		if (Mfree((void *)0x41000000UL) || Mfree(env) || Mfree(bp))
-			return -1;
-	}
-	return result;
-}
-
 int main(void)
 {
-	static const struct { const char *name, *path, *env; long status; } cases[] = {
-		{"CLI arguments/environment/files", "C:\\CLI.TOS", cli_env, 37},
-		{"privileges/overlays/native and guest Pexec", "C:\\SEMANTIC.TOS", semantics_env, 0},
-		{"filesystem search/metadata/native errors", "C:\\FSCOMP.TOS", filesystem_env, 0},
-		{"VDI arrays/rasters/workstation cleanup", "C:\\VDI.TOS", vdi_env, 0},
-		{"native-image guest read fault", "C:\\FAULT.TOS", read_fault_env, 255},
-		{"partial low-memory guest write fault", "C:\\FAULT.TOS", write_fault_env, 255},
-		{"shebang with 68k interpreter", "C:\\SCRIPT.SH", script_env, 42},
-		{"explicit emulator CLI", "C:\\BIN\\PARATOS.PRG", explicit_env, 37}
+#ifdef PTOS_TEST_EXEC_REPLACEMENT
+	enum { semantics_status = 24 };
+#else
+	enum { semantics_status = 0 };
+#endif
+	static const struct { const char *name, *path; char *const *argv, *const *envp; long status; } cases[] = {
+		{"CLI arguments/environment/files", "C:\\CLI.TOS", cli_args, cli_env, 37},
+		{"CLI named argv without operands", "C:\\CLI.TOS", cli_named_no_args, cli_env, 38},
+		{"CLI named argv with a short operand", "C:\\CLI.TOS", cli_named_short, cli_env, 38},
+		{"CLI classic unnamed tail", "C:\\CLI.TOS", cli_classic, cli_classic_env, 38},
+		{"CLI inherited environment at the PRG limit", "C:\\CLI.TOS", cli_inherit, inherited_env, 42},
+		{"privileges/overlays/native and guest Pexec", "C:\\SEMANTIC.TOS", semantics_args, demo_env, semantics_status},
+		{"filesystem search/metadata/native errors", "C:\\FSCOMP.TOS", filesystem_args, demo_env, 0},
+		{"VDI arrays/rasters/workstation cleanup", "C:\\VDI.TOS", vdi_args, vdi_env, 0},
+		{"native-image guest read fault", "C:\\FAULT.TOS", read_fault_args, demo_env, 255},
+		{"partial low-memory guest write fault", "C:\\FAULT.TOS", write_fault_args, demo_env, 255},
+		{"shebang with 68k interpreter", "C:\\SCRIPT.SH", script_args, demo_env, 42},
+		{"explicit emulator CLI", "C:\\BIN\\para.tos", explicit_args, demo_env, 37},
+		{"renamed emulator relaunch without binfmt", "C:\\BIN\\RENAMED.TOS", relaunch_args, cli_relaunch_env, 43},
+		{"guest relaunch with 1024 arguments", "C:\\CLI.TOS", cli_inherit, cli_argv_limit_env, 46},
+#ifdef PTOS_TEST_EXEC_REPLACEMENT
+		{"guest PRG replacement with the same PID", "C:\\BIN\\RENAMED.TOS", relaunch_args, replace_prg_env, 44},
+#endif
 	};
-	static const int modes[] = {0, 4, 6};
 	puts("pTOS Paratos kernel integration: BEGIN");
+	memset(inherited_padding + 4, 'x', sizeof(inherited_padding) - 6);
+	inherited_padding[sizeof(inherited_padding) - 2] = 'z';
 	if (!userspace())
 	{
 		puts("pTOS Paratos kernel integration: FAIL (native privilege)");
 		return 1;
 	}
-	for (int round = 0; round < 2; round++)
-		for (unsigned int mode = 0; mode < sizeof(modes) / sizeof(modes[0]); mode++)
-			for (unsigned int i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
-			{
-#ifdef PTOS_TEST_VDI_ONLY
-				if (cases[i].env != vdi_env) continue;
+#ifdef PTOS_TEST_MINT_CALLS
+	/* The PRG runs in a newly executed native emulator. Its guest must
+	 * report the ignored disposition that the kernel inherited. */
+	if (Psignal(14, 1L) < 0) return 2;
 #endif
-				long result = launch(modes[mode], cases[i].path, cases[i].env);
-				printf("round %d mode %d %s: %ld\n", round + 1, modes[mode], cases[i].name, result);
-				if (result != cases[i].status)
-				{
-					puts("pTOS Paratos kernel integration: FAIL (exit status or cleanup)");
-					return 1;
-				}
+#ifdef PTOS_TEST_VDI_AVAILABLE
+	CDIS_LAYOUT layout = {CDIS_XRGB8888_LE, 32, 32, 32 * 4};
+	long surface = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
+	if (surface < 0 || surface > INT16_MAX || Fcntl(surface, 0, F_SETFD) < 0) {
+		puts("pTOS Paratos kernel integration: FAIL (CDIS delegation)");
+		return 1;
+	}
+	snprintf(surface_variable, sizeof(surface_variable), "PTOS_VDI_SURFACE=%ld", surface);
+#endif
+	for (int round = 0; round < 2; round++)
+		for (unsigned int i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+		{
+#ifdef PTOS_TEST_VDI_ONLY
+			if (cases[i].envp != vdi_env) continue;
+#endif
+			long result = Pexecve(0, cases[i].path, cases[i].argv, cases[i].envp);
+			printf("round %d %s: %ld\n", round + 1, cases[i].name, result);
+			if (result != cases[i].status)
+			{
+				puts("pTOS Paratos kernel integration: FAIL (exit status or cleanup)");
+				return 1;
 			}
+		}
+#ifdef PTOS_TEST_VDI_AVAILABLE
+	if (Fclose(surface) < 0) return 1;
+#endif
 	puts("pTOS Paratos kernel integration: PASS");
 	return 0;
 }

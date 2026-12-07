@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <errno.h>
 
 #include "common.h"
 #include "gemdos.h"
@@ -13,6 +14,7 @@
 
 char* read_path(emuptr32_t tos_path)
 {
+	if (tos_path >= memory_sz || !memchr(memory + tos_path, 0, memory_sz - tos_path)) return NULL;
 	return tos_path_to_unix(&memory[tos_path]);
 }
 
@@ -93,14 +95,20 @@ char* tos_path_to_unix(char* tos_path)
 			DIR* dir = opendir(curdir);
 			if (!dir)
 			{
+				int error = errno;
 				free(result);
+				errno = error;
 				return NULL;
 			}
 
 			bool found = false;
 			struct dirent* entry;
-			while(entry = readdir(dir))
+			for (;;)
 			{
+				errno = 0;
+				entry = readdir(dir);
+				if (!entry)
+					break;
 				if(strcasecmp(curname, entry->d_name) == 0)
 				{
 					goto match;
@@ -123,7 +131,14 @@ match:
 				append(entry->d_name, current, strlen(entry->d_name));
 				break;
 			}
+			int error = found ? 0 : errno;
 			closedir(dir);
+			if (error)
+			{
+				free(result);
+				errno = error;
+				return NULL;
+			}
 			if (!found)
 			{
 				if(!tos_path[j]) // if it's the last path component simply return the unmodified path name
@@ -136,6 +151,7 @@ match:
 				else
 				{
 					free(result);
+					errno = ENOENT;
 					return NULL;
 				}
 			}

@@ -14,6 +14,7 @@ int32_t ptos_free(uint32_t address);
 int32_t ptos_shrink(uint32_t address, int32_t size);
 void ptos_take_image(uint32_t basepage);
 int ptos_image_valid(uint32_t basepage);
+int ptos_image_startable(uint32_t basepage, int take_ownership);
 void ptos_free_owned(uint32_t owner);
 int32_t ptos_load(const char *path, const char *tail, const char *environment);
 int32_t ptos_basepage(const char *tail, const char *environment);
@@ -38,6 +39,8 @@ int32_t ptos_file_handle(int16_t handle);
 int32_t ptos_file_open(uint16_t fn, const char *path, uint16_t mode);
 int32_t ptos_file_dup(int16_t handle);
 int32_t ptos_file_close(int16_t handle);
+int32_t ptos_file_pipe(uint32_t output);
+int32_t ptos_file_poll(uint32_t address, uint32_t count, uint32_t high, uint32_t low);
 int32_t ptos_file_force(int16_t standard, int16_t handle);
 
 extern int ptos_finished;

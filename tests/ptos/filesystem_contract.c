@@ -10,10 +10,7 @@
 #include "filesystem_contract.h"
 
 void dispatch_gemdos_trap(void);
-#define DEFAULT_DTA ((intptr_t)0x10000000)
-static intptr_t native_dta = DEFAULT_DTA;
 static int32_t error;
-static int fail_restore, fail_get, fail_select;
 /* Linker wrappers count search allocations only during the isolated stress
  * section, whose native-call backend and guest-memory helpers do not allocate. */
 static int track_search_allocations;
@@ -42,107 +39,70 @@ void __wrap_free(void *pointer)
 	}
 	__real_free(pointer);
 }
-static struct { intptr_t address; unsigned int position, stamp; } cursors[8];
-static unsigned int cursor_clock;
-/* Pluggable filesystem cursors survive an early Fsfirst path error even
- * after the protected DTA cache has forgotten the same native address. */
-static intptr_t filesystem_cursors[16];
-
-static unsigned int filesystem_searches(void)
-{
-	unsigned int count = 0;
-	for (unsigned int i = 0; i < 16; i++) count += filesystem_cursors[i] != 0;
-	return count;
-}
-
-static void forget_filesystem_cursor(intptr_t address)
-{
-	for (unsigned int i = 0; i < 16; i++)
-		if (filesystem_cursors[i] == address) filesystem_cursors[i] = 0;
-}
-
-static int filesystem_cursor_exists(intptr_t address)
-{
-	for (unsigned int i = 0; i < 16; i++)
-		if (filesystem_cursors[i] == address) return 1;
-	return 0;
-}
-
-static unsigned int native_searches(void)
-{
-	unsigned int count = 0;
-	for (unsigned int i = 0; i < 8; i++) count += cursors[i].address != 0;
-	return count;
-}
-
-static void forget_cursor(intptr_t address)
-{
-	for (unsigned int i = 0; i < 8; i++)
-		if (cursors[i].address == address) cursors[i].address = 0;
-}
 static uint16_t last_function;
 static intptr_t arguments[4];
 static char first_path[1024], second_path[1024];
 
+typedef struct {
+	ptos_search_record base;
+	int returned_second;
+} test_cursor;
+
+static unsigned int open_cursors;
+
+ptos_search_record *ptos_search_new(void)
+{
+	return calloc(1, sizeof(test_cursor));
+}
+
+void ptos_search_close(ptos_search_record *record)
+{
+	if (record->active) {
+		assert(open_cursors > 0);
+		open_cursors--;
+		record->active = 0;
+	}
+}
+
+int32_t ptos_search_read(ptos_search_record *record, ptos_native_dta *value,
+	const char *path, uint16_t attr, int first)
+{
+	test_cursor *cursor = (test_cursor *)record;
+	last_function = first ? GEMDOS_OP_FSFIRST : GEMDOS_OP_FSNEXT;
+	(void)attr;
+	if (first) {
+		ptos_search_close(record);
+		if (!strcmp(path, "?:\\")) return -46;
+		assert(!strcmp(path, "C:\\SEARCH\\*.TXT"));
+		cursor->returned_second = 0;
+	} else {
+		assert(record->active);
+		if (cursor->returned_second) {
+			ptos_search_close(record);
+			return PTOS_ENMFIL;
+		}
+		cursor->returned_second = 1;
+	}
+	if (error) {
+		ptos_search_close(record);
+		return error;
+	}
+	if (first) {
+		record->fd = 80 + open_cursors;
+		record->active = 1;
+		open_cursors++;
+	}
+	value->attribute = 0x21; value->time = 0x1234; value->date = 0x5678;
+	value->size = first ? 0x12345678 : 0x12345679;
+	strcpy(value->name, first ? "ONE.TXT" : "TWO.TXT");
+	return 0;
+}
+
 int filesystem_test_native(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d, int32_t *result)
 {
-	if (fn == GEMDOS_OP_FGETDTA) { *result = fail_get ? -36 : (int32_t)native_dta; return 1; }
-	if (fn == GEMDOS_OP_FSETDTA) {
-		if ((a == DEFAULT_DTA && fail_restore) || (a != DEFAULT_DTA && fail_select)) { *result = -36; return 1; }
-		native_dta = a; *result = 0; return 1;
-	}
+	assert(fn != GEMDOS_OP_FSFIRST && fn != GEMDOS_OP_FSNEXT);
 	switch (fn)
 	{
-	case GEMDOS_OP_FSFIRST:
-	case GEMDOS_OP_FSNEXT: {
-		last_function = fn;
-		assert(native_dta != DEFAULT_DTA);
-		ptos_native_dta *value = (ptos_native_dta *)native_dta;
-		if (fn == GEMDOS_OP_FSFIRST)
-		{
-			forget_cursor(native_dta); /* native Fsfirst always forgets first */
-			if (!strcmp((const char *)a, "?:\\")) { *result = error ? error : -46; return 1; }
-			assert(!strcmp((const char *)a, "C:\\SEARCH\\*.TXT"));
-		}
-		if (error)
-		{
-			if (fn == GEMDOS_OP_FSNEXT) forget_filesystem_cursor(native_dta);
-			memset(value, 0xcc, sizeof(*value)); *result = error; return 1;
-		}
-		if (fn == GEMDOS_OP_FSFIRST)
-		{
-			forget_filesystem_cursor(native_dta);
-			unsigned int slot;
-			for (slot = 0; slot < 16; slot++) if (!filesystem_cursors[slot]) break;
-			if (slot == 16) { *result = -35; return 1; }
-			filesystem_cursors[slot] = native_dta;
-			unsigned int victim = 0;
-			for (unsigned int i = 0; i < 8; i++)
-			{
-				if (!cursors[i].address) { victim = i; break; }
-				if (cursors[i].stamp < cursors[victim].stamp) victim = i;
-			}
-			cursors[victim].address = native_dta; cursors[victim].position = 0;
-			cursors[victim].stamp = ++cursor_clock;
-			memset(value, 0, sizeof(*value));
-		}
-		else
-		{
-			unsigned int i;
-			for (i = 0; i < 8; i++) if (cursors[i].address == native_dta) break;
-			if (i == 8) { *result = -49; return 1; }
-			if (!filesystem_cursor_exists(native_dta) || cursors[i].position++)
-			{
-				forget_filesystem_cursor(native_dta); forget_cursor(native_dta);
-				*result = -49; return 1;
-			}
-			cursors[i].stamp = ++cursor_clock;
-		}
-		value->attribute = 0x21; value->time = 0x1234; value->date = 0x5678;
-		value->size = fn == GEMDOS_OP_FSFIRST ? 0x12345678 : 0x12345679;
-		strcpy(value->name, fn == GEMDOS_OP_FSFIRST ? "ONE.TXT" : "TWO.TXT");
-		*result = 0; return 1;
-	}
 	case GEMDOS_OP_DFREE: {
 		uint32_t *values = (uint32_t *)a;
 		values[0] = 0x11223344; values[1] = 0x55667788;
@@ -185,6 +145,7 @@ int filesystem_test_native(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intp
 	case GEMDOS_OP_FLINK:
 	case GEMDOS_OP_FSYMLINK:
 	case GEMDOS_OP_FREADLINK:
+	case GEMDOS_OP_FSYNC:
 	case GEMDOS_OP_SSYNC: break;
 	default: return 0;
 	}
@@ -207,14 +168,43 @@ int filesystem_test_native(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intp
 	return 1;
 }
 
+int32_t ptos_native_dir_open(const char *path, int16_t mode)
+{
+	assert(!strcmp(path, "C:\\SEARCH") && mode == 0);
+	return 91;
+}
+
+int32_t ptos_native_dir_close(int32_t handle)
+{
+	assert(handle == 91);
+	return 0;
+}
+
+int32_t ptos_native_dir_rewind(int32_t handle)
+{
+	assert(handle == 91);
+	return 0;
+}
+
+int32_t ptos_native_dir_read(int16_t size, int32_t handle, void *record,
+	ptos_native_xattr *metadata, int32_t *status)
+{
+	assert(size == 32 && handle == 91);
+	uint32_t ino = 0xfe1289ab;
+	memcpy(record, &ino, 4);
+	strcpy((char *)record + 4, "Long name.txt");
+	*metadata = (ptos_native_xattr){.index = ino, .size = 19};
+	*status = error;
+	return 0;
+}
+
 static int32_t invoke(uint32_t sp, uint16_t function)
 {
 	m68k_set_reg(M68K_REG_SP, sp);
 	m68k_write_memory_16(sp, function);
 	last_function = 0;
 	dispatch_gemdos_trap();
-	assert(last_function == function);
-	assert(fail_restore || native_dta == DEFAULT_DTA);
+	assert(last_function == function || (function == GEMDOS_OP_FSNEXT && !last_function));
 	return (int32_t)m68k_get_reg(NULL, M68K_REG_D0);
 }
 
@@ -247,7 +237,7 @@ void test_filesystem(void)
 		for (unsigned int j = 0; j < 66; j++) assert(m68k_read_memory_8(out - 1 + j) == 0xa7);
 		m68k_write_memory_32(sp + 2, name); m68k_write_memory_16(sp + 6, 0);
 		assert(invoke(sp, GEMDOS_OP_FSFIRST) == error);
-		assert(invoke(sp, GEMDOS_OP_FSNEXT) == error);
+		assert(invoke(sp, GEMDOS_OP_FSNEXT) == PTOS_ENMFIL);
 		for (unsigned int j = 0; j < 66; j++) assert(m68k_read_memory_8(out - 1 + j) == 0xa7);
 	}
 	error = 0;
@@ -268,7 +258,10 @@ void test_filesystem(void)
 	assert(invoke(sp, GEMDOS_OP_FSFIRST) == 0);
 	assert(m68k_read_memory_32(out + 26) == 0x12345678 && !strcmp((char *)ptos_guest_buffer(out + 30, 14), "ONE.TXT"));
 	assert(m68k_read_memory_32(out + 22) == 0x12345678);
-	for (unsigned int j = 0; j < 21; j++) assert(m68k_read_memory_8(out + j) == 0);
+	assert(m68k_read_memory_64(out) != 0);
+	for (unsigned int j = 8; j < 21; j++) assert(m68k_read_memory_8(out + j) == 0);
+	uint32_t copy = dta2 + 64;
+	memcpy(ptos_guest_buffer(copy, 44), ptos_guest_buffer(out, 44), 44);
 	m68k_write_memory_32(bp + BP_DTA, dta2);
 	assert(invoke(sp, GEMDOS_OP_FSFIRST) == 0);
 	m68k_write_memory_32(bp + BP_DTA, out);
@@ -276,16 +269,39 @@ void test_filesystem(void)
 	assert(invoke(sp, GEMDOS_OP_FSNEXT) == -49);
 	assert(invoke(sp, GEMDOS_OP_FSFIRST) == 0);
 	ptos_filesystem_drop(other);
-	assert((native_searches() == 2 && filesystem_searches() == 2));
+	assert(open_cursors == 2 && ptos_file_handle(80) == PTOS_EIHNDL);
 	ptos_process = bp;
-	assert(invoke(sp, GEMDOS_OP_FSNEXT) == 0 && m68k_read_memory_32(out + 26) == 0x12345679);
+	assert(invoke(sp, GEMDOS_OP_FSNEXT) == PTOS_ENMFIL); /* child's expired cookie */
+	m68k_write_memory_32(bp + BP_DTA, copy);
+	assert(invoke(sp, GEMDOS_OP_FSNEXT) == 0 && m68k_read_memory_32(copy + 26) == 0x12345679);
+	memcpy(ptos_guest_buffer(out, 44), ptos_guest_buffer(copy, 44), 44);
+	m68k_write_memory_32(bp + BP_DTA, out);
 	assert(invoke(sp, GEMDOS_OP_FSNEXT) == -49);
 	m68k_write_memory_32(bp + BP_DTA, dta2);
 	assert(invoke(sp, GEMDOS_OP_FSNEXT) == 0); /* independent search cursor */
 	ptos_filesystem_drop(bp);
-	assert((native_searches() == 0 && filesystem_searches() == 0));
+	assert(open_cursors == 0);
 	assert(invoke(sp, GEMDOS_OP_FSNEXT) == -49);
 
+	/* A guest-endian index and independently marshalled metadata. */
+	int32_t dir = ptos_directory_open("C:\\SEARCH", 0);
+	assert(dir == 91 && ptos_file_dup(91) == PTOS_EIHNDL && ptos_file_close(91) == PTOS_EIHNDL);
+	uint32_t metadata = out + 64, status = out + 120;
+	assert(ptos_directory_read(GEMDOS_OP_DXREADDIR, 32, dir, out, out, status) == PTOS_EINVAL);
+	assert(!ptos_directory_read(GEMDOS_OP_DXREADDIR, 32, dir, out, metadata, status));
+	assert(m68k_read_memory_32(out) == 0xfe1289ab && !strcmp(ptos_guest_buffer(out + 4, 14), "Long name.txt"));
+	assert(m68k_read_memory_32(metadata + 2) == 0xfe1289ab && !m68k_read_memory_32(status));
+	m68k_write_memory_32(metadata + 2, 123);
+	error = -36;
+	assert(!ptos_directory_read(GEMDOS_OP_DXREADDIR, 32, dir, out, metadata, status));
+	assert(m68k_read_memory_32(metadata + 2) == 123 && (int32_t)m68k_read_memory_32(status) == -36);
+	error = 0;
+	ptos_process = other;
+	assert(ptos_directory_control(GEMDOS_OP_DCLOSEDIR, dir) == PTOS_EIHNDL);
+	assert(ptos_file_handle(91) == PTOS_EIHNDL);
+	ptos_process = bp;
+	assert(!ptos_directory_control(GEMDOS_OP_DCLOSEDIR, dir));
+	assert(ptos_directory_control(GEMDOS_OP_DCLOSEDIR, dir) == PTOS_EIHNDL);
 	error = PTOS_ENOSYS;
 	const uint16_t path_calls[] = {GEMDOS_OP_DPATHCONF, GEMDOS_OP_FCHMOD, GEMDOS_OP_FCHOWN, GEMDOS_OP_DCHROOT};
 	for (unsigned int i = 0; i < sizeof(path_calls) / sizeof(path_calls[0]); i++)
@@ -312,6 +328,12 @@ void test_filesystem(void)
 	m68k_write_memory_16(sp + 2, 1); m68k_write_memory_16(sp + 4, 2);
 	assert(invoke(sp, GEMDOS_OP_DLOCK) == PTOS_ENOSYS && arguments[0] == 1 && arguments[1] == 2);
 	assert(invoke(sp, GEMDOS_OP_SSYNC) == PTOS_ENOSYS);
+	m68k_write_memory_16(sp + 2, (uint16_t)-4);
+	error = -10; /* native write fault */
+	assert(invoke(sp, GEMDOS_OP_FSYNC) == error && arguments[0] == -4);
+	error = 0;
+	assert(invoke(sp, GEMDOS_OP_FSYNC) == 0 && arguments[0] == -4);
+	error = PTOS_ENOSYS;
 	const uint16_t process_calls[] = {GEMDOS_OP_PGETEUID, GEMDOS_OP_PGETEGID,
 		GEMDOS_OP_PGETAUID, GEMDOS_OP_PSETAUID, GEMDOS_OP_PGETPRIORITY,
 		GEMDOS_OP_PSETPRIORITY, GEMDOS_OP_PNICE, GEMDOS_OP_PUMASK};
@@ -349,97 +371,26 @@ void test_filesystem(void)
 	m68k_write_memory_32(other + BP_DTA, dta2);
 	m68k_write_memory_32(sp + 2, name); m68k_write_memory_16(sp + 6, 0);
 	assert(invoke(sp, GEMDOS_OP_FSFIRST) == 0);
-	/* A protected native table has eight slots. Abandoned child searches
-	 * must not consume them or evict the parent's cursor. */
-	for (unsigned int i = 0; i < 32; i++)
-	{
-		ptos_process = other;
-		assert(invoke(sp, GEMDOS_OP_FSFIRST) == 0 && (native_searches() == 2 && filesystem_searches() == 2));
-		ptos_filesystem_drop(other);
-		assert((native_searches() == 1 && filesystem_searches() == 1));
-	}
+	/* Keep the parent cursor open while an overlay uses twelve DTAs. */
 	uint32_t child_dtas = sp + 4096;
-	/* One overlay can also fill the table before exiting. Refuse its
-	 * eighth cursor rather than evicting the parent's active cursor. */
-	for (unsigned int i = 0; i < 7; i++)
-	{
+	ptos_process = other;
+	for (unsigned int i = 0; i < 12; i++) {
 		m68k_write_memory_32(other + BP_DTA, child_dtas + i * 64);
-		assert(ptos_search(GEMDOS_OP_FSFIRST, "C:\\SEARCH\\*.TXT", 0) == 0);
+		assert(invoke(sp, GEMDOS_OP_FSFIRST) == 0);
 	}
-	assert((native_searches() == 8 && filesystem_searches() == 8));
-	uint32_t full_dta = child_dtas + 7 * 64;
-	m68k_write_memory_32(other + BP_DTA, full_dta);
-	memset(ptos_guest_buffer(full_dta, 44), 0xa7, 44);
-	assert(ptos_search(GEMDOS_OP_FSFIRST, "C:\\SEARCH\\*.TXT", 0) == PTOS_ENSMEM);
-	assert((native_searches() == 8 && filesystem_searches() == 8) && native_dta == DEFAULT_DTA);
-	for (unsigned int i = 0; i < 44; i++) assert(m68k_read_memory_8(full_dta + i) == 0xa7);
-	/* Restarting a search reuses its existing slot, even at capacity. */
-	m68k_write_memory_32(other + BP_DTA, child_dtas);
-	assert(ptos_search(GEMDOS_OP_FSFIRST, "C:\\SEARCH\\*.TXT", 0) == 0);
+	assert(open_cursors == 13);
+	for (unsigned int i = 0; i < 12; i++) {
+		m68k_write_memory_32(other + BP_DTA, child_dtas + i * 64);
+		assert(invoke(sp, GEMDOS_OP_FSNEXT) == 0);
+	}
+	assert(ptos_search(GEMDOS_OP_FSFIRST, "?:\\", 0) == -46);
+	assert(open_cursors == 12);
 	ptos_filesystem_drop(other);
-	assert((native_searches() == 1 && filesystem_searches() == 1));
+	assert(open_cursors == 1);
 	ptos_process = bp;
 	assert(invoke(sp, GEMDOS_OP_FSNEXT) == 0);
 	ptos_filesystem_cleanup();
-	assert((native_searches() == 0 && filesystem_searches() == 0) && native_dta == DEFAULT_DTA);
-	/* If restoration temporarily fails, retain the buffer, retire the
-	 * owner and repair the native pointer before retrying cleanup. */
-	const int32_t operation_errors[] = {0, PTOS_ENOSYS};
-	for (unsigned int i = 0; i < 2; i++)
-	{
-		error = operation_errors[i]; fail_restore = 1;
-		memset(ptos_guest_buffer(out, 44), 0xa7, 44);
-		m68k_write_memory_32(sp + 2, name); m68k_write_memory_16(sp + 6, 0);
-		assert(invoke(sp, GEMDOS_OP_FSFIRST) == (error ? error : -36));
-		assert(native_dta != DEFAULT_DTA);
-		for (unsigned int j = 0; j < 44; j++) assert(m68k_read_memory_8(out + j) == 0xa7);
-		ptos_filesystem_drop(bp);
-		fail_restore = 0; error = 0;
-		ptos_filesystem_cleanup();
-		assert((native_searches() == 0 && filesystem_searches() == 0) && native_dta == DEFAULT_DTA);
-	}
-	/* No Fsfirst record exists here: cleanup must still repair empty_dta. */
-	fail_restore = 1;
-	assert(invoke(sp, GEMDOS_OP_FSNEXT) == PTOS_ENMFIL);
-	assert(native_dta != DEFAULT_DTA);
-	fail_restore = 0;
-	ptos_filesystem_cleanup();
-	assert(native_dta == DEFAULT_DTA);
-	/* Replacing an active search with a path error must first release its
-	 * pluggable filesystem cursor, not just its protected DTA cache entry. */
-	assert(ptos_search(GEMDOS_OP_FSFIRST, "C:\\SEARCH\\*.TXT", 0) == 0);
-	assert(ptos_search(GEMDOS_OP_FSFIRST, "?:\\", 0) == -46);
-	assert(native_searches() == 0 && filesystem_searches() == 0);
-	ptos_filesystem_cleanup();
-	/* A non-EOF cleanup error retires the buffer for a later retry. */
-	assert(ptos_search(GEMDOS_OP_FSFIRST, "C:\\SEARCH\\*.TXT", 0) == 0);
-	error = -36;
-	ptos_filesystem_drop(bp);
-	assert(native_searches() == 1 && filesystem_searches() == 0);
-	error = 0;
-	ptos_filesystem_cleanup();
-	assert(native_searches() == 0 && filesystem_searches() == 0 && native_dta == DEFAULT_DTA);
-	/* Fill all slots, then retire the owner while a temporary restoration
-	 * failure prevents cleanup. A later guest must reclaim those contexts
-	 * automatically before checking the native capacity limit. */
-	ptos_process = other;
-	for (unsigned int i = 0; i < 8; i++)
-	{
-		m68k_write_memory_32(other + BP_DTA, child_dtas + i * 64);
-		assert(ptos_search(GEMDOS_OP_FSFIRST, "C:\\SEARCH\\*.TXT", 0) == 0);
-	}
-	assert(native_searches() == 8 && filesystem_searches() == 8);
-	fail_restore = 1;
-	assert(ptos_search(GEMDOS_OP_FSNEXT, NULL, 0) == -36);
-	ptos_filesystem_drop(other);
-	assert(native_searches() == 8 && filesystem_searches() == 8);
-	fail_restore = 0;
-	ptos_process = bp;
-	assert(ptos_search(GEMDOS_OP_FSFIRST, "C:\\SEARCH\\*.TXT", 0) == 0);
-	assert(native_searches() == 1 && filesystem_searches() == 1 && native_dta == DEFAULT_DTA);
-	assert(ptos_search(GEMDOS_OP_FSNEXT, NULL, 0) == 0);
-	ptos_filesystem_cleanup();
-	assert(native_searches() == 0 && filesystem_searches() == 0);
+	assert(open_cursors == 0);
 	/* Completed/failed searches on distinct temporary DTAs must not retain
 	 * allocations or turn list traversal into a history of all past searches. */
 	track_search_allocations = 1;
@@ -456,27 +407,7 @@ void test_filesystem(void)
 		assert(ptos_search(GEMDOS_OP_FSNEXT, NULL, 0) == PTOS_ENMFIL);
 		assert(live_search_allocations == 0);
 	}
-	/* Errors before selecting the native DTA must release the new record. */
-	fail_get = 1;
-	assert(ptos_search(GEMDOS_OP_FSFIRST, "C:\\SEARCH\\*.TXT", 0) == -36);
-	fail_get = 0;
-	assert(live_search_allocations == 0);
-	fail_select = 1;
-	assert(ptos_search(GEMDOS_OP_FSFIRST, "C:\\SEARCH\\*.TXT", 0) == -36);
-	fail_select = 0;
-	assert(live_search_allocations == 0);
-	/* An inactive buffer selected by a failed restoration stays alive until
-	 * the next search repairs the native pointer and reclaims the record. */
-	error = PTOS_ENOSYS; fail_restore = 1;
-	assert(ptos_search(GEMDOS_OP_FSFIRST, "C:\\SEARCH\\*.TXT", 0) == PTOS_ENOSYS);
-	assert(live_search_allocations == 1 && native_dta != DEFAULT_DTA);
-	error = 0; fail_restore = 0;
-	assert(ptos_search(GEMDOS_OP_FSFIRST, "C:\\SEARCH\\*.TXT", 0) == 0);
-	assert(live_search_allocations == 1 && native_dta == DEFAULT_DTA);
-	assert(ptos_search(GEMDOS_OP_FSNEXT, NULL, 0) == 0);
-	assert(ptos_search(GEMDOS_OP_FSNEXT, NULL, 0) == PTOS_ENMFIL);
-	assert(live_search_allocations == 0 && peak_search_allocations == 1);
-	assert(native_searches() == 0 && filesystem_searches() == 0);
+	assert(open_cursors == 0 && peak_search_allocations == 1);
 	track_search_allocations = 0;
 	m68k_write_memory_32(bp + BP_DTA, out);
 	ptos_process = previous;
@@ -493,7 +424,7 @@ void test_filesystem_retained(uint32_t child)
 	assert(invoke(sp, GEMDOS_OP_FSFIRST) == 0);
 	ptos_terminate(23);
 	assert(ptos_process == parent && ptos_image_valid(child));
-	assert((native_searches() == 0 && filesystem_searches() == 0));
+	assert(open_cursors == 0);
 	uint32_t saved_sp = m68k_get_reg(NULL, M68K_REG_SP);
 	/* The retained basepage still exists. Its terminated guest must no
 	 * longer have a search, before the caller frees that image. */

@@ -1,7 +1,7 @@
 # VDI marshalling
 
 `vdi.c` translates the classic 68k VDI parameter block into the native pTOS
-userspace client ABI. It uses Musashi memory accessors and a host range/call
+userspace libvdi ABI. It uses Musashi memory accessors and a host range/call
 adapter; it contains no privileged display access or AES parameter decoding.
 
 The guest parameter block contains five big-endian 32-bit pointers. Its control
@@ -36,9 +36,8 @@ pixels are converted into native byte order in separate source/destination
 snapshots, preserving overlapping guest buffers. Only the destination bitmap
 and `fd_stand` for a successful transformation are written back. Descriptor
 addresses and all other guest pointer fields retain their guest values.
-Screen forms (`fd_addr == 0`) have no userspace bitmap. The native client owns
-display access and currently supports screen-to-screen opcode 109; other screen
-raster combinations retain its native unsupported result.
+Screen forms (`fd_addr == 0`) have no userspace bitmap. The screen form addresses the delegated CDIS surface. libvdi clips reads
+and writes to that mapping. A blit cannot access another surface or scanout.
 
 Font chains and VDI vector exchanges are unsupported. A 68k function pointer
 must never be installed as a native callback, and a returned native callback
@@ -49,19 +48,22 @@ emulated callback/chaining contract.
 
 `host/ptos/vdi.c` tracks workstation handles by guest basepage, rejects use by
 other internal guests, and closes a terminating guest's workstations even when
-Pexec(4) retains its image. Failed closes retain a retired entry and are retried
-before subsequent calls or emulator cleanup. The native kernel remains
-responsible for final reclamation if the emulator process exits or faults.
+Pexec(4) retains its image. Failed closes retain a retired entry and are retried before subsequent calls
+or emulator cleanup. The process address space owns native mappings.
 
-For x32, build pTOS with `CONF_WITH_X32_VDI=y`, run `make x32-vdi`, and configure
-ParaTos with `-DPTOS_VDI_LIBRARY=/path/to/pTOS/obj/x32/libptos-vdi.a`. This links
-the checked userspace client; no general VDIPB is passed to a kernel syscall.
-Without the optional archive, x32 workstation opening returns ENOSYS. ARM calls
-`svc #2` with r0=0x73 and r1 pointing to the marshalled native parameter block.
-The kernel decides availability; its result is returned unchanged. The pinned
-kernel currently refuses userspace VDI with -1, rather than ENOSYS. The emulator
-does not translate that error or replace it with a local availability check.
-The shared marshaller is compiled on both architectures.
+Build ParaTOS with `PTOS_VDI_LIBRARY` pointing to the built `libvdi.so` and
+`PTOS_SHARED_LIBC` pointing to its matching `libc.so`. `PTOS_KERNEL_DIR`
+provides the SDK headers and ELF interpreter. Stage LD.SO, LIBC.SO, LIBCMPT.SO,
+LIBVDI.SO and LIBFT2.SO in `GEMSYS/LIB/X32` or `GEMSYS/LIB/ARM` on the boot drive.
+ParaTOS uses the same native adapter on both architectures. Builds without
+`PTOS_VDI_LIBRARY` return ENOSYS for VDI workstation creation.
+
+For graphics, the launcher must create a CDIS surface, explicitly delegate
+its descriptor across exec, and pass the descriptor number to ParaTOS in
+`PTOS_VDI_SURFACE`. Each guest workstation keeps an independent mapping
+reference. The launcher retains responsibility for binding that surface to
+its GUI scene. With no delegated surface, VDI workstation creation returns
+ENOSYS and the emulator runs headless.
 
 The POSIX executable retains its preliminary GEM trap handling. This marshaller
 is ready for a future POSIX graphics adapter; none is supplied by this change.
@@ -81,22 +83,17 @@ ctest --test-dir build --output-on-failure
 ctest --test-dir build -R '^ptos_contract$' --output-on-failure
 ```
 
-The real-kernel test compiles ordinary 68k TRAP #2 callers. x32 exercises the
-native client, text/line drawing, inquiry, one-pixel planar copies, multi-plane
-MFDB transformation, invalid pointers and 64 unclosed internal overlays per
-fixture invocation. ARM compares guest errors with a separate native SVC #2
-probe and checks that the guest control block stays unchanged. Its QEMU SVC ABI
-monitor also checks register arguments/clobbers, full-width kernel errors and
-successful native output updates. An x32 test build without the optional client
-selects its unsupported
-mode. Each architecture runs 48 top-level launches plus the existing m68k disk.
-When the x32 client is linked, a second emulator/launcher without that archive
-also runs six fallback launches in `ptos_kernel_no_vdi`.
+The real-kernel test runs ordinary 68k TRAP #2 callers on both ARM and x32.
+The launcher delegates a CDIS surface for the native libvdi run. The fixture
+checks text and line drawing, inquiries, planar copies, MFDB transformation,
+invalid pointers and cleanup of 64 unclosed guest workstations. A separate
+headless build runs the no-VDI case. The ARM SVC ABI test continues to cover
+GEMDOS and BIOS calls independently of the graphics path.
 
 ```sh
 sh tests/ptos/build_kernel_test.sh x32 /path/to/pTOS
 sh tests/ptos/build_kernel_test.sh arm /path/to/pTOS
 ```
 
-Run architectures sequentially: these scripts change ignored kernel/libcmini
-configurations. The x32 script enables the VDI service and links its user client.
+Run architectures sequentially: these scripts change ignored kernel and pt/libc
+configurations. The script enables CDIS and links the ABI-matched shared libvdi.

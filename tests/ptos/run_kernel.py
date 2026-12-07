@@ -35,8 +35,13 @@ def verify_image(path, arch):
     loads = [p for p in segments if p[0] == 1]
     if not loads or min(p[2] for p in loads) != 0x41000000 or entry < 0x41000000:
         raise ValueError("Paratos must retain its high native load address")
-    if any(p[0] == 3 for p in segments):
-        raise ValueError("This test expects the static native Paratos executable")
+    interpreters = [p for p in segments if p[0] == 3]
+    if not interpreters:
+        return False
+    name = f"/GEMSYS/LIB/{arch.upper()}/LD.SO\0".encode("ascii")
+    if len(interpreters) != 1 or data[interpreters[0][1]:][:interpreters[0][4]] != name:
+        raise ValueError("Unexpected native Paratos ELF interpreter")
+    return True
 
 
 def run(args):
@@ -51,13 +56,16 @@ def run(args):
     def enabled(name):
         return re.search(r"^#define\s+" + name + r"\s+1\s*$", config, re.M) is not None
 
-    for name in ("CONF_WITH_MMAP", "CONF_WITH_ELF_LOADER", "CONF_WITH_BINFMT", "CONF_EXTERNAL_CLI"):
+    # Older kernels have a separate switch for booting the shell from disk.
+    shell_option = ("CONF_EXTERNAL_CLI" if re.search(r"^#define\s+CONF_EXTERNAL_CLI\b", config, re.M)
+                    else "CONF_WITH_CLI")
+    for name in ("CONF_WITH_MMAP", "CONF_WITH_ELF_LOADER", "CONF_WITH_BINFMT", shell_option):
         if not enabled(name):
             raise ValueError("The prepared kernel must enable " + name)
     machine = "MACHINE_VIRT_ARM" if args.arch == "arm" else "MACHINE_PC_X86_64"
-    if not enabled(machine) or (args.arch == "arm" and not enabled("CONF_WITH_PROCESS_ASPACES")):
+    if not enabled(machine) or (args.arch == "arm" and not enabled("CONF_WITH_USER_ASPACE")):
         raise ValueError("The prepared kernel does not match the selected architecture/address spaces")
-    verify_image(args.paratos, args.arch)
+    shared = verify_image(args.paratos, args.arch)
     for name in ("cli", "semantics", "overlay", "fault", "interpreter", "filesystem", "fs_overlay", "vdi", "vdi_overlay"):
         if (args.fixtures / (name + ".tos")).read_bytes()[:2] != b"\x60\x1a":
             raise ValueError(name + " must be a compiled 68k TOS PRG")
@@ -79,12 +87,17 @@ def run(args):
     with tempfile.TemporaryDirectory(prefix="staging-", dir=output) as temporary:
         stage = Path(temporary)
         (stage / "BIN").mkdir()
-        shutil.copyfile(args.paratos, stage / "BIN/PARATOS.PRG")
+        if shared:
+            runtime = Path("GEMSYS/LIB") / args.arch.upper()
+            (stage / runtime).mkdir(parents=True)
+            for name in ("LD.SO", "LIBC.SO", "LIBCMPT.SO", "LIBVDI.SO", "LIBFT2.SO"):
+                shutil.copyfile(kernel / "obj/ldso/runtime" / runtime / name, stage / runtime / name)
+        shutil.copyfile(args.paratos, stage / "BIN/para.tos")
         shutil.copyfile(args.launcher, stage / "EMUCON.TOS")
         # Root-relative interpreter paths resolve on the boot drive. Exercise
         # both accepted separators and keep the emulator out of the disk root.
         (stage / "PTOS.INI").write_bytes(
-            b"[binfmt.tos68k]\r\nmagic=601A\r\ninterpreter=/BIN\\PARATOS.PRG\r\n")
+            b"[binfmt.tos68k]\r\nmagic=601A\r\ninterpreter=/BIN\\para.tos\r\n")
         original = None
         if args.test_disk:
             shutil.copyfile(args.test_disk, output / "disk.img")
@@ -92,7 +105,14 @@ def run(args):
                                                 "::RUNTESTS.TOS"])
             if original[:2] != b"\x60\x1a":
                 raise ValueError("The disk's RUNTESTS.TOS must be a 68k TOS PRG, not a native ELF")
+        elif args.pclone:
+            prg = args.fixtures / "pclone_guest.tos"
+            if prg.read_bytes()[:2] != b"\x60\x1a":
+                raise ValueError("The Pclone fixture must be a compiled 68k TOS PRG")
+            shutil.copyfile(prg, stage / "PCGUEST.TOS")
+            shutil.copyfile(args.native_child, stage / "NATIVE.TOS")
         else:
+            shutil.copyfile(args.paratos, stage / "BIN/RENAMED.TOS")
             shutil.copyfile(args.native_child, stage / "NATIVE.TOS")
             shutil.copyfile(args.filesystem_native, stage / "FSNATIVE.TOS")
             for source, target in (("cli", "CLI.TOS"), ("semantics", "SEMANTIC.TOS"),
@@ -114,6 +134,8 @@ def run(args):
                      "-kernel", str(kernel / "virt-arm.elf"),
                      "-drive", "if=none,id=disk,format=raw,file=" + str(output / "disk.img"),
                      "-device", "virtio-blk-device,drive=disk"]
+            if shared:
+                qemu += ["-device", "virtio-gpu-device"]
         else:
             boot = stage / "EFI/BOOT"
             boot.mkdir(parents=True)
@@ -167,6 +189,9 @@ def run(args):
                             if args.test_disk and ("All tests passed." not in body or
                                                   not re.search(r"Summary: [1-9][0-9]* passed, 0 failed", body)):
                                 raise RuntimeError("The 68k runner did not report a successful test summary")
+                            if args.pclone and any(marker not in body for marker in
+                                                   ("Pclone guest modes: PASS", "Pclone shutdown: PASS")):
+                                raise RuntimeError("The 68k Pclone guest or its shutdown child did not report success")
                             print(begin + body[:body.index(passed) + len(passed)])
                             return
                     if process.poll() is not None:
@@ -186,6 +211,7 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arch", required=True, choices=("arm", "x32"))
+    parser.add_argument("--pclone", action="store_true")
     for name in ("kernel-dir", "paratos", "launcher", "native-child", "filesystem-native", "fixtures", "output"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--qemu", required=True)

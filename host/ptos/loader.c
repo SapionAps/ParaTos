@@ -3,6 +3,8 @@
 #include "host.h"
 #include "memory.h"
 #include "guest.h"
+#include "tasks.h"
+#include "../../prg_image.h"
 
 typedef struct block {
 	struct block *next;
@@ -63,6 +65,7 @@ int32_t ptos_alloc(int32_t size)
 
 int32_t ptos_free(uint32_t address)
 {
+	if (ptos_task_active_image(address) || ptos_task_active_environment(address)) return PTOS_EIMBA;
 	for (block **at = &blocks; *at; at = &(*at)->next)
 	{
 		if ((*at)->start != address) continue;
@@ -90,11 +93,14 @@ void ptos_free_owned(uint32_t owner)
 int32_t ptos_shrink(uint32_t address, int32_t size)
 {
 	if (size == 0) return ptos_free(address);
+	if (ptos_task_active_environment(address)) return PTOS_EIMBA;
 	if (size < 0 || (uint32_t)size > PTOS_RAM_END) return PTOS_EINVAL;
 	uint32_t need = ((uint32_t)size + 3) & ~3u;
 	for (block *b = blocks; b; b = b->next)
 	{
 		if (b->start != address) continue;
+		if (ptos_task_active_image(address) &&
+			(address != ptos_process || need < BP_SIZE + 8)) return PTOS_EIMBA;
 		if (need > b->size) return -67; /* EGSBF */
 		b->size = need;
 		if (b->image) m68k_write_memory_32(address + BP_HIGH, address + need);
@@ -120,11 +126,29 @@ int ptos_image_valid(uint32_t bp)
 	return 0;
 }
 
+int ptos_image_startable(uint32_t bp, int take_ownership)
+{
+	if (!ptos_image_valid(bp)) return 0;
+	uint32_t high = m68k_read_memory_32(bp + BP_HIGH);
+	uint32_t entry = m68k_read_memory_32(bp + BP_TEXT);
+	if (high < bp + BP_SIZE + 8 || entry < PTOS_RAM_START ||
+		entry > PTOS_RAM_END - 2 || (entry & 1)) return 0;
+	uint32_t env = m68k_read_memory_32(bp + BP_ENV);
+	int owned = 0, owns_env = !take_ownership;
+	for (block *b = blocks; b; b = b->next)
+	{
+		if (b->start == bp) owned = b->image && b->owner == ptos_process;
+		else if (b->start == env && b->owner == ptos_process && !b->image) owns_env = 1;
+	}
+	return owned && owns_env;
+}
+
 int32_t ptos_basepage(const char *tail, const char *environment)
 {
 	uint32_t env_size = 0;
-	while (env_size < 32764 && (environment[env_size] || environment[env_size + 1])) env_size++;
-	if (env_size == 32764) return PTOS_ERANGE;
+	while (env_size + 1 < PTOS_GUEST_ENV_MAX &&
+		(environment[env_size] || environment[env_size + 1])) env_size++;
+	if (env_size + 1 == PTOS_GUEST_ENV_MAX) return PTOS_ERANGE;
 	env_size += 2;
 	int32_t env = ptos_alloc(env_size);
 	if (env < 0) return env;
@@ -138,20 +162,11 @@ int32_t ptos_basepage(const char *tail, const char *environment)
 	m68k_write_memory_32(bp + BP_ENV, env);
 	m68k_write_memory_32(bp + BP_PARENT, ptos_process);
 	for (block *b = blocks; b; b = b->next) if (b->start == (uint32_t)bp) b->image = 1;
-	uint32_t len = (uint8_t)tail[0];
-	if (len > 127) { ptos_free(bp); ptos_free(env); return PTOS_EINVAL; }
-	m68k_write_memory_8(bp + BP_TAIL, len);
-	memcpy(ptos_guest_buffer(bp + BP_TAIL + 1, len), tail + 1, len);
-	/* A 127-byte ARGV marker has no room for an extra basepage terminator. */
-	if (len < 127) m68k_write_memory_8(bp + BP_TAIL + 1 + len, 0);
+	if ((uint8_t)tail[0] > 127) { ptos_free(bp); ptos_free(env); return PTOS_EINVAL; }
+	memcpy(ptos_guest_buffer(bp + BP_TAIL, 128), tail, 128);
 	int32_t captured = ptos_capture_process(bp);
 	if (captured < 0) { ptos_free(bp); ptos_free(env); return captured; }
 	return bp;
-}
-
-static uint32_t be32(const unsigned char *p)
-{
-	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
 }
 
 static int32_t read_exact(int32_t handle, void *buffer, uint32_t count)
@@ -167,18 +182,31 @@ static int32_t read_exact(int32_t handle, void *buffer, uint32_t count)
 	return 0;
 }
 
+int32_t ptos_is_prg(const char *path)
+{
+	unsigned char magic[2];
+	int32_t handle = ptos_call(GEMDOS_OP_FOPEN, (intptr_t)path, 0, 0, 0);
+	if (handle < 0) return handle;
+	int32_t status = read_exact(handle, magic, sizeof(magic));
+	int32_t closed = ptos_call(GEMDOS_OP_FCLOSE, handle, 0, 0, 0);
+	if (status < 0 && status != PTOS_EPLFMT) return status;
+	if (closed < 0) return closed;
+	return status == 0 && magic[0] == 0x60 && magic[1] == 0x1a;
+}
+
 int32_t ptos_load(const char *path, const char *tail, const char *environment)
 {
-	unsigned char hdr[28], fix[4];
+	unsigned char hdr[PRG_HEADER_SIZE];
+	struct prg_image image;
 	int32_t result = PTOS_EPLFMT, bp = 0;
 	int32_t handle = ptos_call(GEMDOS_OP_FOPEN, (intptr_t)path, 0, 0, 0);
 	if (handle < 0) return handle;
 	result = read_exact(handle, hdr, sizeof(hdr));
 	if (result < 0) goto done;
 	result = PTOS_EPLFMT;
-	if (hdr[0] != 0x60 || hdr[1] != 0x1a) goto done;
-	uint32_t text = be32(hdr + 2), data = be32(hdr + 6), bss = be32(hdr + 10), symbols = be32(hdr + 14);
-	if (text < 2 || text > PTOS_RAM_END || data > PTOS_RAM_END - text || bss > PTOS_RAM_END - text - data) goto done;
+	if (prg_decode(hdr, &image) < 0) goto done;
+	uint32_t text = image.text, data = image.data, bss = image.bss;
+	if (text + data + bss > PTOS_RAM_END) goto done;
 	bp = ptos_basepage(tail, environment);
 	if (bp < 0) { result = bp; bp = 0; goto done; }
 	uint32_t base = bp + BP_SIZE, high = m68k_read_memory_32(bp + BP_HIGH);
@@ -189,29 +217,13 @@ int32_t ptos_load(const char *path, const char *tail, const char *environment)
 	result = read_exact(handle, ptos_guest_buffer(base, text + data), text + data);
 	if (result < 0) goto done;
 	result = PTOS_EPLFMT;
-	if (!(hdr[26] || hdr[27]))
+	if (!image.absolute)
 	{
-		if (symbols > INT32_MAX) goto done;
-		result = ptos_call(GEMDOS_OP_FSEEK, symbols, handle, 1, 0);
+		result = ptos_call(GEMDOS_OP_FSEEK, image.symbols, handle, 1, 0);
 		if (result < 0) goto done;
-		result = read_exact(handle, fix, 4);
+		result = prg_relocate(ptos_guest_buffer(base, text + data), text + data,
+			base, handle, read_exact);
 		if (result < 0) goto done;
-		result = PTOS_EPLFMT;
-		uint32_t offset = be32(fix);
-		while (offset)
-		{
-			if (text + data < 4 || offset > text + data - 4 || (offset & 1)) goto done;
-			m68k_write_memory_32(base + offset, m68k_read_memory_32(base + offset) + base);
-			unsigned char delta;
-			do {
-				int32_t r = read_exact(handle, &delta, 1);
-				if (r < 0) { result = r; goto done; }
-				uint32_t step = delta == 1 ? 254 : (uint32_t)delta;
-				if (offset > UINT32_MAX - step) goto done;
-				offset += step;
-			} while (delta == 1);
-			if (!delta) break;
-		}
 	}
 	result = bp;
 done:

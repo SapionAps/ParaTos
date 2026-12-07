@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "ops.h"
+#include "../../guest_launch.h"
 
 /* Shared native-call API; native.c delegates to arm/ or x32/. Core tests
  * replace this boundary without issuing host traps. */
@@ -9,7 +10,11 @@ int32_t ptos_call(uint16_t function, intptr_t a, intptr_t b, intptr_t c, intptr_
 int32_t ptos_bios_call(uint16_t function, int16_t device, int16_t value);
 int32_t ptos_map(uint32_t address, uint32_t length);
 int32_t ptos_unmap(uint32_t address, uint32_t length);
-void ptos_command_tail(char tail[128], int argc, char **argv);
+#define PTOS_GUEST_ENV_MAX 32766u
+#define PTOS_PATH_MAX 1024u
+
+int32_t ptos_set_executable(const char *path);
+int32_t ptos_is_prg(const char *path);
 
 #define PTOS_NATIVE_BASE 0x41000000u
 #define PTOS_RAM_START   0x00010000u
