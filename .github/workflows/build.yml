@@ -26,7 +26,7 @@ jobs:
         with:
           repository: kelihlodversson/pTOS
           # Includes the native AESPB dispatcher and both m68k libaes builds.
-          ref: d5f1c2e121f31ff093f10541262f38742d36dad6
+          ref: d0eeaf0e374ee4d5404d9ba43aaf1b52f2199bce
           submodules: recursive
       - uses: actions/checkout@v4
         with:

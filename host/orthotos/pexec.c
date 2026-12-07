@@ -46,7 +46,7 @@ long ortho_register(BASEPAGE *bp)
 	if (rc < 0) return rc;
 	rc = (long)Psetunimpl(1, (ptos_trap_handler)((uintptr_t)bp & ~(ORTHO_PAGE-1)));
 	if (rc < 0) return rc;
-	rc = ortho_register_gem();
+	rc = ortho_register_gem(bp);
 	return rc < 0 ? rc : ortho_register_linea(bp);
 }
 
@@ -106,7 +106,7 @@ static long go(BASEPAGE *parent, BASEPAGE *bp, int consume, int async)
 	if (top > end) top = end;
 	if (top < base + sizeof(*bp) + 0x28 || (top & 1) ||
 		Maccess((void *)(top - 0x28), 0x28, 0)) return TOS_EIMBA;
-	char *env = stage->environment;
+	const char *env = stage->aes.environment;
 	long env_size = trap_1_wlll(GEMDOS_MBINDALLOC, env, MBLOCK_IDLE_SIZE, base);
 	if (env_size < 2 || env != bp->p_env ||
 		((uintptr_t)env + env_size + ORTHO_PAGE - 1) / ORTHO_PAGE != page / ORTHO_PAGE)
@@ -133,6 +133,7 @@ static long go(BASEPAGE *parent, BASEPAGE *bp, int consume, int async)
 	stage->entry = (void *)entry;
 	stage->top = (void *)top;
 	stage->linea_fd = ortho_surface_fd(env, env_size);
+	memcpy(stage->tail, bp->p_cmdlin, sizeof(stage->tail));
 	bp->p_hitpa = (char *)top;
 	int32_t pid = 0;
 	struct {

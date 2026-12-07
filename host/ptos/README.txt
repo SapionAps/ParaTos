@@ -428,9 +428,12 @@ and D1 points to the original GEM parameter block. The adapter checks array
 ranges, including the bitmap MFDB and its writable storage, then calls the
 library using its native C ABI. A successful VDI call returns zero in D0.
 Other integer registers and CCR are preserved across the adapter. D0=200
-uses the legacy AES parameter block in D1. OrthoTOS resolves the ordinary
-aes() entry of libaes.so (libaesf.so for fastcall), which checks the arrays
-and executes the AES operation in the caller's address space. Unsupported
+uses the legacy AES parameter block in D1. The per-image handler calls
+aes_prg() in libaes.so (libaesf.so for fastcall) with the parameter block
+and that PRG's command, tail, environment and entry role. The library
+checks the arrays and executes the AES operation in the caller's address
+space. A staged PRG supplies its own startup data even when it shares its
+parent's address space. Unsupported
 selectors and calls without the corresponding graphics library return -1.
 A redirected accessory retains the ELF launch role and receives its classic
 basepage in A0. Ordinary PRGs receive the basepage at 4(SP) with A0 cleared.

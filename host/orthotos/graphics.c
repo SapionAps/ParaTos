@@ -13,12 +13,12 @@
 #include "tos_errors.h"
 
 typedef void (*vdi_entry)(VDIPB *pb);
-typedef long (*aes_entry)(AESPB *pb);
+typedef long (*aes_entry)(AESPB *pb, const AES_PRG_LAUNCH *launch);
 static aes_entry native_aes;
 static vdi_entry native_vdi;
 static int32_t (*native_gdos)(void);
 static vdi_linea_fn native_linea;
-extern const unsigned char ortho_stub[], ortho_linea_stub[], ortho_linea_entries[];
+extern const unsigned char ortho_stub[], ortho_gem_stub[], ortho_linea_stub[], ortho_linea_entries[];
 
 static void *function(void *handle, const char *name)
 {
@@ -44,14 +44,20 @@ void ortho_graphics_init(void)
 	}
 	handle = dlopen(aes_name, RTLD_NOW | RTLD_LOCAL);
 	if (handle) {
-		native_aes = (aes_entry)function(handle, "aes");
+		native_aes = (aes_entry)function(handle, "aes_prg");
 		if (!native_aes) dlclose(handle);
 	}
 }
 
-long ortho_register_gem(void)
+static ptos_trap_handler image_trap(BASEPAGE *bp, const unsigned char *entry)
 {
-	long rc = (long)Psetunimpl(2, ortho_gem_trap);
+	uintptr_t page = (uintptr_t)bp & ~(ORTHO_PAGE-1);
+	return (ptos_trap_handler)(page + ((uintptr_t)entry - (uintptr_t)ortho_stub));
+}
+
+long ortho_register_gem(BASEPAGE *bp)
+{
+	long rc = (long)Psetunimpl(2, image_trap(bp, ortho_gem_stub));
 #ifdef USER_CALLBACK_M68K_SELECTOR
 	/* A PRG runs on its TPA stack, outside the ELF launcher's tracked
 	 * stack. Give typed vectors a scoped stack so it is reclaimed after
@@ -110,7 +116,7 @@ static int valid_vdi(VDIPB *pb)
 	       (!pb->ptsout || range(pb->ptsout, 2 * sizeof(short), 0));
 }
 
-long __CDECL ortho_gem(uint32_t selector, void *block)
+long __CDECL ortho_gem(uint32_t selector, void *block, BASEPAGE *bp)
 {
 	switch ((uint16_t)selector) {
 	case 0xfffe: /* vq_gdos */
@@ -121,7 +127,7 @@ long __CDECL ortho_gem(uint32_t selector, void *block)
 		native_vdi(block);
 		return 0;
 	case 200:
-		return native_aes ? native_aes(block) : -1;
+		return native_aes ? native_aes(block, &ortho_stage(bp)->aes) : -1;
 	default:
 		return -1;
 	}
@@ -170,8 +176,6 @@ long ortho_register_linea(BASEPAGE *bp)
 	native_linea(&stage->linea, stage->linea_fd, 0xa000, &regs, ortho_linea_entries);
 	if (!stage->linea && stage->linea_fd >= 0)
 		native_linea(&stage->linea, -1, 0xa000, &regs, ortho_linea_entries);
-	uintptr_t page = (uintptr_t)bp & ~(ORTHO_PAGE-1);
-	long rc = (long)Psetunimpl(PTOS_LINE_A_FIRST,
-		(ptos_trap_handler)(page + ((uintptr_t)ortho_linea_stub - (uintptr_t)ortho_stub)));
+	long rc = (long)Psetunimpl(PTOS_LINE_A_FIRST, image_trap(bp, ortho_linea_stub));
 	return rc < 0 ? rc : 0;
 }

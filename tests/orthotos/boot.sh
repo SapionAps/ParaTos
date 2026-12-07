@@ -62,6 +62,12 @@ src=$(dirname "$0")
 "${prefix}gcc" -m68000 -Os -ffreestanding -fno-builtin -nostdlib -no-pie \
 	-include "$kernel/obj/autoconf.h" -I"$kernel/lib/pt-libc/include" -iquote "$kernel/include" -Wl,-m,m68kmintelf,-e,_start,--build-id=none \
 	"$src/staged.S" "$src/staged.c" "$src/graphics.c" $vdi_define -I"$kernel/lib/gemlib" -I"$kernel/lib/vdi/include" -o "$work/STAGED.PRG"
+set --
+if [ -n "$aes" ]; then
+	mkdir -p "$work/APPS"
+	cp "$work/STAGED.PRG" "$work/APPS/AESCHILD.PRG"
+	set -- "$work/APPS"
+fi
 "${prefix}gcc" -m68000 -c "$src/return.S" -o "$work/return.o"
 "${prefix}objcopy" -O binary -j .text "$work/return.o" "$work/RETURN.PRG"
 cat > "$work/PTOS.INI" <<'INI'
@@ -69,7 +75,7 @@ cat > "$work/PTOS.INI" <<'INI'
 magic=601a
 interpreter=/BIN/ortho.tos
 INI
-sh "$kernel/tools/mkhdisk.sh" "$work/disk.img" 33554432 "$work/BIN" "$work/GEMSYS" "$work/EMUCON.TOS" "$work/STAGED.PRG" "$work/RETURN.PRG" "$work/PTOS.INI" >/dev/null
+sh "$kernel/tools/mkhdisk.sh" "$work/disk.img" 33554432 "$work/BIN" "$work/GEMSYS" "$work/EMUCON.TOS" "$work/STAGED.PRG" "$work/RETURN.PRG" "$work/PTOS.INI" "$@" >/dev/null
 set --
 if [ -n "$vdi" ]; then set -- -device virtio-gpu-device; fi
 qemu-system-m68k "$@" -M virt -cpu m68040 -m 128 -nic none -display none -monitor none \
@@ -83,6 +89,7 @@ for i in $(seq 1 40); do
 		if [ -n "$aes" ]; then
 			grep -Fq 'OrthoTOS legacy AES and VDI interleave: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 			echo 'OrthoTOS legacy AES and VDI interleave: PASS'
+			grep -F 'OrthoTOS staged AES launch metadata: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		fi
 		if [ -n "$vdi" ]; then
 			grep -F 'OrthoTOS Line-A state, CCR and delegated pixels: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }

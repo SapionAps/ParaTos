@@ -298,9 +298,16 @@ static void full_table_search(BASEPAGE *bp)
 }
 
 void graphics_test(void);
+#ifdef ORTHO_AES_TEST
+void graphics_staged_aes(void);
+#endif
 
 void staged_test(BASEPAGE *bp)
 {
+#ifdef ORTHO_AES_TEST
+	if (bp->p_cmdlin[0] == 4 && bp->p_cmdlin[1] == 'A' && bp->p_cmdlin[2] == 'E' &&
+		bp->p_cmdlin[3] == 'S' && bp->p_cmdlin[4] == 'C') graphics_staged_aes();
+#endif
 	graphics_test();
 	legacy_calls(bp);
 	fork_search(bp);

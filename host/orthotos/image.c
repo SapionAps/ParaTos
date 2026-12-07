@@ -68,6 +68,7 @@ long ortho_image(const char *path, uint32_t flags, int initial, BASEPAGE *parent
 	uint32_t env_pages = (env_size + PAGE - 1) & ~(PAGE - 1);
 	int bound = 0;
 	if (path) {
+		if (strnlen(path, PEXECVE_PATH_MAX) == PEXECVE_PATH_MAX) return TOS_EBADARG;
 		fd = Fopen(path, 0);
 		if (fd < 0) return fd;
 		unsigned char header[PRG_HEADER_SIZE];
@@ -148,8 +149,11 @@ long ortho_image(const char *path, uint32_t flags, int initial, BASEPAGE *parent
 	bp->p_env = environment;
 	cmpt_fsetdta(bp, (_DTA *)bp->p_cmdlin);
 	memcpy(bp->p_cmdlin, tail, 128);
-	ortho_stage(bp)->environment = environment;
-	ortho_stage(bp)->manual = !path;
+	struct ortho_stage *stage = ortho_stage(bp);
+	stage->manual = !path;
+	if (path) strcpy(stage->command, path);
+	memcpy(stage->tail, tail, sizeof(stage->tail));
+	stage->aes = (AES_PRG_LAUNCH){stage->command, stage->tail, environment, env_size, 0};
 	memcpy((void *)start, ortho_stub, (uintptr_t)ortho_stub_end - (uintptr_t)ortho_stub);
 	rc = trap_1_wlll(GEMDOS_MPROT, start, PAGE, PROT_M68K_TEXTDATA);
 	if (rc < 0) goto failed;

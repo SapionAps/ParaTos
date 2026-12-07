@@ -251,6 +251,51 @@ static int legacy_shell_buffer(AESPB *pb, intptr_t *addresses)
 	return !gem(200, pb) && out[0] == 1 && matches;
 }
 
+static int equal_text(const char *a, const char *b)
+{
+	while (*a && *a == *b) { a++; b++; }
+	return *a == *b;
+}
+
+void graphics_staged_aes(void)
+{
+	static short control[5] = {10,0,1,0,0}, global[15], in[16], out[7];
+	static intptr_t addresses[2];
+	static AESPB pb = {control, global, in, out, addresses, NULL};
+	char command[128], tail[128], name[9], *env;
+	short app;
+
+	if (gem(200, &pb) || (app = out[0]) <= 0) Pterm(1);
+	control[0] = 120; control[3] = 2; /* shel_read */
+	addresses[0] = (intptr_t)command; addresses[1] = (intptr_t)tail;
+	if (gem(200, &pb) || out[0] != 1 || !equal_text(command, "C:\\APPS\\AESCHILD.PRG") ||
+		tail[0] != 4 || !equal_text(tail+1, "AESC")) Pterm(2);
+	control[0] = 125; /* shel_envrn */
+	addresses[0] = (intptr_t)&env; addresses[1] = (intptr_t)"AES_CHILD=";
+	if (gem(200, &pb) || out[0] != 1 || !env || !equal_text(env, "yes")) Pterm(3);
+	control[0] = 18; control[1] = 1; control[2] = 3; control[3] = 1; /* appl_search */
+	addresses[0] = (intptr_t)name; in[0] = 0;
+	do {
+		if (gem(200, &pb) || out[0] != 1) Pterm(4);
+		in[0] = 1;
+	} while (out[2] != app);
+	if (out[1] != 2 || !equal_text(name, "AESCHILD")) Pterm(5);
+	control[0] = 19; control[1] = 0; control[2] = 1; control[3] = 0;
+	Pterm(gem(200, &pb) || out[0] != 1 ? 6 : 0);
+}
+
+static int staged_aes_test(void)
+{
+	static const char tail[128] = "\004AESC";
+	static const char env[] = "AES_CHILD=yes\0";
+	BASEPAGE *child = (BASEPAGE *)Pexec(3, "C:\\APPS\\AESCHILD.PRG", tail, env);
+	if ((long)child <= 0) return 0;
+	long status = Pexec(4, 0, child, 0);
+	long environment = Mfree(child->p_env);
+	long image = Mfree(child);
+	return status == 0 && environment == 0 && image == 0;
+}
+
 static int legacy_aes_test(void)
 {
 	static short control[5], global[15], in[16], out[7];
@@ -266,6 +311,11 @@ static int legacy_aes_test(void)
 	if (gem(200, NULL) != -40) return 0;
 	control[0] = 10; control[2] = 1; /* appl_init */
 	if (gem(200, &pb) || (app = out[0]) <= 0 || global[2] != app) return 0;
+	control[0] = 13; control[3] = 1; /* appl_find self */
+	addresses[0] = 1;
+	if (gem(200, &pb) || out[0] != app) return 0;
+	if (!staged_aes_test()) return 0;
+	(void)Cconws("OrthoTOS staged AES launch metadata: PASS\r\n");
 	if (!legacy_shell_buffer(&pb, addresses)) return 0;
 	control[0] = 77; control[1] = control[3] = 0; control[2] = 5; /* graf_handle */
 	if (gem(200, &pb) || (workstation = out[0]) <= 0 || !out[1] || !out[2]) return 0;
@@ -296,7 +346,10 @@ static int legacy_aes_test(void)
 	callback_vdi = &vdi;
 	vcontrol[0] = 102; vcontrol[3] = 1; vin[0] = 1;
 	if (gem(200, &pb) || out[0] != 1 || callback_count != 1) return 0;
-	control[0] = 107; control[1] = 1; control[3] = 0; in[0] = 0; /* END_UPDATE */
+	control[0] = 55; control[1] = control[2] = 3; /* form_keybd */
+	in[0] = 0; in[1] = 0x1e61; in[2] = 88;
+	if (gem(200, &pb) || out[0] != 1 || out[1] != in[2] || out[2] != in[1]) return 0;
+	control[0] = 107; control[1] = control[2] = 1; control[3] = 0; in[0] = 0; /* END_UPDATE */
 	if (gem(200, &pb) || out[0] != 1) return 0;
 	control[0] = 102; in[0] = window; /* wind_close */
 	if (gem(200, &pb) || out[0] != 1) return 0;

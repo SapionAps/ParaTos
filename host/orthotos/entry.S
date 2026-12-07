@@ -45,6 +45,12 @@ ortho_linea_stub:
 	movem.l %d0-%d2/%a0-%a2,-(%sp)
 	lea (0xf00- (. - ortho_stub) - 2)(%pc),%a0
 	jmp ortho_linea_trap.l
+	.globl ortho_gem_stub
+ortho_gem_stub:
+	move.w %ccr,-(%sp)
+	movem.l %d1-%d2/%a0-%a2,-(%sp)
+	lea (0xf00- (. - ortho_stub) - 2)(%pc),%a0
+	jmp ortho_gem_trap.l
 ortho_stub_end:
 	.if (ortho_stub_end-ortho_stub)>64
 	.error "PRG trap entries overlap the per-image metadata"
@@ -60,15 +66,13 @@ ortho_trap:
 	move.l (%sp)+,%a0
 	rts
 	| Register-based TRAP #2; the synthetic return PC is already on USP.
-	.globl ortho_gem_trap
 	.type ortho_gem_trap,@function
 ortho_gem_trap:
-	move.w %ccr,-(%sp)
-	movem.l %d1-%d2/%a0-%a2,-(%sp)
+	move.l %a0,-(%sp)	| image basepage supplied by the bound stub
 	move.l %d1,-(%sp)
 	move.l %d0,-(%sp)
 	jsr ortho_gem
-	addq.l #8,%sp
+	lea 12(%sp),%sp
 	movem.l (%sp)+,%d1-%d2/%a0-%a2
 	move.w (%sp)+,%ccr
 	rts
