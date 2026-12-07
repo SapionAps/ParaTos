@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include "m68k.h"
 #include "host.h"
+#include "aes_image.h"
 #include "memory.h"
 #include "guest.h"
 #include "tasks.h"
@@ -118,6 +119,9 @@ static void select_task(task *t)
 {
 	active = t;
 	ptos_process = t->bp;
+#ifdef PARATOS_GUEST_AES
+	ptos_aes_select(ptos_process);
+#endif
 	ptos_use_super_state(&t->super, PTOS_ALLOC_START - t->super_slot * SUPER_STACK_BYTES);
 	ptos_filesystem_select(t == root ? NULL : &t->search);
 	ptos_signal_bind(&t->signals, t->pid);

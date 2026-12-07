@@ -62,6 +62,11 @@ if("#define CONF_WITH_PROCESS_FILES 1" IN_LIST PTOS_KERNEL_OPTIONS AND
 	set(PTOS_CLONED_GUESTS ON)
 endif()
 set(PTOS_FIXTURES cli semantics overlay fault interpreter filesystem fs_overlay vdi vdi_overlay)
+if(PARATOS_GUEST_AES)
+	list(APPEND PTOS_FIXTURES aes_image)
+	add_executable(ptos_aes_image_launcher ${PROJECT_SOURCE_DIR}/tests/ptos/aes_image_launcher.c)
+	ptos_executable(ptos_aes_image_launcher 0x00400000)
+endif()
 if(PTOS_CLONED_GUESTS)
 	list(APPEND PTOS_FIXTURES pclone_guest)
 	add_executable(ptos_pclone_launcher ${PROJECT_SOURCE_DIR}/tests/ptos/pclone_launcher.c)
@@ -79,6 +84,9 @@ foreach(fixture IN LISTS PTOS_FIXTURES)
 	endif()
 	if(PTOS_MINT_CALLS AND (fixture STREQUAL "semantics" OR fixture STREQUAL "pclone_guest" OR fixture STREQUAL "vdi"))
 		list(APPEND fixture_definitions -DPTOS_TEST_MINT_CALLS=1)
+	endif()
+	if(fixture STREQUAL "aes_image")
+		list(APPEND fixture_definitions "-I${PTOS_KERNEL_DIR}/lib/gemlib")
 	endif()
 	set(output ${PTOS_FIXTURES_DIR}/${fixture}.tos)
 	add_custom_command(OUTPUT ${output}
@@ -106,6 +114,17 @@ add_test(NAME ptos_kernel
 		--output ${CMAKE_CURRENT_BINARY_DIR}/kernel-test)
 set_tests_properties(ptos_kernel PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
 
+if(TARGET ptos_aes_image_launcher)
+	add_test(NAME ptos_kernel_aes_image
+		COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/ptos/run_kernel.py
+			--arch ${PTOS_TEST_ARCH} --kernel-dir ${PTOS_KERNEL_DIR} --aes-image
+			--paratos $<TARGET_FILE:paratos> --launcher $<TARGET_FILE:ptos_aes_image_launcher>
+			--native-child $<TARGET_FILE:ptos_native_child> --filesystem-native $<TARGET_FILE:ptos_fs_native>
+			--fixtures ${PTOS_FIXTURES_DIR} --qemu ${PTOS_TEST_QEMU} --ovmf ${PTOS_OVMF_DIR}
+			--qemu-data "${PTOS_QEMU_DATA_DIR}" --output ${CMAKE_CURRENT_BINARY_DIR}/kernel-aes-image-test)
+	set_tests_properties(ptos_kernel_aes_image PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+endif()
+
 if(TARGET ptos_pclone_launcher)
 	add_test(NAME ptos_kernel_pclone
 		COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/ptos/run_kernel.py
@@ -121,6 +140,7 @@ if(PTOS_VDI_LIBRARY)
 	# Exercise the optional no-client build too, using the same VDI-enabled
 	# kernel. Repeat the vector launch to check the fallback path.
 	get_target_property(PTOS_NO_VDI_SOURCES paratos SOURCES)
+	list(FILTER PTOS_NO_VDI_SOURCES EXCLUDE REGEX "(^|/)(aes_image|aes_host|aes_vdi|aes_embed|vdi_binding)\\.(c|S)$")
 	add_executable(ptos_no_vdi ${PTOS_NO_VDI_SOURCES})
 	target_include_directories(ptos_no_vdi PRIVATE ${PROJECT_SOURCE_DIR}/mushashi)
 	target_link_libraries(ptos_no_vdi PRIVATE mushashi)

@@ -3,6 +3,7 @@
 #include <string.h>
 #include "m68k.h"
 #include "host.h"
+#include "aes_image.h"
 #include "memory.h"
 #include "guest.h"
 #include "filesystem.h"
@@ -100,6 +101,9 @@ int32_t ptos_capture_process(uint32_t bp)
 
 void ptos_drop_process(uint32_t bp)
 {
+#ifdef PARATOS_GUEST_AES
+	ptos_aes_drop(bp);
+#endif
 	ptos_vdi_drop(bp);
 	ptos_files_drop(bp);
 	ptos_filesystem_drop(bp);
@@ -129,6 +133,9 @@ void ptos_process_cleanup(void)
 
 void ptos_start_cpu(uint32_t bp)
 {
+#ifdef PARATOS_GUEST_AES
+	ptos_aes_select(bp);
+#endif
 	/* A nested guest inherits the unused top of the emulated supervisor
 	 * stack. Resetting it would overwrite a parent's active Supexec frame. */
 	uint32_t supervisor = parent_depth ? m68k_get_reg(NULL, M68K_REG_ISP) : super_stack;
@@ -175,11 +182,18 @@ void ptos_terminate(uint16_t status)
 {
 	if (parents)
 	{
+#ifdef PARATOS_GUEST_AES
+		ptos_aes_drop(ptos_process);
+#endif
 		ptos_vdi_drop(ptos_process);
 		ptos_filesystem_drop(ptos_process);
 		ptos_free_owned(ptos_process);
 		parent *p = parents;
-		ptos_process = p->bp; super->depth = p->super_depth;
+		ptos_process = p->bp;
+#ifdef PARATOS_GUEST_AES
+		ptos_aes_select(ptos_process);
+#endif
+		super->depth = p->super_depth;
 		super->floor = p->super_floor;
 		m68k_set_context(p->cpu);
 		m68k_set_reg(M68K_REG_D0, status);
@@ -249,7 +263,7 @@ static const char *guest_env(uint32_t address, size_t *size)
 {
 	if (!address) address = m68k_read_memory_32(ptos_process + BP_ENV);
 	const char *s = ptos_guest_buffer(address, 2);
-	uint32_t max = PTOS_RAM_END - address;
+	uint32_t max = PTOS_GUEST_HEAP_END - address;
 	if (max > PTOS_GUEST_ENV_MAX) max = PTOS_GUEST_ENV_MAX;
 	for (uint32_t i = 0; i + 1 < max; i++)
 		if (!s[i] && !s[i + 1]) { *size = i + 2; return s; }

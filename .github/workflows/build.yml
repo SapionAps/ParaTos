@@ -89,11 +89,11 @@ jobs:
     steps:
       # Keep pTOS at the workspace root so its local setup actions resolve
       # there. The tested Paratos revision is a separate nested checkout.
-      - name: Check out pTOS with userspace VDI
+      - name: Check out pTOS with the shared AES and VDI sources
         uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: 58d063d2d4477f4e4a83161134f360d5e38dd744
+          ref: f9d906ad6b4b87ca5e9c724f05eb69beb0caac4a
           submodules: recursive
       - name: Check out the classic PRG regression disk sources (last-non-mmu)
         uses: actions/checkout@v4

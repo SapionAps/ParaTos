@@ -14,6 +14,7 @@ endif()
 set(PTOS_KERNEL_DIR "" CACHE PATH "Built pTOS checkout for the graphics ABI and optional real-kernel tests")
 set(PTOS_VDI_LIBRARY "" CACHE FILEPATH "Optional pTOS libvdi.so")
 set(PTOS_SHARED_LIBC "" CACHE FILEPATH "pTOS libc.so matching libvdi.so")
+option(PARATOS_GUEST_AES "Embed the fixed-address m68000 libaes image" OFF)
 function(ptos_executable target image_base)
 	target_compile_features(${target} PRIVATE c_std_11)
 	target_compile_options(${target} PRIVATE -Wall -Wextra -Werror)
@@ -66,6 +67,36 @@ else()
 	ptos_executable(paratos 0x41000000)
 endif()
 set_target_properties(paratos PROPERTIES OUTPUT_NAME "para" SUFFIX ".tos")
+
+if(PARATOS_GUEST_AES)
+	if(NOT PTOS_VDI_LIBRARY OR NOT EXISTS "${PTOS_KERNEL_DIR}/include/aes_prg.h")
+		message(FATAL_ERROR "The guest AES image requires the native VDI and pTOS classic AES ABI")
+	endif()
+	find_program(PARATOS_M68K_CC m68k-unknown-ptos-prgelf-gcc)
+	find_program(PARATOS_GNU_MAKE NAMES gmake make)
+	if(NOT PARATOS_M68K_CC OR NOT PARATOS_GNU_MAKE)
+		message(FATAL_ERROR "The guest AES image requires GNU Make and the pTOS m68k SDK")
+	endif()
+	enable_language(ASM)
+	set(aes_source "${PROJECT_SOURCE_DIR}/guest/aes")
+	set(aes_build "${CMAKE_CURRENT_BINARY_DIR}/guest-aes")
+	set(PARATOS_AES_IMAGE "${aes_build}/libaes.img")
+	add_custom_target(guest-aes-image
+		COMMAND "${CMAKE_COMMAND}" -E make_directory "${aes_build}"
+		COMMAND "${PARATOS_GNU_MAKE}" -C "${PTOS_KERNEL_DIR}" -f "${aes_source}/build.mk"
+			"BUILD=${aes_build}" "GUEST_CC=${PARATOS_M68K_CC}" image
+		BYPRODUCTS "${PARATOS_AES_IMAGE}"
+		VERBATIM)
+	configure_file(aes_embed.S.in aes_embed.S @ONLY)
+	set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/aes_embed.S"
+		PROPERTIES OBJECT_DEPENDS "${PARATOS_AES_IMAGE}")
+	add_dependencies(paratos guest-aes-image)
+	target_include_directories(paratos PRIVATE "${PTOS_KERNEL_DIR}/lib/aes")
+	target_sources(paratos PRIVATE aes_image.c aes_host.c aes_vdi.c
+		"${PTOS_KERNEL_DIR}/lib/aes/vdi_binding.c"
+		"${CMAKE_CURRENT_BINARY_DIR}/aes_embed.S")
+	target_compile_definitions(paratos PRIVATE PARATOS_GUEST_AES=1)
+endif()
 
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm")
 	if(BUILD_TESTING)

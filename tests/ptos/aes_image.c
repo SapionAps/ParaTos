@@ -1,0 +1,102 @@
+/* A classic 68000 client. No native libaes linkage or delegated VDI surface. */
+#include <stdint.h>
+#include <stdio.h>
+#include <mt_gem.h>
+
+static int16_t global[15], input[16], output[16];
+static void *addresses[8];
+
+static long gem(uint32_t function, void *block)
+{
+	register uint32_t selector __asm__("d0") = function;
+	register void *parameter __asm__("d1") = block;
+	__asm__ volatile ("trap #2" : "+d"(selector), "+d"(parameter) :
+		: "a0", "a1", "a2", "cc", "memory");
+	return (int32_t)selector;
+}
+
+static int aes_call(int16_t op, int16_t inputs, int16_t outputs, int16_t addr_inputs)
+{
+	int16_t control[5] = {op, inputs, outputs, addr_inputs, 0};
+	void *block[6] = {control, global, input, output, addresses, NULL};
+	long status = gem(200,block);
+	return status < 0 ? status : output[0];
+}
+
+static short vcontrol[15], vout[45], voutpoints[12];
+static short vin[11] = {1,1,1,1,1,1,1,1,1,1,2};
+static short vpoints[4];
+static VDIPB vdi_block = {vcontrol,vin,vpoints,vout,voutpoints};
+static int callback_count;
+
+static short __CDECL redraw(PARMBLK *parameters)
+{
+	if (!parameters || parameters->pb_parm != 0x1234) return 0;
+	vcontrol[0] = 114; /* vr_recfl */
+	vcontrol[1] = 2;
+	vcontrol[3] = 0;
+	vpoints[0] = parameters->pb_xc + 1;
+	vpoints[1] = parameters->pb_yc + 1;
+	vpoints[2] = vpoints[0] + 8;
+	vpoints[3] = vpoints[1] + 8;
+	if (!gem(115,&vdi_block)) callback_count++;
+	return 0;
+}
+
+static int draw(short workstation)
+{
+	static USERBLK user = {redraw,0x1234};
+	static OBJECT object = {-1,-1,-1,G_USERDEF,OF_LASTOB,0,{0},0,0,40,20};
+	vcontrol[0] = 100;
+	vcontrol[3] = 11;
+	vcontrol[6] = workstation;
+	if (gem(115,&vdi_block) || !vcontrol[6] || vcontrol[6] == workstation) return 20;
+
+	input[0] = NAME; input[1] = 24; input[2] = 32; input[3] = 160; input[4] = 96;
+	short window = aes_call(100,5,1,0); /* wind_create */
+	if (window <= 0) return 21;
+	input[0] = window;
+	if (aes_call(101,5,1,0) != 1) return 22; /* wind_open */
+	input[0] = BEG_UPDATE;
+	if (aes_call(107,1,1,0) != 1) return 23;
+	input[0] = window;
+	input[1] = WF_FIRSTXYWH;
+	if (aes_call(104,2,5,0) != 1 || output[3] <= 0 || output[4] <= 0) return 24;
+	input[0] = input[1] = 0;
+	input[2] = output[1]; input[3] = output[2]; input[4] = output[3]; input[5] = output[4];
+	object.ob_x = input[2];
+	object.ob_y = input[3];
+	object.ob_spec.userblk = &user;
+	addresses[0] = &object;
+	if (aes_call(42,6,1,1) != 1 || callback_count != 1) return 25; /* objc_draw */
+	vcontrol[0] = 105; /* v_get_pixel through the same active target */
+	vcontrol[1] = 1;
+	if (gem(115,&vdi_block) || vcontrol[4] != 2) return 26;
+	input[0] = END_UPDATE;
+	if (aes_call(107,1,1,0) != 1) return 27;
+	input[0] = window;
+	if (aes_call(102,1,1,0) != 1 || aes_call(103,1,1,0) != 1) return 28;
+	vcontrol[0] = 101;
+	vcontrol[1] = 0;
+	return gem(115,&vdi_block) ? 29 : 0;
+}
+
+int main(void)
+{
+	int application = aes_call(10, 0, 1, 0); /* appl_init */
+	if (application <= 0 || global[0] != 0x0400) {
+		printf("guest AES appl_init returned %d\n", application);
+		return 10;
+	}
+	if (aes_call(77, 0, 5, 0) <= 0 || output[1] <= 0 || output[2] <= 0)
+		return 11; /* graf_handle */
+	short workstation = output[0];
+	input[0] = 20;
+	input[1] = 0;
+	if (aes_call(24, 2, 1, 0) != 1) return 12; /* evnt_timer */
+	int status = draw(workstation);
+	if (status) return status;
+	if (aes_call(19, 0, 1, 0) != 1) return 13; /* appl_exit */
+	puts("68k AES image: PASS");
+	return 0;
+}

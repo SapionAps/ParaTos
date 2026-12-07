@@ -41,6 +41,9 @@ static int32_t shape(paratos_vdi_control *c, int *ni, int *np)
 	switch (c->code)
 	{
 	case VDI_OPEN: input = 11; *ni = 45; *np = 6; break;
+	#ifdef PARATOS_GUEST_AES
+	case 2: /* Physical workstation explicitly opened by the guest AES image. */
+#endif
 	case VDI_CLOSE: break;
 	case VDI_POLYLINE:
 		if (c->nptsin < 2 || c->nptsin > VDI_MAX_POINTS) return VDI_EINVAL;

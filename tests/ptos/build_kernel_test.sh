@@ -61,6 +61,8 @@ if sys.argv[1] == "x32":
 if sys.argv[1] != "guest":
     config.syms["CONF_WITH_ELF_SHARED"].set_value(2)
     config.syms["CONF_WITH_CDIS_SURFACES"].set_value(2)
+    config.syms["CONF_WITH_LIBAES"].set_value(2)
+    assert config.syms["CONF_WITH_CUIS"].tri_value == 2
     assert config.syms["CONF_WITH_ELF_SHARED"].tri_value == 2
     assert config.syms["CONF_WITH_CDIS_SURFACES"].tri_value == 2
 assert config.syms["CONF_WITH_XFS"].tri_value == 2
@@ -106,7 +108,7 @@ cmake -S "$top" -B "$build/native" \
     -DPTOS_M68K_CC="$(command -v "${guest_prefix}gcc")" \
     -DCMAKE_TOOLCHAIN_FILE="$top/cmake/$toolchain" -DCMAKE_BUILD_TYPE=Release \
     -DPTOS_LIBCMINI_ROOT="$pt_libc" -DPTOS_LIBCMINI_ARCHIVE="$build/pt-libc/libc.a" \
-    -DPTOS_KERNEL_DIR="$kernel" \
+    -DPTOS_KERNEL_DIR="$kernel" -DPARATOS_GUEST_AES=ON \
     -DPTOS_ELF_CRT0="$build/pt-libc/objs/elfcrt0.o" \
     -DPTOS_GUEST_LIBCMINI_DIR="$build/guest-pt-libc" \
     -DPTOS_M68K_TEST_DISK="$build/m68k-test-hd.img" \
