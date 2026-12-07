@@ -25,6 +25,7 @@ static inline struct ortho_stage *ortho_stage(BASEPAGE *bp)
 }
 long ortho_image(const char *path, uint32_t flags, int initial, BASEPAGE *parent,
 	const char tail[128], const char *env, size_t env_size, BASEPAGE **output);
+long ortho_absolute_path(const char *path, char destination[PEXECVE_PATH_MAX]);
 long ortho_set_interpreter(const char *path);
 void ortho_graphics_init(void);
 long ortho_register_gem(BASEPAGE *bp);

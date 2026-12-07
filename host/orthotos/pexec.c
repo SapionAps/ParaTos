@@ -17,7 +17,7 @@
 static char interpreter[PEXECVE_PATH_MAX];
 extern const unsigned char ortho_stub[], ortho_stub_end[];
 
-long ortho_set_interpreter(const char *path)
+long ortho_absolute_path(const char *path, char destination[PEXECVE_PATH_MAX])
 {
 	if (!path || !*path) return TOS_EINVAL;
 	int drive = Dgetdrv();
@@ -33,11 +33,16 @@ long ortho_set_interpreter(const char *path)
 		if (rc < 0) return rc;
 	}
 	char *directory = cwd + (*cwd == '/' || *cwd == '\\');
-	int n = snprintf(interpreter, sizeof(interpreter), "%c:\\%s%s%s", 'A'+drive,
+	int n = snprintf(destination, PEXECVE_PATH_MAX, "%c:\\%s%s%s", 'A'+drive,
 		directory, *directory ? "\\" : "", path);
-	if (n < 0 || (size_t)n >= sizeof(interpreter)) return TOS_EBADARG;
-	for (char *p = interpreter; *p; ++p) if (*p == '/') *p = '\\';
+	if (n < 0 || (size_t)n >= PEXECVE_PATH_MAX) return TOS_EBADARG;
+	for (char *p = destination; *p; ++p) if (*p == '/') *p = '\\';
 	return 0;
+}
+
+long ortho_set_interpreter(const char *path)
+{
+	return ortho_absolute_path(path, interpreter);
 }
 
 long ortho_register(BASEPAGE *bp)

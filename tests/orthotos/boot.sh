@@ -66,6 +66,7 @@ set --
 if [ -n "$aes" ]; then
 	mkdir -p "$work/APPS"
 	cp "$work/STAGED.PRG" "$work/APPS/AESCHILD.PRG"
+	cp "$work/STAGED.PRG" "$work/APPS/AESACC01.ACC"
 	set -- "$work/APPS"
 fi
 "${prefix}gcc" -m68000 -c "$src/return.S" -o "$work/return.o"
@@ -90,6 +91,7 @@ for i in $(seq 1 40); do
 			grep -Fq 'OrthoTOS legacy AES and VDI interleave: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 			echo 'OrthoTOS legacy AES and VDI interleave: PASS'
 			grep -F 'OrthoTOS staged AES launch metadata: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+			grep -F 'OrthoTOS redirected AES accessory startup: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		fi
 		if [ -n "$vdi" ]; then
 			grep -F 'OrthoTOS Line-A state, CCR and delegated pixels: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }

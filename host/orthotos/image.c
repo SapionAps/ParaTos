@@ -61,6 +61,7 @@ long ortho_image(const char *path, uint32_t flags, int initial, BASEPAGE *parent
 	const char tail[128], const char *env, size_t env_size, BASEPAGE **output)
 {
 	struct prg_image image = {0};
+	char command[PEXECVE_PATH_MAX];
 	int fd = -1;
 	long rc;
 	uint32_t start = 0, mapped = 0;
@@ -68,8 +69,9 @@ long ortho_image(const char *path, uint32_t flags, int initial, BASEPAGE *parent
 	uint32_t env_pages = (env_size + PAGE - 1) & ~(PAGE - 1);
 	int bound = 0;
 	if (path) {
-		if (strnlen(path, PEXECVE_PATH_MAX) == PEXECVE_PATH_MAX) return TOS_EBADARG;
-		fd = Fopen(path, 0);
+		rc = ortho_absolute_path(path, command);
+		if (rc < 0) return rc;
+		fd = Fopen(command, 0);
 		if (fd < 0) return fd;
 		unsigned char header[PRG_HEADER_SIZE];
 		rc = read_exact(fd, header, sizeof(header));
@@ -151,7 +153,7 @@ long ortho_image(const char *path, uint32_t flags, int initial, BASEPAGE *parent
 	memcpy(bp->p_cmdlin, tail, 128);
 	struct ortho_stage *stage = ortho_stage(bp);
 	stage->manual = !path;
-	if (path) strcpy(stage->command, path);
+	if (path) strcpy(stage->command, command);
 	memcpy(stage->tail, tail, sizeof(stage->tail));
 	stage->aes = (AES_PRG_LAUNCH){stage->command, stage->tail, environment, env_size, 0};
 	memcpy((void *)start, ortho_stub, (uintptr_t)ortho_stub_end - (uintptr_t)ortho_stub);

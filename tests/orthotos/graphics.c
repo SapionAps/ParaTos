@@ -11,6 +11,7 @@ static long gem(long selector, const void *pb);
 #ifdef ORTHO_VDI_TEST
 #include "cdisbind.h"
 #include "pclone.h"
+#include "pexecve.h"
 #include <mint/basepage.h>
 #include <stdio.h>
 #include <mint/mintbind.h>
@@ -230,10 +231,10 @@ static short __CDECL redraw_callback(PARMBLK *params)
 	return params->pb_currstate;
 }
 
-static int legacy_shell_buffer(AESPB *pb, intptr_t *addresses)
+static int legacy_shell_buffer(AESPB *pb, short *in, intptr_t *addresses)
 {
 	static char saved[8], marker[8] = {'A','E','S','P','B'}, result[8];
-	short *control = pb->control, *in = pb->intin, *out = pb->intout;
+	short *control = pb->control, *out = pb->intout;
 	int matches, i;
 
 	control[0] = 122; control[1] = control[2] = control[3] = 1; /* shel_get */
@@ -257,7 +258,7 @@ static int equal_text(const char *a, const char *b)
 	return *a == *b;
 }
 
-void graphics_staged_aes(void)
+void graphics_child_aes(int accessory)
 {
 	static short control[5] = {10,0,1,0,0}, global[15], in[16], out[7];
 	static intptr_t addresses[2];
@@ -268,8 +269,9 @@ void graphics_staged_aes(void)
 	if (gem(200, &pb) || (app = out[0]) <= 0) Pterm(1);
 	control[0] = 120; control[3] = 2; /* shel_read */
 	addresses[0] = (intptr_t)command; addresses[1] = (intptr_t)tail;
-	if (gem(200, &pb) || out[0] != 1 || !equal_text(command, "C:\\APPS\\AESCHILD.PRG") ||
-		tail[0] != 4 || !equal_text(tail+1, "AESC")) Pterm(2);
+	if (gem(200, &pb) || out[0] != 1 ||
+		!equal_text(command, accessory ? "C:\\APPS\\AESACC01.ACC" : "C:\\APPS\\AESCHILD.PRG") ||
+		tail[0] != 4 || !equal_text(tail+1, accessory ? "AESA" : "AESC")) Pterm(2);
 	control[0] = 125; /* shel_envrn */
 	addresses[0] = (intptr_t)&env; addresses[1] = (intptr_t)"AES_CHILD=";
 	if (gem(200, &pb) || out[0] != 1 || !env || !equal_text(env, "yes")) Pterm(3);
@@ -279,7 +281,8 @@ void graphics_staged_aes(void)
 		if (gem(200, &pb) || out[0] != 1) Pterm(4);
 		in[0] = 1;
 	} while (out[2] != app);
-	if (out[1] != 2 || !equal_text(name, "AESCHILD")) Pterm(5);
+	if (out[1] != (accessory ? APP_ACCESSORY : APP_APPLICATION) ||
+		!equal_text(name, accessory ? "AESACC01" : "AESCHILD")) Pterm(5);
 	control[0] = 19; control[1] = 0; control[2] = 1; control[3] = 0;
 	Pterm(gem(200, &pb) || out[0] != 1 ? 6 : 0);
 }
@@ -288,12 +291,34 @@ static int staged_aes_test(void)
 {
 	static const char tail[128] = "\004AESC";
 	static const char env[] = "AES_CHILD=yes\0";
-	BASEPAGE *child = (BASEPAGE *)Pexec(3, "C:\\APPS\\AESCHILD.PRG", tail, env);
+	BASEPAGE *child = (BASEPAGE *)Pexec(3, "C:APPS\\AESCHILD.PRG", tail, env);
 	if ((long)child <= 0) return 0;
-	long status = Pexec(4, 0, child, 0);
+	long status = Dsetpath("C:\\APPS") ? -1 : Pexec(4, 0, child, 0);
+	if (Dsetpath("C:\\")) status = -1;
 	long environment = Mfree(child->p_env);
 	long image = Mfree(child);
 	return status == 0 && environment == 0 && image == 0;
+}
+
+extern void diagnostic(unsigned long value);
+
+static int accessory_aes_test(void)
+{
+	static const char *const argv[] = { "", "AESA", NULL };
+	static const char *const envp[] = { "AES_CHILD=yes", NULL };
+	static const PEXECVE_LAUNCH launch = {
+		.path = (uint32_t)(uintptr_t)"C:\\APPS\\AESACC01.ACC",
+		.argv = (uint32_t)(uintptr_t)argv,
+		.envp = (uint32_t)(uintptr_t)envp,
+		.flags = PEXECVE_ACCESSORY,
+		.process_fd = -1
+	};
+	long pid = trap_1_wwlll(GEMDOS_PEXECVE, PEXECVE_START_ATTRS, &launch, sizeof(launch), 0);
+	long status = pid > 0 ? Pwaitpid(pid, PTOS_WAIT_EXIT_WORD, NULL) : pid;
+	if (status || pid <= 0) {
+		Cconws("Accessory status: "); diagnostic(pid); diagnostic(status); Cconws("\r\n");
+	}
+	return pid > 0 && status == 0;
 }
 
 static int legacy_aes_test(void)
@@ -316,7 +341,9 @@ static int legacy_aes_test(void)
 	if (gem(200, &pb) || out[0] != app) return 0;
 	if (!staged_aes_test()) return 0;
 	(void)Cconws("OrthoTOS staged AES launch metadata: PASS\r\n");
-	if (!legacy_shell_buffer(&pb, addresses)) return 0;
+	if (!accessory_aes_test()) return 0;
+	(void)Cconws("OrthoTOS redirected AES accessory startup: PASS\r\n");
+	if (!legacy_shell_buffer(&pb, in, addresses)) return 0;
 	control[0] = 77; control[1] = control[3] = 0; control[2] = 5; /* graf_handle */
 	if (gem(200, &pb) || (workstation = out[0]) <= 0 || !out[1] || !out[2]) return 0;
 	vcontrol[0] = 100; vcontrol[3] = 11; vcontrol[6] = workstation;
