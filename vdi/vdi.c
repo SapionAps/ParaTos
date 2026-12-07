@@ -18,7 +18,6 @@ _Static_assert(sizeof(paratos_vdi_fdb) == 20, "native MFDB size");
 typedef struct bitmap {
 	paratos_vdi_fdb native;
 	uint32_t descriptor, address, bytes;
-	unsigned int unit;
 	void *copy;
 } bitmap;
 
@@ -82,6 +81,13 @@ static void write_words(uint32_t address, const int16_t *words, unsigned int cou
 	for (unsigned int i = 0; i < count; i++) m68k_write_memory_16(address + i * 2, (uint16_t)words[i]);
 }
 
+static unsigned int bitmap_pixel_bytes(const paratos_vdi_fdb *form)
+{
+	if (!form->standard && (form->planes == 16 || form->planes == 32))
+		return form->planes / 8;
+	return 0;
+}
+
 static int32_t bitmap_shape(bitmap *b, uint32_t descriptor, const paratos_vdi_host *host, int writing, int update)
 {
 	if (!range(host, descriptor, 20, update)) return VDI_EIMBA;
@@ -98,10 +104,8 @@ static int32_t bitmap_shape(bitmap *b, uint32_t descriptor, const paratos_vdi_ho
 	if (f->width <= 0 || f->height <= 0 || f->stride <= 0 || f->planes <= 0 || f->planes > 32 ||
 		(f->standard != 0 && f->standard != 1) || f->reserved[0] || f->reserved[1] || f->reserved[2] ||
 		(uint32_t)f->stride * 16 < (uint32_t)f->width) return VDI_EINVAL;
-	b->unit = !f->standard && f->planes >= 16 ? (unsigned int)f->planes / 8 : 2;
-	if (b->unit != 2 && b->unit != 4) return VDI_EINVAL;
-	uint64_t stride = !f->standard && f->planes >= 16 ? (uint64_t)f->width * b->unit :
-		(uint64_t)f->stride * 2 * f->planes;
+	/* MFDB rows include padding through fd_wdwidth, even for packed pixels. */
+	uint64_t stride = (uint64_t)f->stride * 2 * f->planes;
 	uint64_t bytes = stride * f->height;
 	if (bytes > VDI_MAX_BITMAP) return VDI_EINVAL;
 	b->bytes = bytes;
@@ -114,17 +118,37 @@ static int32_t snapshot(bitmap *b)
 	b->copy = malloc(b->bytes);
 	if (!b->copy) return VDI_ENSMEM;
 	b->native.address = b->copy;
-	for (uint32_t at = 0; at < b->bytes; at += b->unit)
-		if (b->unit == 2) ((uint16_t *)b->copy)[at / 2] = m68k_read_memory_16(b->address + at);
-		else ((uint32_t *)b->copy)[at / 4] = m68k_read_memory_32(b->address + at);
+	unsigned int pixel_bytes = bitmap_pixel_bytes(&b->native);
+	if (pixel_bytes) {
+		uint8_t *pixels = b->copy;
+		for (uint32_t at = 0; at < b->bytes; at += pixel_bytes) {
+			uint32_t pixel = pixel_bytes == 2 ? m68k_read_memory_16(b->address + at) :
+				m68k_read_memory_32(b->address + at);
+			for (unsigned int i = 0; i < pixel_bytes; ++i) pixels[at + i] = pixel >> (i * 8);
+		}
+	} else {
+		for (uint32_t at = 0; at < b->bytes; at += 2)
+			((uint16_t *)b->copy)[at / 2] = m68k_read_memory_16(b->address + at);
+	}
 	return 0;
 }
 
 static void commit_bitmap(const bitmap *b)
 {
-	for (uint32_t at = 0; at < b->bytes; at += b->unit)
-		if (b->unit == 2) m68k_write_memory_16(b->address + at, ((const uint16_t *)b->copy)[at / 2]);
-		else m68k_write_memory_32(b->address + at, ((const uint32_t *)b->copy)[at / 4]);
+	/* v_trnfm can change the layout. Use the resulting format for writeback. */
+	unsigned int pixel_bytes = bitmap_pixel_bytes(&b->native);
+	if (pixel_bytes) {
+		const uint8_t *pixels = b->copy;
+		for (uint32_t at = 0; at < b->bytes; at += pixel_bytes) {
+			uint32_t pixel = 0;
+			for (unsigned int i = 0; i < pixel_bytes; ++i) pixel |= (uint32_t)pixels[at + i] << (i * 8);
+			if (pixel_bytes == 2) m68k_write_memory_16(b->address + at, pixel);
+			else m68k_write_memory_32(b->address + at, pixel);
+		}
+	} else {
+		for (uint32_t at = 0; at < b->bytes; at += 2)
+			m68k_write_memory_16(b->address + at, ((const uint16_t *)b->copy)[at / 2]);
+	}
 }
 
 int32_t paratos_vdi_marshal(uint32_t address, const paratos_vdi_host *host)

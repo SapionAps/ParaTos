@@ -66,28 +66,18 @@ int32_t ptos_vdi(uint32_t parameter_block)
 	return paratos_vdi_marshal(parameter_block, &host);
 }
 
-static void drop_workstations(uint32_t owner, int close_native)
+void ptos_vdi_drop(uint32_t owner)
 {
 	for (workstation **at = &workstations; *at; )
 	{
 		workstation *p = *at;
 		if (p->owner != owner) { at = &p->next; continue; }
-		if (close_native && p->handle > 0 && close_workstation(p->handle) < 0)
+		if (p->handle > 0 && close_workstation(p->handle) < 0)
 		{
 			p->owner = 0; at = &p->next; continue;
 		}
 		*at = p->next; free(p);
 	}
-}
-
-void ptos_vdi_drop(uint32_t owner)
-{
-	drop_workstations(owner, 1);
-}
-
-void ptos_vdi_forget(uint32_t owner)
-{
-	drop_workstations(owner, 0);
 }
 
 void ptos_vdi_cleanup(void)

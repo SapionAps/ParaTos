@@ -4,7 +4,9 @@
 #include <mt_gem.h>
 #include <string.h>
 #include "orthotos.h"
+#include "mman.h"
 #include "psetunimpl.h"
+#include "user_callback.h"
 #include "vdi_linea.h"
 
 #include "dlfcn.h"
@@ -12,6 +14,7 @@
 
 typedef void (*vdi_entry)(VDIPB *pb);
 static vdi_entry native_vdi;
+static int32_t (*native_gdos)(void);
 static vdi_linea_fn native_linea;
 extern const unsigned char ortho_stub[], ortho_linea_stub[], ortho_linea_entries[];
 
@@ -33,8 +36,32 @@ void ortho_graphics_init(void)
 	void *handle = dlopen(soname, RTLD_NOW | RTLD_LOCAL);
 	if (!handle) return;
 	native_vdi = (vdi_entry)function(handle, "vdi");
+	native_gdos = native_vdi ? (int32_t (*)(void))function(handle, "vdi_gdos") : NULL;
 	native_linea = (vdi_linea_fn)function(handle, "vdi_linea");
 	if (!native_vdi && !native_linea) dlclose(handle);
+}
+
+long ortho_register_gem(void)
+{
+	long rc = (long)Psetunimpl(2, ortho_gem_trap);
+#ifdef USER_CALLBACK_M68K_SELECTOR
+	/* A PRG runs on its TPA stack, outside the ELF launcher's tracked
+	 * stack. Give typed vectors a scoped stack so it is reclaimed after
+	 * exit even when a staged launch shares the parent's address space. */
+	USER_CALLBACK_STACK stack;
+
+	if (rc < 0 || !native_vdi) return rc < 0 ? rc : 0;
+	rc = Psigaltstack(NULL, &stack);
+	if (rc == TOS_EINVFN) return 0;
+	if (rc < 0 || !(stack.ss_flags & USER_CALLBACK_SS_DISABLE)) return rc;
+	long address = trap_1_wllllll(GEMDOS_MMAP, 0, USER_CALLBACK_MIN_STACK,
+		PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_SCOPED, -1, 0);
+	if (address <= 0) return address < 0 ? address : TOS_ENSMEM;
+	stack = (USER_CALLBACK_STACK){(uintptr_t)address, USER_CALLBACK_MIN_STACK, 0};
+	rc = Psigaltstack(&stack, NULL);
+	if (rc < 0) trap_1_wll(GEMDOS_MUNMAP, address, USER_CALLBACK_MIN_STACK);
+#endif
+	return rc < 0 ? rc : 0;
 }
 
 static int range(const void *p, uint32_t bytes, short mode)
@@ -69,6 +96,8 @@ static int valid_vdi(VDIPB *pb)
 		    !range(pb->ptsout, 12 * sizeof(short), 0)) return 0;
 		return c[0] != 100 || c[5] != 1 || valid_bitmap(pb);
 	}
+	if (c[0] == 130 && pb->intout)
+		return range(pb->intout, (c[5] == 1 ? 35 : 34) * sizeof(short), 0);
 	return (!pb->intout || range(pb->intout, sizeof(short), 0)) &&
 	       (!pb->ptsout || range(pb->ptsout, 2 * sizeof(short), 0));
 }
@@ -76,6 +105,8 @@ static int valid_vdi(VDIPB *pb)
 long __CDECL ortho_gem(uint32_t selector, void *block)
 {
 	switch ((uint16_t)selector) {
+	case 0xfffe: /* vq_gdos */
+		return native_gdos ? native_gdos() : -2;
 	case 115:
 		if (!native_vdi) return -1;
 		if (!valid_vdi(block)) return TOS_EIMBA;

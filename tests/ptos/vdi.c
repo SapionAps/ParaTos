@@ -1,5 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
+#include <mint/mintbind.h>
 #include <mint/osbind.h>
 #include <mint/basepage.h>
 #include "vdi_fixture.h"
@@ -18,19 +20,73 @@ static void raster(form *source, form *destination)
 	memcpy(&control[9], &destination, sizeof(destination));
 }
 
+static int packed_transform(short handle, short planes)
+{
+	uint16_t planar[64] = {0}, roundtrip[64] = {0};
+	union {
+		uint16_t rgb565[32];
+		uint32_t xrgb8888[32];
+	} packed = {0};
+	const uint32_t first = planes == 16 ? 0x81b2 : 0x91b2c3d4;
+	const uint32_t last = planes == 16 ? 0xca17 : 0xf185ab09;
+	form source = {planar, 3, 2, 1, 1, planes, {0}};
+	form device = {&packed, 3, 2, 1, 1, planes, {0}};
+	form destination = {roundtrip, 3, 2, 1, 0, planes, {0}};
+	for (int plane = 0; plane < planes; plane++) {
+		planar[plane * 2] = first & (UINT32_C(1) << plane) ? 0x8000 : 0;
+		planar[plane * 2 + 1] = last & (UINT32_C(1) << plane) ? 1 : 0;
+	}
+	request(110, 0, 0, handle); raster(&source, &device);
+	if (call() || source.standard != 1 || device.standard != 0) return 0;
+	for (int pixel = 0; pixel < 32; pixel++) {
+		uint32_t expected = pixel == 0 ? first : pixel == 31 ? last : 0;
+		uint32_t actual = planes == 16 ? packed.rgb565[pixel] : packed.xrgb8888[pixel];
+		if (actual != expected) return 0;
+	}
+	request(110, 0, 0, handle); raster(&device, &destination);
+	return !call() && device.standard == 0 && destination.standard == 1 &&
+		memcmp(planar, roundtrip, planes * 2 * sizeof(*planar)) == 0;
+}
+
+#if defined(PTOS_TEST_CLONED_GUESTS) && defined(PTOS_TEST_MINT_CALLS)
+static volatile short cancelled_workstation;
+
+static void open_then_suspend(void)
+{
+	cancelled_workstation = open_workstation() ? -1 : control[6];
+	/* The parent takes the emulator only after this PROCESS suspends. */
+	for (;;) Syield();
+}
+
+static int cancelled_workstations(void)
+{
+	static char tail[128];
+	/* A forgotten handle would exhaust libvdi's shared 128-slot registry. */
+	for (unsigned int cycle = 0; cycle < 128; cycle++) {
+		cancelled_workstation = 0;
+		long address = Pexec(5, 0L, tail, 0L);
+		if (address <= 0) return 0;
+		BASEPAGE *child = (BASEPAGE *)address;
+		child->p_tbase = (void *)open_then_suspend;
+		long pid = Mshrink(child, 4096);
+		if (!pid) pid = Pexec(106, 0L, child, 0L);
+		if (pid <= 0) {
+			Mfree(child->p_env);
+			Mfree(child);
+			return 0;
+		}
+		for (unsigned int turn = 0; turn < 128 && !cancelled_workstation; turn++) Syield();
+		if (Pkill((short)pid, 9) || Pwaitpid((short)pid, 0, 0L) != ((pid << 16) | (9L << 8)) ||
+			cancelled_workstation <= 0) return 0;
+	}
+	return 1;
+}
+#endif
+
 int main(void)
 {
 	const char *mode = getenv("VDI");
 	long result = open_workstation();
-	if (mode && !strcmp(mode, "kernel") && result < 0)
-	{
-		char tail[128] = {1, 'v', 0};
-		long native = Pexec(0, "C:/FSNATIVE.TOS", tail, 0);
-		const short expected[12] = {100, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0};
-		if ((unsigned short)native != (unsigned short)result || memcmp(control, expected, sizeof(control))) return 18;
-		puts("pTOS VDI kernel error propagation: PASS");
-		return 0;
-	}
 	if (mode && !strcmp(mode, "absent"))
 	{
 		if (result != -32L || control[6] != 0) return 1;
@@ -47,6 +103,15 @@ int main(void)
 	request(6, 0, 2, handle);
 	points[0] = 2; points[1] = 2; points[2] = 12; points[3] = 8;
 	if (call() || control[4] || control[2]) return 4;
+	request(17, 1, 0, handle); integers[0] = 2;
+	if (call()) return 18;
+	request(6, 0, 2, handle);
+	points[0] = 12; points[1] = 16; points[2] = 20; points[3] = 16;
+	if (call()) return 18;
+	request(105, 0, 1, handle); points[0] = 16; points[1] = 16;
+	if (call() || control[4] != 2 || results[0] != 1 || results[1] != 2) return 19;
+	points[0] = 32;
+	if (call() != -36L) return 20;
 	request(8, 3, 1, handle);
 	integers[0] = 'V'; integers[1] = 'D'; integers[2] = 'I'; points[0] = 2; points[1] = 20;
 	if (call()) return 5;
@@ -69,6 +134,18 @@ int main(void)
 	request(110, 0, 0, handle); raster(&source, &destination);
 	if (call() || destination.standard != 0 || destination_data[0] != 0x1234 ||
 		destination_data[1] != 0x9abc || destination_data[2] != 0x5678 || destination_data[3] != 0xdef0) return 8;
+	/* Two padded packed rows are transferred as big-endian guest pixels. */
+	uint32_t packed_source[32] = {0}, packed_destination[32] = {0};
+	source = (form){packed_source, 3, 2, 1, 0, 32, {0}};
+	destination = (form){packed_destination, 3, 2, 1, 0, 32, {0}};
+	packed_source[16] = 0x11223344;
+	packed_destination[17] = 0xa1b2c3d4;
+	request(109, 1, 4, handle); integers[0] = 3;
+	points[1] = points[3] = points[5] = points[7] = 1;
+	raster(&source, &destination);
+	if (call() || packed_destination[16] != 0x11223344 || packed_destination[17] != 0xa1b2c3d4) return 21;
+	if (!packed_transform(handle, 16)) return 22;
+	if (!packed_transform(handle, 32)) return 23;
 	request(17, 1, 0, handle); integers[0] = 1;
 	short *saved = block.intout;
 	block.intout = (short *)0x41000000UL;
@@ -91,6 +168,9 @@ int main(void)
 			request(17, 1, 0, handle);
 			if (call()) return 15;
 		}
+#if defined(PTOS_TEST_CLONED_GUESTS) && defined(PTOS_TEST_MINT_CALLS)
+	if (!cancelled_workstations()) return 24;
+#endif
 	request(101, 0, 0, handle);
 	if (call() || control[6]) return 16;
 	puts("pTOS VDI marshalling: PASS");

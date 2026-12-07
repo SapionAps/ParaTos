@@ -25,9 +25,16 @@ cp "$libc" "$work/GEMSYS/LIB/M68K/$(printf '%s' "$libc_name" | tr '[:lower:]' '[
 cp "$interpreter" "$work/BIN/ortho.tos"
 vdi_define=
 if [ -n "$vdi" ]; then
-	case "$soname" in libcmptf.so) name=LIBVDIF.SO ;; *) name=LIBVDI.SO ;; esac
+	case "$soname" in
+		libcmptf.so) name=LIBVDIF.SO; freetype=LIBFT2F.SO ;;
+		*) name=LIBVDI.SO; freetype=LIBFT2.SO ;;
+	esac
 	cp "$vdi" "$work/GEMSYS/LIB/M68K/$name"
-	vdi_define=-DORTHO_VDI_TEST
+	if [ -f "$kernel/obj/ldso/runtime/GEMSYS/LIB/M68K/$freetype" ]; then
+		cp "$kernel/obj/ldso/runtime/GEMSYS/LIB/M68K/$freetype" "$work/GEMSYS/LIB/M68K/$freetype"
+		vdi_define=-DORTHO_GDOS_TEST
+	fi
+	vdi_define="$vdi_define -DORTHO_VDI_TEST"
 fi
 prefix=${CROSS_COMPILE:-m68k-unknown-ptos-prgelf-}
 "${prefix}gcc" -m68000 -c "$(dirname "$0")/entry.S" -o "$work/entry.o"
@@ -63,6 +70,9 @@ for i in $(seq 1 40); do
 		if [ -n "$vdi" ]; then
 			grep -F 'OrthoTOS Line-A state, CCR and delegated pixels: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 			grep -F 'OrthoTOS legacy VDI trap and bitmap: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+			if grep -q '^#define CONF_WITH_USER_CALLBACKS 1$' "$kernel/obj/autoconf.h"; then
+				grep -F 'OrthoTOS legacy VDI timer callback: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+			fi
 		fi
 		grep -Fq 'OrthoTOS raw directory traps through libcmpt: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS raw libcmpt traps: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }

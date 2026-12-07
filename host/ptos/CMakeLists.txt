@@ -4,22 +4,47 @@ endif()
 
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
 	set(PTOS_ARCH_SOURCE x32/call.c)
-	set(PTOS_VDI_SOURCE x32/vdi.c)
+	set(PTOS_GUEST_ARCH X32)
 elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm")
 	set(PTOS_ARCH_SOURCE arm/call.c)
-	set(PTOS_VDI_SOURCE arm/vdi.c)
+	set(PTOS_GUEST_ARCH ARM)
 else()
 	message(FATAL_ERROR "Unsupported pTOS architecture: ${CMAKE_SYSTEM_PROCESSOR}")
 endif()
+set(PTOS_KERNEL_DIR "" CACHE PATH "Built pTOS checkout for the graphics ABI and optional real-kernel tests")
+set(PTOS_VDI_LIBRARY "" CACHE FILEPATH "Optional pTOS libvdi.so")
+set(PTOS_SHARED_LIBC "" CACHE FILEPATH "pTOS libc.so matching libvdi.so")
 function(ptos_executable target image_base)
 	target_compile_features(${target} PRIVATE c_std_11)
 	target_compile_options(${target} PRIVATE -Wall -Wextra -Werror)
-	target_link_libraries(${target} PRIVATE ${PTOS_LIBCMINI_ARCHIVE})
-	target_link_options(${target} PRIVATE -nostdlib -static -no-pie
-		-Wl,--build-id=none,--emit-relocs,-z,noexecstack
-		-Wl,-z,max-page-size=0x1000,-z,noseparate-code,-Ttext-segment=${image_base}
+	target_link_options(${target} PRIVATE -nostdlib -no-pie
+		-Wl,--build-id=none,-z,noexecstack,-z,max-page-size=0x1000
 		${PTOS_ELF_CRT0})
 	set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${PTOS_ELF_CRT0}")
+	if(ARGV2 STREQUAL "SHARED_VDI")
+		set(loader "${PTOS_KERNEL_DIR}/obj/ldso/ld.so")
+		set(compat "${PTOS_KERNEL_DIR}/obj/ldso/runtime/GEMSYS/LIB/${PTOS_GUEST_ARCH}/LIBCMPT.SO")
+		foreach(file "${PTOS_VDI_LIBRARY}" "${PTOS_SHARED_LIBC}" "${loader}" "${compat}" "${PTOS_KERNEL_DIR}/include/libvdi_driver.h")
+			if(NOT EXISTS "${file}")
+				message(FATAL_ERROR "Missing native pTOS graphics build input: ${file}")
+			endif()
+		endforeach()
+		get_filename_component(vdi_dir "${PTOS_VDI_LIBRARY}" DIRECTORY)
+		if(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm")
+			# GNU ld places the load/ELF headers a page below ARM's text.
+			math(EXPR image_base "${image_base} + 4096" OUTPUT_FORMAT HEXADECIMAL)
+		endif()
+		set_property(TARGET ${target} mushashi PROPERTY POSITION_INDEPENDENT_CODE ON)
+		target_compile_definitions(${target} PRIVATE PARATOS_PTOS_VDI=1)
+		target_include_directories(${target} PRIVATE "${PTOS_KERNEL_DIR}/lib/gemlib" "${PTOS_KERNEL_DIR}/lib/vdi/include")
+		target_compile_options(${target} PRIVATE "-iquote${PTOS_KERNEL_DIR}/include")
+		target_link_libraries(${target} PRIVATE "${PTOS_VDI_LIBRARY}" "${PTOS_SHARED_LIBC}" "${compat}" "${loader}")
+		target_link_options(${target} PRIVATE -Wl,--hash-style=sysv,-z,now,-rpath-link,${vdi_dir},--dynamic-linker,/GEMSYS/LIB/${PTOS_GUEST_ARCH}/LD.SO)
+	else()
+		target_link_libraries(${target} PRIVATE ${PTOS_LIBCMINI_ARCHIVE})
+		target_link_options(${target} PRIVATE -static -Wl,--emit-relocs,-z,noseparate-code)
+	endif()
+	target_link_options(${target} PRIVATE -Wl,-Ttext-segment=${image_base})
 	if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
 		target_link_options(${target} PRIVATE -Wl,-m,elf32_x86_64)
 	else()
@@ -28,8 +53,7 @@ function(ptos_executable target image_base)
 	set_target_properties(${target} PROPERTIES SUFFIX ".prg")
 endfunction()
 
-set(PTOS_VDI_LIBRARY "" CACHE FILEPATH "Optional pTOS x32 libptos-vdi.a userspace client")
-add_executable(paratos main.c native.c ${PTOS_ARCH_SOURCE} ${PTOS_VDI_SOURCE}
+add_executable(paratos main.c native.c ${PTOS_ARCH_SOURCE} vdi_native.c
 	${PROJECT_SOURCE_DIR}/guest_launch.c ${PROJECT_SOURCE_DIR}/guest_launch_options.c
 	memory.c ${PROJECT_SOURCE_DIR}/prg_image.c loader.c process.c files.c filesystem.c native_search.c vdi.c signals.c
 	${PROJECT_SOURCE_DIR}/guest_signals.c
@@ -37,19 +61,16 @@ add_executable(paratos main.c native.c ${PTOS_ARCH_SOURCE} ${PTOS_VDI_SOURCE}
 target_include_directories(paratos PRIVATE ${PROJECT_SOURCE_DIR}/mushashi)
 target_link_libraries(paratos PRIVATE mushashi)
 if(PTOS_VDI_LIBRARY)
-	if(NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64" OR NOT EXISTS "${PTOS_VDI_LIBRARY}")
-		message(FATAL_ERROR "PTOS_VDI_LIBRARY must name a built x32 libptos-vdi.a")
-	endif()
-	target_compile_definitions(paratos PRIVATE PARATOS_PTOS_VDI=1)
-	target_link_libraries(paratos PRIVATE ${PTOS_VDI_LIBRARY})
+	ptos_executable(paratos 0x41000000 SHARED_VDI)
+else()
+	ptos_executable(paratos 0x41000000)
 endif()
-ptos_executable(paratos 0x41000000)
 set_target_properties(paratos PROPERTIES OUTPUT_NAME "para" SUFFIX ".tos")
 
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm")
 	if(BUILD_TESTING)
 		enable_language(ASM)
-		add_executable(ptos_arm_abi native.c ${PTOS_ARCH_SOURCE} ${PTOS_VDI_SOURCE}
+		add_executable(ptos_arm_abi native.c ${PTOS_ARCH_SOURCE}
 			${PROJECT_SOURCE_DIR}/tests/ptos/arm_abi.c
 			${PROJECT_SOURCE_DIR}/tests/ptos/arm_abi.S)
 		target_include_directories(ptos_arm_abi PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -73,7 +94,6 @@ if(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm")
 	endif()
 endif()
 
-set(PTOS_KERNEL_DIR "" CACHE PATH "Built pTOS checkout for optional real-kernel tests")
 if(BUILD_TESTING AND PTOS_KERNEL_DIR)
 	include(${PROJECT_SOURCE_DIR}/tests/ptos/kernel.cmake)
 endif()

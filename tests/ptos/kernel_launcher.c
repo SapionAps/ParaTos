@@ -6,6 +6,9 @@
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 #include "../../host/ptos/host.h"
+#ifdef PTOS_TEST_VDI_AVAILABLE
+#include "cdisbind.h"
+#endif
 
 /* The ELF startup stack carries both live and saved launch vectors. */
 long _stksize = 128L * 1024;
@@ -15,10 +18,9 @@ static char *const cli_env[] = {"DEMO=present", "CHECKARGV0=guest display name",
 static char *const cli_classic_env[] = {"DEMO=present", "CHECKARGV0=", NULL};
 static char *const cli_relaunch_env[] = {"DEMO=relaunch", NULL};
 static char *const cli_argv_limit_env[] = {"DEMO=argv-limit", NULL};
-#if defined(__arm__)
-static char *const vdi_env[] = {"VDI=kernel", NULL};
-#elif defined(PTOS_TEST_VDI_AVAILABLE) && PTOS_TEST_VDI_AVAILABLE
-static char *const vdi_env[] = {"VDI=required", NULL};
+#ifdef PTOS_TEST_VDI_AVAILABLE
+static char surface_variable[sizeof("PTOS_VDI_SURFACE=32767")];
+static char *const vdi_env[] = {"VDI=required", surface_variable, NULL};
 #else
 static char *const vdi_env[] = {"VDI=absent", NULL};
 #endif
@@ -97,6 +99,15 @@ int main(void)
 	 * report the ignored disposition that the kernel inherited. */
 	if (Psignal(14, 1L) < 0) return 2;
 #endif
+#ifdef PTOS_TEST_VDI_AVAILABLE
+	CDIS_LAYOUT layout = {CDIS_XRGB8888_LE, 32, 32, 32 * 4};
+	long surface = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
+	if (surface < 0 || surface > INT16_MAX || Fcntl(surface, 0, F_SETFD) < 0) {
+		puts("pTOS Paratos kernel integration: FAIL (CDIS delegation)");
+		return 1;
+	}
+	snprintf(surface_variable, sizeof(surface_variable), "PTOS_VDI_SURFACE=%ld", surface);
+#endif
 	for (int round = 0; round < 2; round++)
 		for (unsigned int i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
 		{
@@ -111,6 +122,9 @@ int main(void)
 				return 1;
 			}
 		}
+#ifdef PTOS_TEST_VDI_AVAILABLE
+	if (Fclose(surface) < 0) return 1;
+#endif
 	puts("pTOS Paratos kernel integration: PASS");
 	return 0;
 }

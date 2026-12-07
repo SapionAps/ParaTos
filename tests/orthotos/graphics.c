@@ -20,6 +20,40 @@ static volatile int fault_on_exit;
 static volatile short child_workstation;
 static MFDB child_bitmap;
 
+#if CONF_WITH_USER_CALLBACKS
+#include "user_callback.h"
+
+static volatile unsigned int timer_ticks;
+static void *volatile child_callback_stack;
+
+static void timer_tick(void)
+{
+	timer_ticks++;
+}
+
+static int timer_test(VDIPB *pb)
+{
+	short *control = pb->control;
+	uintptr_t handler = (uintptr_t)timer_tick;
+	volatile unsigned long spin;
+	short previous_high, previous_low;
+
+	control[0] = 118;
+	control[3] = 0;
+	control[7] = handler >> 16;
+	control[8] = handler;
+	timer_ticks = 0;
+	if (gem(115, pb) || control[4] != 1 || pb->intout[0] <= 0 ||
+	    !(control[9] || control[10])) return 0;
+	previous_high = control[9];
+	previous_low = control[10];
+	for (spin = 0; spin < 10000000UL && timer_ticks < 2; spin++) { }
+	control[7] = previous_high;
+	control[8] = previous_low;
+	return gem(115, pb) == 0 && timer_ticks >= 2;
+}
+#endif
+
 static short open_child_bitmap(void)
 {
 	static short control[15], in[20], output[45], points[12];
@@ -77,6 +111,12 @@ static int inherited_linea_test(void)
 /* This child uses the original Line-A instructions. */
 static void aline_child(void)
 {
+#if CONF_WITH_USER_CALLBACKS
+	USER_CALLBACK_STACK stack;
+	if (Psigaltstack(NULL, &stack) || (stack.ss_flags & USER_CALLBACK_SS_DISABLE) ||
+	    Maccess((void *)(uintptr_t)stack.ss_sp, stack.ss_size, 0) != 0) Pterm(6);
+	child_callback_stack = (void *)(uintptr_t)stack.ss_sp;
+#endif
 	short *v = aline_init();
 	if (!v || v == parent_linea || v[0] != 32 || v[1] != 64) Pterm(1);
 	short **arrays = (short **)(v+2);
@@ -93,7 +133,7 @@ static void aline_child(void)
 	if (v[17] != 6) Pterm(3);
 	v[18] = 0;
 	v[12] = -1; /* device palette index 1 is red */
-	v[19] = 0; v[20] = 0; v[21] = 1; v[22] = 0;
+	v[19] = v[20] = v[21] = v[22] = 0;
 	__asm__ volatile (".word 0xa005" : : : "memory","cc");
 	v[12] = 0; v[13] = -1; /* device palette index 2 is green */
 	v[19] = 2; v[21] = 2;
@@ -102,6 +142,16 @@ static void aline_child(void)
 	v[17] = -1;
 	v[19] = 0; v[20] = 1; v[21] = 1; v[22] = 1;
 	__asm__ volatile (".word 0xa003" : : : "memory","cc");
+	/* Copy the single red pixel to its neighbour with the real CPYRASTER trap. */
+	static const MFDB screen;
+	unsigned long address = (uintptr_t)&screen;
+	arrays[0][7] = arrays[0][9] = address >> 16;
+	arrays[0][8] = arrays[0][10] = address;
+	arrays[1][0] = 3;
+	for (int i = 0; i < 8; ++i) arrays[2][i] = i == 4 || i == 6;
+	d0 = 0;
+	__asm__ volatile (".word 0xa00e" : "+d"(d0) : : "memory","cc");
+	if (d0 != 0) Pterm(5);
 	child_linea = v;
 	if (fault_on_exit) {
 		child_workstation = open_child_bitmap();
@@ -130,11 +180,20 @@ static int aline_test(void)
 	bp->p_tbase = (char *)aline_child;
 	if (Pexec(4, 0, bp, 0) != 37 || Fread(fd, sizeof(pixels), pixels) != sizeof(pixels)) return 0;
 	if (!child_linea || Maccess(child_linea, 2, 1) == 0) return 0;
+#if CONF_WITH_USER_CALLBACKS
+	if (!child_callback_stack || Maccess(child_callback_stack, USER_CALLBACK_MIN_STACK, 1) == 0)
+		return 0;
+	child_callback_stack = NULL;
+#endif
 	child_linea = NULL;
 	fault_on_exit = 1;
 	long pid = Pexec(104, 0, bp, 0);
 	if (pid <= 0 || Pwaitpid(pid, 0, NULL) < 0 ||
 	    !child_linea || Maccess(child_linea, 2, 1) == 0) return 0;
+#if CONF_WITH_USER_CALLBACKS
+	if (!child_callback_stack || Maccess(child_callback_stack, USER_CALLBACK_MIN_STACK, 1) == 0)
+		return 0;
+#endif
 	/* The VDI registry is still shared, including a workstation that the
 	 * faulting child opened. Its instance and owned bitmap must remain live. */
 	if (!child_workstation || !child_bitmap.fd_addr) return 0;
@@ -169,11 +228,18 @@ void graphics_test(void)
 	static uint8_t pixels[64];
 	static MFDB bitmap;
 	MFDB *form = &bitmap;
+#ifdef ORTHO_GDOS_TEST
+	if (gem(-2, 0) != 0x5f46534d) goto failed;
+#endif
 	if (gem(115, 0) != -40) goto failed;
 	in[0] = 1; in[8] = 1; in[9] = 2;
 	control[0] = 1; control[3] = 11;
 	if (gem(0x12340073, &pb) || !control[6] || control[4] != 45) goto failed;
 	short parent = control[6];
+#if CONF_WITH_USER_CALLBACKS
+	if (!timer_test(&pb)) goto failed;
+	(void)Cconws("OrthoTOS legacy VDI timer callback: PASS\r\n");
+#endif
 	control[0] = 100; control[5] = 1; control[3] = 20;
 	bitmap.fd_addr = pixels; bitmap.fd_w = 2; bitmap.fd_h = 1;
 	bitmap.fd_wdwidth = 1; bitmap.fd_nplanes = 32; in[11] = 1;
