@@ -7,6 +7,7 @@
 #include <mint/mintbind.h>
 #include "libaes.h"
 #include "vdipb.h"
+#include "../../tos_errors.h"
 
 static int16_t global[15], input[16], output[16];
 static void *addresses[8], *result_address;
@@ -176,6 +177,19 @@ static int fix_colour_resource(void)
 	input[0] = R_TREE;
 	input[1] = 0;
 	if (aes_call(112,2,1,0) != 1 || result_address != &r.object) return 37;
+	/* Some classic callers provide addrout but leave its count at zero. */
+	int16_t control[5] = {112,2,1,0,0};
+	void *block[6] = {control,global,input,output,addresses,&result_address};
+	result_address = NULL;
+	output[0] = 0;
+	if (gem(200,block) || output[0] != 1 || result_address != &r.object ||
+	    control[4] != 0) return 40;
+	control[4] = 2;
+	result_address = NULL;
+	if (gem(200,block) != TOS_EINVFN || result_address) return 41;
+	control[4] = 0;
+	block[5] = NULL;
+	if (gem(200,block) != TOS_EIMBA) return 42;
 	const CICONBLK *icon = r.object.ob_spec.ciconblk;
 	if (!icon || r.table[0] != (uintptr_t)icon || icon->monoblk.ib_wicon != 16 ||
 	    (uint16_t)icon->monoblk.ib_pdata[0] != 0x8000 || !icon->mainlist ||
