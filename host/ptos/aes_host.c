@@ -514,6 +514,10 @@ static int32_t guest_gemdos(unsigned op, const uint64_t a[6])
 	case GEMDOS_OP_FCREATE:
 		path = path_at(a[0]);
 		return path ? ptos_file_open(op,path,(uint16_t)a[1]) : PTOS_EIMBA;
+	case GEMDOS_OP_FATTRIB:
+	case GEMDOS_OP_FDELETE:
+		path = path_at(a[0]);
+		return path ? ptos_call(op,(uintptr_t)path,(uint16_t)a[1],(uint16_t)a[2],0) : PTOS_EIMBA;
 	case GEMDOS_OP_FCLOSE: return ptos_file_close((int16_t)a[0]);
 	case GEMDOS_OP_FSEEK:
 		fd = ptos_file_handle((int16_t)a[1]);

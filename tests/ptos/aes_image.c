@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <stddef.h>
 #include <mint/osbind.h>
+#include <mint/mintbind.h>
 #include <mt_gem.h>
 
 static int16_t global[15], input[16], output[16];
@@ -171,6 +172,16 @@ int main(void)
 	if (Pexec(6,NULL,(void *)child,NULL)) return 16;
 	addresses[0] = (void *)1;
 	if (aes_call(13,0,1,1) != application) return 17;
+	static char command[] = "C:\\AES.TOS";
+	static SHELW launch = {.newcmd = command, .env = environment};
+	addresses[0] = &launch;
+	addresses[1] = command_tail;
+	input[0] = SWM_LAUNCHNOW | SW_ENVIRON;
+	input[1] = GEMAPP;
+	input[2] = SHW_IMMED;
+	int pid = aes_call(121,3,1,2); /* shel_write */
+	if (pid <= 0) { printf("shel_write returned %d\n",pid); return 18; }
+	if (Pwaitpid(pid,0,0L) != ((long)pid << 16)) return 19;
 	if (aes_call(19, 0, 1, 0) != 1) return 13; /* appl_exit */
 	puts("68k AES image: PASS");
 	return 0;

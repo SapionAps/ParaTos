@@ -130,7 +130,8 @@ Run the classic AES boot fixture against a configured native build with:
 
 The test covers the guest allocation ceiling, RSC and TEDINFO relocation,
 an embedded USERDEF callback with nested AES and VDI traps, timers,
-workstation drawing, and a staged child with a separate endpoint.
+workstation drawing, a staged child with a separate endpoint, and a native
+Pexecve launch initiated by shel_write with a classic environment.
 Headless and POSIX builds can omit the image.
 
 Guest memory and privileges
