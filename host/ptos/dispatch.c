@@ -300,7 +300,11 @@ void dispatch_gemdos_trap(void)
 	}
 	case GEMDOS_OP_FATTRIB: r = ptos_call(fn, path(lng(sp, 2), p1), word(sp, 6), word(sp, 8), 0); break;
 	case GEMDOS_OP_MXALLOC: { /* No TT-RAM in this initial guest layout. */
-		uint16_t mode = word(sp, 6);
+		uint16_t mode = word(sp, 6) & ~MXALLOC_RESERVED;
+		/* Treat the global selector as the default in this guest arena.
+		 * Compare the whole protection field to keep other selectors distinct. */
+		if ((mode & MXALLOC_PROTECTION_MASK) == MXALLOC_GLOBAL)
+			mode &= ~MXALLOC_PROTECTION_MASK;
 		r = mode > 3 ? PTOS_EINVAL : mode == 1 ? PTOS_ENSMEM : ptos_alloc((int32_t)lng(sp, 2));
 		break;
 	}

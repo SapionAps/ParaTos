@@ -101,8 +101,13 @@ Set PARATOS_GUEST_AES=ON with the pTOS shared VDI build options
 (PTOS_KERNEL_DIR, PTOS_VDI_LIBRARY and PTOS_SHARED_LIBC). Build the
 matching ARM or x32 kernel with CONF_WITH_LIBAES and CONF_WITH_CDIS_SURFACES.
 Use the pTOS m68k SDK on PATH, or set PARATOS_M68K_CC to its compiler.
-The ParaTOS CI uses pTOS f9d906ad6b4b87ca5e9c724f05eb69beb0caac4a.
+The ParaTOS native CI pins the tested pTOS revision in the build workflow.
 Enable the binfmt rule above to start an ordinary 601A GEM PRG from pTOS.
+
+Guest Mxalloc() accepts the MiNT global selector and ignores reserved bit
+3. The allocation belongs to the guest arena and is accessible to tasks
+sharing that arena. Preferred TT-RAM requests fall back to ordinary guest
+RAM.
 
 The build makes host/ptos/guest-aes/libaes.img in the CMake build directory.
 ParaTOS embeds it in para.tos, so all runtime files follow the ordinary

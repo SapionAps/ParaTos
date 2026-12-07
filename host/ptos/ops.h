@@ -158,3 +158,9 @@ enum ptos_sysconf_query {
 	SYSCONF_QUERY_AVPHYS_PAGES = 7,
 	SYSCONF_QUERY_PHYS_PAGES = 10
 };
+
+enum ptos_mxalloc_mode {
+	MXALLOC_RESERVED = 0x08,
+	MXALLOC_GLOBAL = 0x20,
+	MXALLOC_PROTECTION_MASK = 0xf0
+};
