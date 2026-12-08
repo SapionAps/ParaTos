@@ -100,7 +100,9 @@ Classic GEM applications
 Set PARATOS_GUEST_AES=ON with the pTOS shared VDI build options
 (PTOS_KERNEL_DIR, PTOS_VDI_LIBRARY and PTOS_SHARED_LIBC). Build the
 matching ARM or x32 kernel with CONF_WITH_LIBAES and CONF_WITH_CDIS_SURFACES.
-Use the pTOS m68k SDK on PATH, or set PARATOS_M68K_CC to its compiler.
+Use the pTOS m68k SDK or m68k-atari-mintelf-gcc on PATH, or set
+PARATOS_M68K_CC explicitly. Use a fresh build directory when switching
+guest compilers.
 The ParaTOS native CI pins the tested pTOS revision in the build workflow.
 Enable the binfmt rule above to start an ordinary 601A GEM PRG from pTOS.
 
@@ -350,7 +352,12 @@ launches per architecture:
 
 Install the native/CMake/Python tools, kconfiglib, a m68k-atari-mintelf
 toolchain, mtools, dosfstools and QEMU. ARM also needs arm-none-eabi-gcc;
-x32 needs an x32-capable GCC and OVMF. Use a pTOS checkout with its submodules.
+x32 needs an x32-capable GCC and OVMF. Use a pTOS checkout with its submodules
+and install its native SDK for the kernel, native pt/libc and shared runtime.
+Set PTOS_GUEST_SOURCE to a separate pTOS last-non-mmu checkout with its
+submodules to build the classic Atari PRG disk. The script uses the same
+m68k compiler for the PRG fixtures and the AES image. Set PTOS_USE_SDK=1
+to select the SDK compilers for ParaTOS and the guest fixtures too.
 From the Paratos checkout:
 
   sh tests/ptos/build_kernel_test.sh arm /absolute/path/to/pTOS

@@ -22,6 +22,7 @@ case $arch in
         config=virt-arm-aspace
         libc_config=ptos_arm_defconfig
         prefix=arm-none-eabi-
+        kernel_prefix=arm-unknown-ptos-elf-
         native_flags="-march=armv6k -marm -mfpu=vfp -mfloat-abi=hard"
         toolchain=ptos-arm.cmake
         ;;
@@ -29,6 +30,7 @@ case $arch in
         config=pc-x86_64
         libc_config=ptos_x86_64_defconfig
         prefix=
+        kernel_prefix=x86_64-unknown-ptos-elfx32-
         native_flags="-march=x86-64 -fcf-protection=none"
         toolchain=ptos-x32.cmake
         ;;
@@ -37,16 +39,17 @@ esac
 guest_prefix=m68k-atari-mintelf-
 if [ "${PTOS_USE_SDK:-0}" = 1 ]; then
     guest_prefix=m68k-unknown-ptos-prgelf-
-    case $arch in
-        arm) prefix=arm-unknown-ptos-elf- ;;
-        x32) prefix=x86_64-unknown-ptos-elfx32- ;;
-    esac
+    prefix=$kernel_prefix
 fi
+guest_cc=$(command -v "${guest_prefix}gcc") || {
+    echo "Cannot find ${guest_prefix}gcc for the guest fixtures and AES image" >&2
+    exit 1
+}
 native_flags="$native_flags -fno-pie -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables"
 
 configure_xfs() (
  cd "$2"
- CONFIG_= python3 - "$1" <<'PY'
+ CONFIG_= python3 - "$1" "${PTOS_USE_SDK:-0}" <<'PY'
 import sys
 
 import kconfiglib
@@ -55,6 +58,8 @@ config = kconfiglib.Kconfig()
 config.load_config()
 if sys.argv[1] == "guest":
     config.syms["CONF_WITH_XFS"].set_value(2)
+    if sys.argv[2] != "1":
+        config.syms["BUILD_TOOLCHAIN_MINTELF"].set_value(2)
 if sys.argv[1] == "x32":
     config.syms["CONF_WITH_MMAP"].set_value(2)
     config.syms["CONF_WITH_X86_64_MEMTEST"].set_value(0)
@@ -91,21 +96,22 @@ cp "$guest_source/test-hd.img" "$build/m68k-test-hd.img"
 
 # The two archives have separate build directories but share pt/libc's
 # source configuration. Restore it even for an incremental kernel build.
-make -C "$pt_libc" BUILDDIR="$build/pt-libc" CROSSPREFIX="$prefix" "$libc_config"
+make -C "$pt_libc" BUILDDIR="$build/pt-libc" CROSSPREFIX="$kernel_prefix" "$libc_config"
 make -C "$kernel" "${config}_defconfig"
 configure_xfs "$arch" "$kernel"
-make -C "$kernel" CROSS_COMPILE="$prefix" -j4
+# The kernel's shared runtime uses its SDK regardless of the emulator compiler.
+make -C "$kernel" CROSS_COMPILE="$kernel_prefix" -j4
 vdi_library=$kernel/obj/libvdi/libvdi.so
 runtime=$kernel/obj/ldso/runtime/GEMSYS/LIB/$(printf '%s' "$arch" | tr '[:lower:]' '[:upper:]')
 
 if [ -d "$build/pt-libc/objs" ]; then
-    make -C "$pt_libc" BUILDDIR="$build/pt-libc" CROSSPREFIX="$prefix" clean
+    make -C "$pt_libc" BUILDDIR="$build/pt-libc" CROSSPREFIX="$kernel_prefix" clean
 fi
-make -C "$pt_libc" BUILDDIR="$build/pt-libc" CROSSPREFIX="$prefix" \
+make -C "$pt_libc" BUILDDIR="$build/pt-libc" CROSSPREFIX="$kernel_prefix" \
     ARCH_CFLAGS="$native_flags" -j4 dirs libs startups
 cmake -S "$top" -B "$build/native" \
     -DCMAKE_C_COMPILER="${prefix}gcc" -DCMAKE_ASM_COMPILER="${prefix}gcc" \
-    -DPTOS_M68K_CC="$(command -v "${guest_prefix}gcc")" \
+    -DPTOS_M68K_CC="$guest_cc" -DPARATOS_M68K_CC="$guest_cc" \
     -DCMAKE_TOOLCHAIN_FILE="$top/cmake/$toolchain" -DCMAKE_BUILD_TYPE=Release \
     -DPTOS_LIBCMINI_ROOT="$pt_libc" -DPTOS_LIBCMINI_ARCHIVE="$build/pt-libc/libc.a" \
     -DPTOS_KERNEL_DIR="$kernel" -DPARATOS_GUEST_AES=ON \
