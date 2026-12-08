@@ -82,6 +82,11 @@ static int32_t shape(paratos_vdi_control *c, int *ni, int *np)
 	case VDI_TRANSPARENT: input = 3; points = 4; break;
 	case VDI_LINE_PATTERN: input = 1; break;
 	case VDI_RECTANGLE: points = 2; break;
+	case VDI_TEXT_EXTENT:
+		if (c->nintin > VDI_MAX_INTEGERS) return VDI_EINVAL;
+		input = c->nintin; *np = 4; break;
+	case VDI_TEXT_WIDTH: input = 1; *ni = 1; *np = 3; break;
+	case VDI_FONT_INFO: *ni = 2; *np = 5; break;
 	case VDI_CLIP: input = 1; points = 2; break;
 	/* Font chains and 68k callback addresses cannot be native pointers. */
 	default: return VDI_ENOSYS;

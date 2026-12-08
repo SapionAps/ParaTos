@@ -74,6 +74,15 @@ int32_t ptos_native_vdi(paratos_vdi_pb *block)
 	case VDI_TEXT:
 		assert(c->nintin == 3 && block->intin[0] == 'A' && block->intin[1] == 0x1234);
 		assert(block->intin[2] == 0x00ff && block->ptsin[0] == -123); break;
+	case VDI_TEXT_EXTENT:
+		assert(c->nintin == 1 && c->nptsin == 0 && block->intin[0] == 'A');
+		block->ptsout[7] = 15; c->nptsout = 4; break;
+	case VDI_TEXT_WIDTH:
+		assert(c->nintin == 1 && c->nptsin == 0 && block->intin[0] == 'A');
+		block->intout[0] = 'A'; block->ptsout[0] = 8; c->nintout = 1; c->nptsout = 3; break;
+	case VDI_FONT_INFO:
+		assert(!c->nintin && !c->nptsin);
+		block->intout[1] = 255; block->ptsout[9] = 12; c->nintout = 2; c->nptsout = 5; break;
 	case VDI_GDP:
 		assert(c->nptsin == 2);
 		if (c->subcode == VDI_GDP_JUSTIFIED) {
@@ -212,6 +221,16 @@ void test_vdi(void)
 	m68k_write_memory_16(INPUT, 'A'); m68k_write_memory_16(INPUT + 2, 0x1234);
 	m68k_write_memory_16(INPUT + 4, 0xff); m68k_write_memory_16(POINTS, -123);
 	assert(invoke() == 0);
+	request(VDI_TEXT_EXTENT, 1, 0, handle); m68k_write_memory_16(INPUT, 'A');
+	assert(invoke() == 0 && m68k_read_memory_16(CONTROL + 4) == 4);
+	assert(m68k_read_memory_16(OUTPOINTS + 14) == 15 && m68k_read_memory_16(OUTPOINTS + 16) == 0xb8b8);
+	request(VDI_TEXT_WIDTH, 1, 0, handle); m68k_write_memory_16(INPUT, 'A');
+	assert(invoke() == 0 && m68k_read_memory_16(CONTROL + 4) == 3);
+	assert(m68k_read_memory_16(OUTPUT) == 'A' && m68k_read_memory_16(OUTPOINTS) == 8);
+	request(VDI_FONT_INFO, 0, 0, handle);
+	assert(invoke() == 0 && m68k_read_memory_16(CONTROL + 4) == 5);
+	assert(m68k_read_memory_16(OUTPUT + 2) == 255 && m68k_read_memory_16(OUTPUT + 4) == 0xa7a7);
+	assert(m68k_read_memory_16(OUTPOINTS + 18) == 12 && m68k_read_memory_16(OUTPOINTS + 20) == 0xb8b8);
 	const int32_t errors[] = {-36, PTOS_ENOSYS, (int32_t)0x89abcdef, PTOS_EIHNDL};
 	for (unsigned int i = 0; i < sizeof(errors) / sizeof(errors[0]); i++)
 	{
@@ -227,6 +246,7 @@ void test_vdi(void)
 	unsigned int before = calls;
 	request(6, 0, 257, handle); assert(invoke() == PTOS_EINVAL);
 	request(8, 257, 1, handle); assert(invoke() == PTOS_EINVAL);
+	request(VDI_TEXT_EXTENT, 257, 0, handle); assert(invoke() == PTOS_EINVAL);
 	request(17, 0xffff, 0, handle); assert(invoke() == PTOS_EINVAL);
 	request(11, 0, 2, handle); m68k_write_memory_16(CONTROL + 10, 2);
 	assert(invoke() == PTOS_ENOSYS);
