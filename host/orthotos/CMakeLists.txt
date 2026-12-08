@@ -24,6 +24,7 @@ foreach(file "${PTOS_LDSO}" "${CMPT_LIBRARY}" "${PTOS_KERNEL_DIR}/include/mman.h
 	endif()
 endforeach()
 add_executable(orthotos graphics.c main.c image.c pexec.c gemdos.c entry.S ${PROJECT_SOURCE_DIR}/prg_image.c
+	${PROJECT_SOURCE_DIR}/keytbl.c
 	${PROJECT_SOURCE_DIR}/guest_launch.c ${PROJECT_SOURCE_DIR}/guest_launch_options.c "${ortho_libdir}/objs/elfcrt0.o")
 target_compile_features(orthotos PRIVATE c_std_11)
 target_include_directories(orthotos PRIVATE "${PTOS_KERNEL_DIR}/lib/ldso" "${PROJECT_SOURCE_DIR}"

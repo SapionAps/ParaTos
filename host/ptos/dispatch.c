@@ -12,6 +12,7 @@
 #include "vdi.h"
 #include "tasks.h"
 #include "signals.h"
+#include "../../keytbl.h"
 
 static uint32_t word(uint32_t sp, unsigned int offset) { return m68k_read_memory_16(sp + offset); }
 static uint32_t lng(uint32_t sp, unsigned int offset) { return m68k_read_memory_32(sp + offset); }
@@ -352,7 +353,13 @@ void dispatch_xbios_trap(void)
 {
 	if (ptos_super_return()) return;
 	uint32_t sp = m68k_get_reg(NULL, M68K_REG_SP);
-	if (word(sp, 0) == XBIOS_OP_SUPEXEC)
+	uint16_t fn = word(sp, 0);
+	if (fn == TOS_XBIOS_KEYTBL)
+	{
+		m68k_set_reg(M68K_REG_D0, guest_keytbl());
+		return;
+	}
+	if (fn == XBIOS_OP_SUPEXEC)
 	{
 		int32_t r = ptos_supexec(lng(sp, 2));
 		if (r < 0) m68k_set_reg(M68K_REG_D0, r);

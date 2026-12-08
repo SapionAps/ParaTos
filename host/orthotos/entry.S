@@ -1,3 +1,5 @@
+#include "keytbl.h"
+
 	.text
 	.even
 	.globl orthotos_enter
@@ -77,6 +79,20 @@ ortho_gem_trap:
 	move.w (%sp)+,%ccr
 	rts
 	.size ortho_gem_trap,.-ortho_gem_trap
+	| TRAP #14 miss. USP contains the synthetic return PC and then the opcode.
+	.globl ortho_xbios_trap
+	.type ortho_xbios_trap,@function
+ortho_xbios_trap:
+	move.w %ccr,-(%sp)
+	moveq #0,%d0
+	move.w 6(%sp),%d0
+	cmpi.w #TOS_XBIOS_KEYTBL,%d0
+	bne.s .Lxbios_return	| Keep the ordinary XBIOS miss result.
+	move.l #tos_default_keytbl,%d0
+.Lxbios_return:
+	move.w (%sp)+,%ccr
+	rts
+	.size ortho_xbios_trap,.-ortho_xbios_trap
 	| Registers on entry are the original PRG registers. Decode the word
 	| preceding the continuation installed by the generic A-line vector.
 ortho_linea_trap:

@@ -3,6 +3,7 @@
 
 #include "common.h"
 #include "gemdos.h"
+#include "../keytbl.h"
 
 void dispatch_line_f(void)
 {
@@ -85,6 +86,9 @@ void dispatch_xbios_trap(void)
 		case 4: // getrez
 		retval = 3; // ST Mono
 		break;
+		case TOS_XBIOS_KEYTBL:
+		m68k_set_reg(M68K_REG_D0, guest_keytbl());
+		return;
 		case 17: // random
 		retval = rand() & 0x00ffffff;
 		break;
