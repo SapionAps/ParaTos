@@ -127,7 +127,10 @@ by guest basepage when it switches tasks, and frees transient VDI and
 CUIS resources when a guest leaves. Nested staged launches running as
 separate native PROCESSes receive independent CUIS endpoints. A legacy
 in-place overlay shares the native PROCESS and cannot open a second
-GUI endpoint while the parent's default endpoint is active.
+GUI endpoint while the parent's default endpoint is active. Private CDIS
+backing descriptors are closed on fork and exec. CUIS converts marked AES
+messages to big-endian words when queuing them for a classic endpoint.
+Application byte streams retain their contents across short reads.
 
 Run the classic AES boot fixture against a configured native build with:
 
@@ -135,8 +138,9 @@ Run the classic AES boot fixture against a configured native build with:
 
 The test covers the guest allocation ceiling, RSC and TEDINFO relocation,
 an embedded USERDEF callback with nested AES and VDI traps, timers,
-workstation drawing, a staged child with a separate endpoint, and a native
-Pexecve launch initiated by shel_write with a classic environment.
+workstation drawing, partial appl_read, shell and window settings storage,
+a staged child with a separate endpoint, and a native Pexecve launch
+initiated by shel_write with a classic environment.
 Headless and POSIX builds can omit the image.
 
 Guest memory and privileges

@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stddef.h>
+#include <string.h>
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 #include "libaes.h"
@@ -198,6 +199,43 @@ static int fix_colour_resource(void)
 	return aes_call(111,0,1,0) == 1 ? 0 : 39;
 }
 
+static int check_stream_and_storage(short application)
+{
+	static const char payload[] = "abcdefghijklmnop";
+	char buffer[sizeof(payload)] = {0};
+
+	input[0] = application;
+	input[1] = sizeof(payload)-1;
+	addresses[0] = (void *)payload;
+	if (aes_call(12,2,1,1) != 1) return 43; /* appl_write */
+	input[1] = 7;
+	addresses[0] = buffer;
+	if (aes_call(11,2,1,1) != 1) return 44; /* appl_read */
+	input[1] = 9;
+	addresses[0] = buffer+7;
+	if (aes_call(11,2,1,1) != 1 || strcmp(buffer,payload)) return 45;
+
+	input[0] = sizeof(payload);
+	addresses[0] = (void *)payload;
+	if (aes_call(123,1,1,1) != 1) return 46; /* shel_put */
+	addresses[0] = buffer;
+	memset(buffer,0,sizeof(buffer));
+	if (aes_call(122,1,1,1) != 1 || strcmp(buffer,payload)) return 47;
+
+	input[0] = 0;
+	input[1] = WF_DCOLOR;
+	input[2] = W_NAME;
+	input[3] = 0x1180;
+	input[4] = -1;
+	input[5] = 0;
+	if (aes_call(105,6,1,0) != 1) return 48; /* wind_set persists the colours. */
+	long fd = Fopen("C:\\AESET1.DAT",0);
+	if (fd < 0) fd = Fopen("C:\\AESET0.DAT",0);
+	if (fd < 0) return 49;
+	long count = Fread(fd,4,buffer);
+	return Fclose(fd) || count != 4 || memcmp(buffer,"AES1",4) ? 50 : 0;
+}
+
 int main(void)
 {
 	long available = (long)Malloc(-1);
@@ -224,6 +262,8 @@ int main(void)
 	int status = load_resource();
 	if (status) return status;
 	status = fix_colour_resource();
+	if (status) return status;
+	status = check_stream_and_storage(application);
 	if (status) return status;
 	status = draw(workstation);
 	if (status) return status;

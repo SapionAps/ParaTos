@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <stdlib.h>
 #include "aes_host.h"
 #include "aes_image.h"
@@ -144,6 +145,13 @@ static int32_t create_surface(unsigned format, const uint64_t a[6])
 	if (!r) return PTOS_ENSMEM;
 	int32_t result = aes_vdi_surface_create(a[0],a[1],format,&r->fd,&r->surface);
 	if (result < 0) {
+		forget_resource(r);
+		return result;
+	}
+	result = ptos_call(0x104,r->fd,FD_CLOEXEC | FD_CLOFORK,F_SETFD,0);
+	if (result < 0) {
+		vdi_surface_unmap(r->surface);
+		aes_vdi_surface_close(r->fd);
 		forget_resource(r);
 		return result;
 	}

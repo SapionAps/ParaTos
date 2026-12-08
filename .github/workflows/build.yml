@@ -93,7 +93,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: b58ee3fe6d333395962a038c317eb0e6b4a59136
+          ref: 63c257562ee0a8fae328b5367a65c4896905092a
           submodules: recursive
       - name: Check out the classic PRG regression disk sources (last-non-mmu)
         uses: actions/checkout@v4

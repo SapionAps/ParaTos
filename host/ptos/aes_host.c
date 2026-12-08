@@ -11,6 +11,7 @@
 #include "cuisbind.h"
 #include "cuis_poll.h"
 #include "cuis_process_receipt.h"
+#include "directory.h"
 #include "fpoll_abi.h"
 #include "mform.h"
 #include "process_identity.h"
@@ -149,7 +150,7 @@ static int32_t start_endpoint(uintptr_t metadata)
 		if (p->pid == pid) return TOS_EACCDN;
 	aes_endpoint *endpoint = malloc(sizeof(*endpoint));
 	if (!endpoint) return PTOS_ENSMEM;
-	int32_t session = cuis_native_call(CUIS_SESSION_START,0,metadata,0,0,0,0);
+	int32_t session = cuis_native_call(CUIS_SESSION_START,CUIS_SESSION_BE_WORDS,metadata,0,0,0,0);
 	if (session < 0) {
 		free(endpoint);
 		return session;
@@ -187,10 +188,10 @@ static int32_t guest_receipt(aes_endpoint *endpoint, const uint64_t a[6])
 	}
 	if (op == CUIS_RECEIPT_PUBLISH_COMPLETION) {
 		uint16_t message[8];
-		if (a[5] != sizeof(message) || !read_fields(a[2],&receipt,fields) ||
+		if (a[5] != (CUIS_STREAM_WORDS | sizeof(message)) || !read_fields(a[2],&receipt,fields) ||
 			!read_fields(a[4],message,"wwwwwwww")) return PTOS_EIMBA;
 		return cuis_native_call(CUIS_STREAM_RECEIPT,a[0],op,(uintptr_t)&receipt,a[3],
-		                         (uintptr_t)message,sizeof(message));
+		                         (uintptr_t)message,a[5]);
 	}
 	return PTOS_ENOSYS;
 }
@@ -313,13 +314,13 @@ static int32_t guest_cuis(unsigned op, uint64_t a[6])
 	case CUIS_STREAM_WRITE: {
 		unsigned index = op == CUIS_NOTICE_PUBLISH ? 4 : 1;
 		unsigned count = op == CUIS_NOTICE_PUBLISH ? 5 : 2;
-		if (a[count] > CUIS_STREAM_MAX || (a[count] && !ptos_aes_span(a[index],a[count],0)))
+		uint64_t bytes = a[count] & ~(uint64_t)CUIS_STREAM_WORDS;
+		if (bytes > CUIS_STREAM_MAX || (bytes && !ptos_aes_span(a[index],bytes,0)))
 			return PTOS_EIMBA;
-		/* AES sends 16-byte messages on native queues. Other appl_write
-		 * payloads retain their original byte sequence. */
 		uint16_t message[8];
-		if (a[count] == sizeof(message)) {
-			read_fields(a[index],message,"wwwwwwww");
+		if (a[count] & CUIS_STREAM_WORDS) {
+			if (bytes != sizeof(message)) return PTOS_EINVAL;
+			if (!read_fields(a[index],message,"wwwwwwww")) return PTOS_EIMBA;
 			a[index] = (uintptr_t)message;
 		}
 		return native_cuis(op,a);
@@ -405,20 +406,14 @@ static int32_t guest_fcntl(const uint64_t a[6])
 	case CUIS_FD_STREAM: {
 		CUIS_STREAM_REQUEST request;
 		CUIS_STREAM_STATE state;
-		uint16_t message[8];
 		if (!read_fields(address,&request,"qqqllll") ||
 			(request.length > CUIS_STREAM_MAX) ||
 			(request.length && !ptos_aes_span(request.buffer,request.length,1)) ||
 			!ptos_aes_span(request.output,sizeof(state),1)) return PTOS_EIMBA;
-		uint64_t output = request.output, buffer = request.buffer;
+		uint64_t output = request.output;
 		request.output = (uintptr_t)&state;
-		if (request.length == sizeof(message)) request.buffer = (uintptr_t)message;
 		int32_t r = ptos_call(0x104,fd,(uintptr_t)&request,code,0);
-		if (r >= 0) {
-			write_fields(output,&state,"qllllll");
-			if (r == sizeof(message) && request.length == sizeof(message))
-				write_fields(buffer,message,"wwwwwwww");
-		}
+		if (r >= 0) write_fields(output,&state,"qllllll");
 		return r;
 	}
 	default: return PTOS_ENOSYS;
@@ -504,6 +499,21 @@ static int32_t guest_gemdos(unsigned op, const uint64_t a[6])
 	void *buffer;
 	int32_t fd;
 	switch (op) {
+	case GEMDOS_DCNTL: {
+		GEMDOS_FS_INFORMATION info;
+		if (a[0] != GEMDOS_FS_INFO) return PTOS_ENOSYS;
+		path = path_at(a[1]);
+		buffer = ptos_aes_span(a[2],sizeof(info),1);
+		if (!path || !buffer) return PTOS_EIMBA;
+		int32_t r = ptos_call(op,GEMDOS_FS_INFO,(uintptr_t)path,(uintptr_t)&info,0);
+		if (!r) {
+			memcpy(buffer,info.name,sizeof(info.name));
+			write_fields(a[2]+offsetof(GEMDOS_FS_INFORMATION,version),&info.version,"ll");
+			memcpy((uint8_t *)buffer+offsetof(GEMDOS_FS_INFORMATION,type_name),
+			       info.type_name,sizeof(info.type_name));
+		}
+		return r;
+	}
 	case GEMDOS_OP_DGETDRV: return ptos_call(op,0,0,0,0);
 	case GEMDOS_OP_DGETPATH:
 		buffer = ptos_aes_span(a[0],128,1);
@@ -519,6 +529,9 @@ static int32_t guest_gemdos(unsigned op, const uint64_t a[6])
 		path = path_at(a[0]);
 		return path ? ptos_call(op,(uintptr_t)path,(uint16_t)a[1],(uint16_t)a[2],0) : PTOS_EIMBA;
 	case GEMDOS_OP_FCLOSE: return ptos_file_close((int16_t)a[0]);
+	case GEMDOS_OP_FSYNC:
+		fd = ptos_file_handle((int16_t)a[0]);
+		return fd == PTOS_EIHNDL ? fd : ptos_call(op,fd,0,0,0);
 	case GEMDOS_OP_FSEEK:
 		fd = ptos_file_handle((int16_t)a[1]);
 		return fd == PTOS_EIHNDL ? fd : ptos_call(op,(int32_t)a[0],fd,(int16_t)a[2],0);
