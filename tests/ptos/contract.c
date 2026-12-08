@@ -66,6 +66,32 @@ static char directories[2][128] = {"PARENT", "OTHER"};
 static uint16_t bios_function;
 static int16_t bios_device, bios_value;
 void dispatch_bios_trap(void);
+void dispatch_xbios_trap(void);
+
+static void test_keytbl(void)
+{
+	uint32_t sp = PTOS_ALLOC_START;
+	m68k_set_reg(M68K_REG_SP, sp);
+	m68k_write_memory_16(sp, 0x10);
+	for (unsigned int i = 0; i < 3; ++i)
+		m68k_write_memory_32(sp + 2 + i * 4, UINT32_MAX);
+	dispatch_xbios_trap();
+	uint32_t base = m68k_get_reg(NULL, M68K_REG_D0);
+	assert(base && base < PTOS_RAM_START);
+	uint32_t normal = m68k_read_memory_32(base);
+	uint32_t shift = m68k_read_memory_32(base + 4);
+	uint32_t caps = m68k_read_memory_32(base + 8);
+	assert(m68k_read_memory_8(normal + 0x1e) == 'a');
+	assert(m68k_read_memory_8(shift + 0x1e) == 'A');
+	assert(m68k_read_memory_8(caps + 0x1e) == 'A');
+	assert(m68k_read_memory_8(shift + 2) == '!');
+	assert(m68k_read_memory_8(caps + 2) == '1');
+	for (unsigned int i = 0; i < 3; ++i)
+		m68k_write_memory_32(sp + 2 + i * 4, UINT32_MAX - i - 1);
+	dispatch_xbios_trap();
+	assert(m68k_get_reg(NULL, M68K_REG_D0) == base);
+	assert(m68k_read_memory_8(normal + 0x1e) == 'a');
+}
 
 int32_t ptos_bios_call(uint16_t function, int16_t device, int16_t value)
 {
@@ -1100,6 +1126,7 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	test_memory();
+	test_keytbl();
 	test_late_signal_before_native_io();
 	test_counter_wrap();
 	test_arguments();

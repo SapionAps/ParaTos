@@ -16,6 +16,7 @@
 
 static char interpreter[PEXECVE_PATH_MAX];
 extern const unsigned char ortho_stub[], ortho_stub_end[];
+extern void ortho_xbios_trap(void);
 
 long ortho_absolute_path(const char *path, char destination[PEXECVE_PATH_MAX])
 {
@@ -50,6 +51,8 @@ long ortho_register(BASEPAGE *bp)
 	long rc = mint_runtime_bind(bp);
 	if (rc < 0) return rc;
 	rc = (long)Psetunimpl(1, (ptos_trap_handler)((uintptr_t)bp & ~(ORTHO_PAGE-1)));
+	if (rc < 0) return rc;
+	rc = (long)Psetunimpl(14, ortho_xbios_trap);
 	if (rc < 0) return rc;
 	rc = ortho_register_gem(bp);
 	return rc < 0 ? rc : ortho_register_linea(bp);

@@ -314,6 +314,14 @@ void staged_test(BASEPAGE *bp, BASEPAGE *entry_basepage)
 #else
 	(void)entry_basepage;
 #endif
+	const unsigned char *const *keys = Keytbl(-1, -1, -1);
+	CHECK((long)keys > 0);
+	CHECK(keys[0][0x1e] == 'a' && keys[1][0x1e] == 'A' && keys[2][0x1e] == 'A');
+	CHECK(keys[1][2] == '!' && keys[2][2] == '1');
+	CHECK(Keytbl(-2, -3, -4) == keys);
+	CHECK(keys[0][0x1e] == 'a' && keys[1][2] == '!');
+	CHECK(trap_14_w(0x7fff) == 0x7fff);
+	Cconws("OrthoTOS read-only XBIOS Keytbl: PASS\r\n");
 	graphics_test();
 	legacy_calls(bp);
 	fork_search(bp);
