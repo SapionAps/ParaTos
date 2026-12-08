@@ -1,3 +1,4 @@
+#include "aes_image.h"
 #include <stdlib.h>
 #include <string.h>
 #ifdef PARATOS_TRACE
@@ -299,7 +300,11 @@ void dispatch_gemdos_trap(void)
 	}
 	case GEMDOS_OP_FATTRIB: r = ptos_call(fn, path(lng(sp, 2), p1), word(sp, 6), word(sp, 8), 0); break;
 	case GEMDOS_OP_MXALLOC: { /* No TT-RAM in this initial guest layout. */
-		uint16_t mode = word(sp, 6);
+		uint16_t mode = word(sp, 6) & ~MXALLOC_RESERVED;
+		/* Treat the global selector as the default in this guest arena.
+		 * Compare the whole protection field to keep other selectors distinct. */
+		if ((mode & MXALLOC_PROTECTION_MASK) == MXALLOC_GLOBAL)
+			mode &= ~MXALLOC_PROTECTION_MASK;
 		r = mode > 3 ? PTOS_EINVAL : mode == 1 ? PTOS_ENSMEM : ptos_alloc((int32_t)lng(sp, 2));
 		break;
 	}
@@ -331,7 +336,7 @@ void dispatch_gemdos_trap(void)
 	case GEMDOS_OP_SYSCONF: {
 		int16_t query = word(sp, 2);
 		/* Report guest RAM, not the host machine's physical page counts. */
-		if (query == SYSCONF_QUERY_PHYS_PAGES) r = (PTOS_RAM_END - PTOS_RAM_START) / PTOS_PAGE_BYTES;
+		if (query == SYSCONF_QUERY_PHYS_PAGES) r = (PTOS_GUEST_HEAP_END - PTOS_RAM_START) / PTOS_PAGE_BYTES;
 		else if (query == SYSCONF_QUERY_AVPHYS_PAGES) r = PTOS_ENOSYS;
 		else r = ptos_call(fn, query, 0, 0, 0);
 		break;
@@ -387,7 +392,17 @@ void dispatch_bios_trap(void)
 void dispatch_gem_trap(void)
 {
 	int32_t result = PTOS_ENOSYS;
-	if ((uint16_t)m68k_get_reg(NULL, M68K_REG_D0) == VDI_TRAP)
+	uint32_t selector = m68k_get_reg(NULL, M68K_REG_D0);
+#ifdef PARATOS_GUEST_AES
+	if ((uint16_t)selector == AES_TRAP && ptos_aes_redirect()) return;
+	if (selector == AES_HOST_TRAP && ptos_aes_host_pc()) {
+		if (ptos_defer_trap(dispatch_gem_trap)) return;
+		ptos_aes_host_trap();
+		ptos_signal_trap_complete();
+		return;
+	}
+#endif
+	if ((uint16_t)selector == VDI_TRAP)
 		result = ptos_vdi(m68k_get_reg(NULL, M68K_REG_D1));
 	m68k_set_reg(M68K_REG_D0, (uint32_t)result);
 	ptos_signal_trap_complete();

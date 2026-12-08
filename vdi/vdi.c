@@ -41,6 +41,9 @@ static int32_t shape(paratos_vdi_control *c, int *ni, int *np)
 	switch (c->code)
 	{
 	case VDI_OPEN: input = 11; *ni = 45; *np = 6; break;
+	#ifdef PARATOS_GUEST_AES
+	case 2: /* Physical workstation explicitly opened by the guest AES image. */
+#endif
 	case VDI_CLOSE: break;
 	case VDI_POLYLINE:
 		if (c->nptsin < 2 || c->nptsin > VDI_MAX_POINTS) return VDI_EINVAL;
@@ -49,13 +52,28 @@ static int32_t shape(paratos_vdi_control *c, int *ni, int *np)
 		if (c->nintin > VDI_MAX_INTEGERS) return VDI_EINVAL;
 		input = c->nintin; points = 1; break;
 	case VDI_GDP:
-		if (c->subcode != 1) return VDI_ENOSYS;
-		points = 2; break;
+		if (c->subcode == VDI_GDP_BAR) {
+			points = 2;
+			break;
+		}
+		if (c->subcode != VDI_GDP_JUSTIFIED) return VDI_ENOSYS;
+		if (c->nintin < 2 || c->nintin > VDI_MAX_INTEGERS ||
+		    (c->nptsin != 2 && c->nptsin != 3)) return VDI_EINVAL;
+		input = c->nintin; points = c->nptsin; break;
 	case VDI_TEXT_HEIGHT: points = 1; *np = 2; break;
-	case VDI_LINE_WIDTH: points = 1; *np = 1; break;
+	case VDI_TEXT_POINT: input = 1; *ni = 1; *np = 2; break;
+	case VDI_LINE_WIDTH: case VDI_MARKER_HEIGHT: points = 1; *np = 1; break;
 	case VDI_LINE_TYPE: case VDI_LINE_COLOR: case VDI_TEXT_COLOR:
+	case VDI_MARKER_TYPE: case VDI_MARKER_COLOR:
 	case VDI_FILL_INTERIOR: case VDI_FILL_STYLE: case VDI_FILL_COLOR:
+	case VDI_FILL_PERIMETER: case VDI_TEXT_ROTATION: case VDI_TEXT_FONT: case VDI_TEXT_EFFECTS:
 	case VDI_WRITE_MODE: input = 1; *ni = 1; break;
+	case VDI_TEXT_ALIGNMENT: case VDI_LINE_ENDS: input = 2; *ni = 2; break;
+	case VDI_LOAD_FONTS: case VDI_UNLOAD_FONTS:
+		if (c->nintin > 1) return VDI_EINVAL;
+		input = c->nintin;
+		*ni = c->code == VDI_LOAD_FONTS;
+		break;
 	case VDI_TEXT_ATTRIBUTES: *ni = 6; *np = 2; break;
 	case VDI_INQUIRE: input = 1; *ni = 45; *np = 6; break;
 	case VDI_PIXEL: points = 1; *ni = 2; break;
@@ -171,6 +189,13 @@ int32_t paratos_vdi_marshal(uint32_t address, const paratos_vdi_host *host)
 	int16_t output[45] = {0}, outpoints[12] = {0};
 	read_words(pointers[1], input, control.nintin);
 	read_words(pointers[2], points, control.nptsin * 2);
+	/* Some classic callers omit the font selector. Native VDI takes one
+	 * integer, so use the zero-initialized selector after copying guest input. */
+	if (control.code == VDI_LOAD_FONTS || control.code == VDI_UNLOAD_FONTS)
+		control.nintin = 1;
+	/* Some bindings include a spare third point for v_justified. */
+	if (control.code == VDI_GDP && control.subcode == VDI_GDP_JUSTIFIED)
+		control.nptsin = 2;
 	paratos_vdi_pb block = {&control, input, points, output, outpoints};
 	bitmap source = {0}, destination = {0};
 	int operation = control.code;

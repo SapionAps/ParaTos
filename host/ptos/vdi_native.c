@@ -8,10 +8,18 @@
 #include "libvdi_driver.h"
 #include "libvdi_surface.h"
 
+#ifdef PARATOS_GUEST_AES
+#include "aes_host.h"
+#endif
+
 /* The launcher delegates a CDIS descriptor to the emulator. Each guest's
  * virtual workstation retains that mapping independently. */
 static int32_t open_guest(VDIPB *pb)
 {
+#ifdef PARATOS_GUEST_AES
+	int32_t result = ptos_aes_vdi_open_guest(pb);
+	if (result != PTOS_ENOSYS) return result;
+#endif
 	const char *descriptor = getenv("PTOS_VDI_SURFACE");
 	if (!descriptor || !*descriptor) return PTOS_ENOSYS;
 	int fd = 0;
@@ -61,7 +69,7 @@ int32_t ptos_native_vdi(paratos_vdi_pb *block)
 	if (result < 0) return result;
 	guest->nptsout = words[2];
 	guest->nintout = words[4];
-	guest->handle = guest->code == VDI_CLOSE ? 0 : words[6];
+	guest->handle = (guest->code == VDI_CLOSE || guest->code == 2) ? 0 : words[6];
 	if (guest->code == VDI_TRANSFORM) guest->args.raster.destination->standard = destination.fd_stand;
 	return result;
 #else

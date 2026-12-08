@@ -4,8 +4,8 @@ pTOS backend (issue #7)
 Status
 ------
 This is a native pTOS backend for ARM and x32. The optional shared libvdi
-adapter on both platforms is documented in ../../vdi/README.md. AES remains
-a follow-up.
+adapter on both platforms is documented in ../../vdi/README.md. Native builds
+can also enable the classic guest AES image described below.
 Architecture-specific syscall implementations live in host/ptos/arm/ and
 host/ptos/x32/; loading, guest memory and process emulation are shared.
 
@@ -95,10 +95,61 @@ Invoke it on pTOS as:
 Boot-configured binfmt/shebang dispatch is a separate feature:
 https://github.com/kelihlodversson/pTOS/issues/944
 
+Classic GEM applications
+------------------------
+Set PARATOS_GUEST_AES=ON with the pTOS shared VDI build options
+(PTOS_KERNEL_DIR, PTOS_VDI_LIBRARY and PTOS_SHARED_LIBC). Build the
+matching ARM or x32 kernel with CONF_WITH_LIBAES and CONF_WITH_CDIS_SURFACES.
+Use the pTOS m68k SDK or m68k-atari-mintelf-gcc on PATH, or set
+PARATOS_M68K_CC explicitly. Use a fresh build directory when switching
+guest compilers.
+The ParaTOS native CI pins the tested pTOS revision in the build workflow.
+Enable the binfmt rule above to start an ordinary 601A GEM PRG from pTOS.
+
+Guest Mxalloc() accepts the MiNT global selector and ignores reserved bit
+3. The allocation belongs to the guest arena and is accessible to tasks
+sharing that arena. Preferred TT-RAM requests fall back to ordinary guest
+RAM.
+
+The build makes host/ptos/guest-aes/libaes.img in the CMake build directory.
+ParaTOS embeds it in para.tos, so all runtime files follow the ordinary
+native VDI installation. A standalone libaes.img on the boot disk is
+unnecessary. The guest uses the classic stack-based m68000 ABI. TRAP #2
+selector 200 redirects the emulated PC to the linker-recorded entry with the
+continuation in A2. The AESPB, objects, resource relocation and callbacks
+all execute on the emulated CPU. Selector 115 still uses the shared VDI
+marshaller and can open a workstation on the current application's
+native CDIS redraw context.
+
+With the image enabled, membot stays at 0x00020000 and memtop is
+0x00e00000. The image is placed at memtop, with a separate read-only
+TEXT/RODATA mapping and a writable DATA/BSS mapping. Its mappings are
+non-executable on the native CPU. The emulator saves writable image data
+by guest basepage when it switches tasks, and frees transient VDI and
+CUIS resources when a guest leaves. Nested staged launches running as
+separate native PROCESSes receive independent CUIS endpoints. A legacy
+in-place overlay shares the native PROCESS and cannot open a second
+GUI endpoint while the parent's default endpoint is active. Private CDIS
+backing descriptors are closed on fork and exec. CUIS converts marked AES
+messages to big-endian words when queuing them for a classic endpoint.
+Application byte streams retain their contents across short reads.
+
+Run the classic AES boot fixture against a configured native build with:
+
+  ctest --test-dir build/ptos/native -R '^ptos_kernel_aes_image$' --output-on-failure
+
+The test covers the guest allocation ceiling, RSC and TEDINFO relocation,
+an embedded USERDEF callback with nested AES and VDI traps, timers,
+workstation drawing, partial appl_read, shell and window settings storage,
+a staged child with a separate endpoint, and a native Pexecve launch
+initiated by shel_write with a classic environment.
+Headless and POSIX builds can omit the image.
+
 Guest memory and privileges
 ---------------------------
   00000000..0000ffff  private emulated low-memory shadow, not host address 0
-  00010000..00ffffff  private identity-mapped guest RAM, host RW, not executable
+  00010000..00ffffff  private identity-mapped guest RAM with no native execution
+                      (with libaes.img, guest RAM stops at 0x00e00000)
   41000000 upward    native emulator image (native heap/stack follow host ABI)
 
 The first 64 KiB of mapped guest RAM (00010000..0001ffff) is reserved for
@@ -274,8 +325,10 @@ launches per architecture:
   under native cursor-table pressure,
   classic DTA field offsets and byte order, and native/guest status comparison
   for Fxattr, Dpathconf and Ssync, including host ENOSYS.
-- ARM and x32 VDI array and MFDB translation, drawing, inquiries, raster byte
-  order and workstation cleanup after retained and transferred overlays.
+- ARM and x32 VDI array and MFDB translation, drawing, justified text, inquiries, font and
+  drawing attributes, raster byte order and workstation cleanup after retained
+  and transferred overlays. Classic font load/unload calls may omit the font
+  selector, which ParaTOS supplies as zero when calling native VDI.
 - Quoted/empty arguments, environment, console and file I/O, status 37.
 - Guest Super/Supexec, live Ssystem-backed low memory, guest CPU cookies,
   denied writes and unsupported calls. All native execution stays in userspace.
@@ -299,7 +352,12 @@ launches per architecture:
 
 Install the native/CMake/Python tools, kconfiglib, a m68k-atari-mintelf
 toolchain, mtools, dosfstools and QEMU. ARM also needs arm-none-eabi-gcc;
-x32 needs an x32-capable GCC and OVMF. Use a pTOS checkout with its submodules.
+x32 needs an x32-capable GCC and OVMF. Use a pTOS checkout with its submodules
+and install its native SDK for the kernel, native pt/libc and shared runtime.
+Set PTOS_GUEST_SOURCE to a separate pTOS last-non-mmu checkout with its
+submodules to build the classic Atari PRG disk. The script uses the same
+m68k compiler for the PRG fixtures and the AES image. Set PTOS_USE_SDK=1
+to select the SDK compilers for ParaTOS and the guest fixtures too.
 From the Paratos checkout:
 
   sh tests/ptos/build_kernel_test.sh arm /absolute/path/to/pTOS

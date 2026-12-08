@@ -4,6 +4,7 @@
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 #include <mint/basepage.h>
+#include "../../tos_errors.h"
 #ifdef PTOS_TEST_MINT_CALLS
 #include "mint_calls.h"
 #endif
@@ -11,6 +12,24 @@
 static char empty_tail[128];
 extern char **environ;
 enum { SS_OSFEATURES = 7 };
+
+static int check_mxalloc(void)
+{
+	/* FreeMiNT ignores the historical 0x08 bit called MX_MPROT in the headers. */
+	short mode = MX_PREFTTRAM | MX_GLOBAL | MX_MPROT;
+	long available = (long)Malloc(-1L);
+	if (available <= 0 || (long)Mxalloc(-1L, mode) != available) return 1;
+	long address = (long)Mxalloc(64L, mode);
+	if (address <= 0) return 2;
+	volatile unsigned char *block = (volatile unsigned char *)address;
+	block[63] = 0x5a;
+	if (block[63] != 0x5a || Mfree((void *)address)) return 3;
+	if ((long)Malloc(-1L) != available ||
+		(long)Mxalloc(64L, MX_TTRAM | MX_GLOBAL | MX_MPROT) != TOS_ENSMEM ||
+		(long)Mxalloc(64L, MX_PREFTTRAM | MX_SUPERVISOR | MX_MPROT) != TOS_EINVAL)
+		return 4;
+	return 0;
+}
 
 #ifdef PTOS_TEST_MINT_CALLS
 static volatile int compute_signal;
@@ -145,8 +164,13 @@ int main(void)
 	long mode = Super(1L);
 	Super(old);
 	if (mode != -1 || Super(1L) != 0) return 3;
-	if (*(volatile unsigned long *)0x42e != 0x01000000UL ||
-		*(volatile unsigned long *)0x436 != 0x01000000UL) return 4;
+	if (*(volatile unsigned long *)0x42e != 0x01000000UL) return 4;
+#ifdef PTOS_TEST_GUEST_AES
+	if (*(volatile unsigned long *)0x436 != 0x00e00000UL ||
+	    *(volatile unsigned long *)0x00e00000UL != 0x41455349UL) return 4;
+#else
+	if (*(volatile unsigned long *)0x436 != 0x01000000UL) return 4;
+#endif
 	long cpu = -1;
 	if (Ssystem(S_GETCOOKIE, 0x5f435055L, &cpu) || cpu != 20) return 5;
 	long capacity = -1, tag = -1;
@@ -163,6 +187,8 @@ int main(void)
 	if ((unsigned char)Ssystem(S_GETBVAL, 0x4baL, 0) != *(volatile unsigned char *)0x4ba) return 8;
 	if (Ssystem(S_SETLVAL, 0x4baL, 1) != -36L || Ssystem(S_SETBVAL, 0x4bbL, 1) != -25L) return 9;
 	if (Ssystem(0x1234, 0, 0) != -32L) return 10;
+	int allocation = check_mxalloc();
+	if (allocation) { printf("guest Mxalloc compatibility check: %d\n", allocation); return 31; }
 	if (Dcreate("C:/OVLTEST")) return 16;
 	if (Supexec(supervisor) != 23 || Super(1L) != 0) return 11;
 	for (int i = 0; i < 3; i++)

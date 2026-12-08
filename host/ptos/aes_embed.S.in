@@ -1,0 +1,7 @@
+    .section .rodata,"a",%progbits
+    .balign 4
+    .globl paratos_aes_image_start, paratos_aes_image_end
+paratos_aes_image_start:
+    .incbin "@PARATOS_AES_IMAGE@"
+paratos_aes_image_end:
+    .section .note.GNU-stack,"",%progbits

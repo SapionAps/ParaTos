@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "host.h"
+#include "aes_image.h"
 #include "memory.h"
 #include "guest.h"
 
@@ -91,7 +92,13 @@ int main(int argc, char **argv)
 	result = ptos_load(filename, tail, env);
 	free(env);
 	env = NULL;
-	if (result > 0) result = ptos_run_program(result);
+	if (result > 0) {
+#ifdef PARATOS_GUEST_AES
+		enum { AT_PTOS_ENTRY_TYPE = 0x5006, PTOS_ENTRY_ACCESSORY = 1 };
+		ptos_aes_set_launch_role(result,auxiliary(AT_PTOS_ENTRY_TYPE) == PTOS_ENTRY_ACCESSORY);
+#endif
+		result = ptos_run_program(result);
+	}
 	else fprintf(stderr, "Paratos: cannot load %s (GEMDOS error %ld).\n", filename, (long)result);
 done:
 	free(env);

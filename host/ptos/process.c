@@ -3,6 +3,7 @@
 #include <string.h>
 #include "m68k.h"
 #include "host.h"
+#include "aes_image.h"
 #include "memory.h"
 #include "guest.h"
 #include "filesystem.h"
@@ -100,6 +101,9 @@ int32_t ptos_capture_process(uint32_t bp)
 
 void ptos_drop_process(uint32_t bp)
 {
+#ifdef PARATOS_GUEST_AES
+	ptos_aes_drop(bp);
+#endif
 	ptos_vdi_drop(bp);
 	ptos_files_drop(bp);
 	ptos_filesystem_drop(bp);
@@ -129,6 +133,9 @@ void ptos_process_cleanup(void)
 
 void ptos_start_cpu(uint32_t bp)
 {
+#ifdef PARATOS_GUEST_AES
+	ptos_aes_select(bp);
+#endif
 	/* A nested guest inherits the unused top of the emulated supervisor
 	 * stack. Resetting it would overwrite a parent's active Supexec frame. */
 	uint32_t supervisor = parent_depth ? m68k_get_reg(NULL, M68K_REG_ISP) : super_stack;
@@ -175,11 +182,18 @@ void ptos_terminate(uint16_t status)
 {
 	if (parents)
 	{
+#ifdef PARATOS_GUEST_AES
+		ptos_aes_drop(ptos_process);
+#endif
 		ptos_vdi_drop(ptos_process);
 		ptos_filesystem_drop(ptos_process);
 		ptos_free_owned(ptos_process);
 		parent *p = parents;
-		ptos_process = p->bp; super->depth = p->super_depth;
+		ptos_process = p->bp;
+#ifdef PARATOS_GUEST_AES
+		ptos_aes_select(ptos_process);
+#endif
+		super->depth = p->super_depth;
 		super->floor = p->super_floor;
 		m68k_set_context(p->cpu);
 		m68k_set_reg(M68K_REG_D0, status);
@@ -249,7 +263,7 @@ static const char *guest_env(uint32_t address, size_t *size)
 {
 	if (!address) address = m68k_read_memory_32(ptos_process + BP_ENV);
 	const char *s = ptos_guest_buffer(address, 2);
-	uint32_t max = PTOS_RAM_END - address;
+	uint32_t max = PTOS_GUEST_HEAP_END - address;
 	if (max > PTOS_GUEST_ENV_MAX) max = PTOS_GUEST_ENV_MAX;
 	for (uint32_t i = 0; i + 1 < max; i++)
 		if (!s[i] && !s[i + 1]) { *size = i + 2; return s; }
@@ -258,7 +272,7 @@ static const char *guest_env(uint32_t address, size_t *size)
 
 static char ptos_executable[PTOS_PATH_MAX];
 
-int32_t ptos_set_executable(const char *path)
+int32_t ptos_absolute_path(const char *path, char *absolute, size_t capacity)
 {
 	int32_t drive;
 	if (!path || !*path) return PTOS_EINVAL;
@@ -270,7 +284,7 @@ int32_t ptos_set_executable(const char *path)
 	else
 		drive = ptos_call(GEMDOS_OP_DGETDRV, 0, 0, 0, 0);
 	if (drive < 0 || drive >= 26 || !*path) return PTOS_EINVAL;
-	char cwd[129] = {0};
+	char cwd[PTOS_PATH_MAX] = {0};
 	if (*path == '\\' || *path == '/')
 		path++;
 	else
@@ -279,12 +293,17 @@ int32_t ptos_set_executable(const char *path)
 		if (status < 0) return status;
 	}
 	const char *directory = cwd + (cwd[0] == '\\' || cwd[0] == '/');
-	int length = snprintf(ptos_executable, sizeof(ptos_executable), "%c:\\%s%s%s",
+	int length = snprintf(absolute, capacity, "%c:\\%s%s%s",
 		'A' + (int)drive, directory, *directory ? "\\" : "", path);
-	if (length < 0 || (size_t)length >= sizeof(ptos_executable)) return PTOS_ERANGE;
-	for (char *p = ptos_executable; *p; p++)
+	if (length < 0 || (size_t)length >= capacity) return PTOS_ERANGE;
+	for (char *p = absolute; *p; p++)
 		if (*p == '/') *p = '\\';
 	return 0;
+}
+
+int32_t ptos_set_executable(const char *path)
+{
+	return ptos_absolute_path(path, ptos_executable, sizeof(ptos_executable));
 }
 
 int32_t ptos_exec(uint16_t mode, uint32_t path, uint32_t tail, uint32_t env)

@@ -1,6 +1,7 @@
 #include <string.h>
 #include "host.h"
 #include "memory.h"
+#include "aes_image.h"
 
 static uint8_t low[PTOS_RAM_START];
 static int mapped;
@@ -16,9 +17,9 @@ void ptos_memory_reset_low(void)
 {
 	memset(low, 0, sizeof(low));
 	/* Guest memory limits and CPU identity must not describe the host. */
-	m68k_write_memory_32(0x42e, PTOS_RAM_END);
+	m68k_write_memory_32(0x42e, PTOS_RAM_END); /* Physical RAM ceiling. */
 	m68k_write_memory_32(0x432, PTOS_ALLOC_START);
-	m68k_write_memory_32(0x436, PTOS_RAM_END);
+	m68k_write_memory_32(0x436, PTOS_GUEST_HEAP_END); /* TPA ceiling below the image. */
 	m68k_write_memory_32(0x5a0, 0x1000);
 	m68k_write_memory_32(0x1000, 0x5f435055); /* _CPU = 68020 */
 	m68k_write_memory_32(0x1004, 20);
@@ -39,14 +40,22 @@ int32_t ptos_memory_init(void)
 		int32_t result = ptos_call(GEMDOS_OP_SSYSTEM, SSYSTEM_OP_INQUIRE, mode, 0, 0);
 		if (result < 0) return result;
 	}
-	int32_t result = ptos_map(PTOS_RAM_START, PTOS_RAM_END - PTOS_RAM_START);
+	uint32_t size = PTOS_GUEST_HEAP_END - PTOS_RAM_START;
+	int32_t result = ptos_map(PTOS_RAM_START, size);
 	if (result < 0)
 		return result;
 	if ((uint32_t)result != PTOS_RAM_START)
 	{
-		ptos_unmap((uint32_t)result, PTOS_RAM_END - PTOS_RAM_START);
+		ptos_unmap((uint32_t)result, size);
 		return PTOS_EIMBA;
 	}
+#ifdef PARATOS_GUEST_AES
+	result = ptos_aes_image_load();
+	if (result < 0) {
+		ptos_unmap(PTOS_RAM_START,size);
+		return result;
+	}
+#endif
 	mapped = 1;
 	ptos_memory_reset_low();
 	return 0;
@@ -55,13 +64,17 @@ int32_t ptos_memory_init(void)
 void ptos_memory_destroy(void)
 {
 	if (mapped)
-		ptos_unmap(PTOS_RAM_START, PTOS_RAM_END - PTOS_RAM_START);
+		ptos_unmap(PTOS_RAM_START, PTOS_GUEST_HEAP_END - PTOS_RAM_START);
+#ifdef PARATOS_GUEST_AES
+	ptos_aes_image_unload();
+#endif
 	mapped = 0;
 }
 
 int ptos_guest_range(uint32_t address, uint32_t length)
 {
-	return address >= PTOS_RAM_START && address < PTOS_RAM_END && length <= PTOS_RAM_END - address;
+	return address >= PTOS_RAM_START && address < PTOS_GUEST_HEAP_END &&
+		length <= PTOS_GUEST_HEAP_END - address;
 }
 
 void *ptos_guest_buffer(uint32_t address, uint32_t length)
@@ -76,7 +89,7 @@ const char *ptos_guest_string(uint32_t address, uint32_t limit)
 {
 	if (!limit)
 		ptos_fault(address, "empty string range");
-	uint32_t count = address < PTOS_RAM_END ? PTOS_RAM_END - address : 0;
+	uint32_t count = address < PTOS_GUEST_HEAP_END ? PTOS_GUEST_HEAP_END - address : 0;
 	if (count > limit)
 		count = limit;
 	const char *s = ptos_guest_buffer(address, count);
@@ -162,6 +175,11 @@ static uint32_t read_value(uint32_t address, unsigned int width)
 				ptos_fault(a, "unsupported low-memory read");
 		}
 		else
+#ifdef PARATOS_GUEST_AES
+		if (ptos_aes_image_access(a,1,0))
+			byte = *(const uint8_t *)(uintptr_t)a;
+		else
+#endif
 			byte = *(uint8_t *)ptos_guest_buffer(a, 1);
 		result = (result << 8) | byte;
 	}
@@ -176,7 +194,13 @@ static void write_value(uint32_t address, unsigned int width, uint32_t value)
 			ptos_fault(address, "unsupported low-memory write");
 		return;
 	}
-	uint8_t *p = ptos_guest_buffer(address, width);
+	uint8_t *p;
+#ifdef PARATOS_GUEST_AES
+	if (ptos_aes_image_access(address,width,1))
+		p = (uint8_t *)(uintptr_t)address;
+	else
+#endif
+	p = ptos_guest_buffer(address, width);
 	for (unsigned int i = 0; i < width; i++)
 		p[i] = value >> ((width - i - 1) * 8);
 }

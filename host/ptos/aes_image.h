@@ -1,0 +1,20 @@
+#pragma once
+
+#include <stdint.h>
+#include "../../guest/aes/image.h"
+
+#ifdef PARATOS_GUEST_AES
+int32_t ptos_aes_image_load(void);
+void ptos_aes_image_unload(void);
+int ptos_aes_image_access(uint32_t address, uint32_t length, int writing);
+int ptos_aes_redirect(void);
+int ptos_aes_host_pc(void);
+void ptos_aes_host_trap(void);
+void ptos_aes_drop(uint32_t image);
+void ptos_aes_select(uint32_t image);
+const char *ptos_aes_launch_command(uint32_t image, uint32_t *environment_bytes, uint32_t *accessory);
+void ptos_aes_set_launch_role(uint32_t image, uint32_t accessory);
+#define PTOS_GUEST_HEAP_END AES_IMAGE_BASE
+#else
+#define PTOS_GUEST_HEAP_END PTOS_RAM_END
+#endif
