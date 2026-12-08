@@ -238,6 +238,8 @@ static int check_stream_and_storage(short application)
 
 int main(void)
 {
+	int staged = getenv("AES_IMAGE_STAGED") != NULL;
+	if (staged && Dsetpath("C:\\")) return 51;
 	long available = (long)Malloc(-1);
 	char *arena = (char *)Malloc(available);
 	if (available <= 0 || (long)arena <= 0 || (uintptr_t)arena + available > 0x00e00000UL ||
@@ -248,6 +250,14 @@ int main(void)
 	if (application <= 0 || global[0] != 0x0400) {
 		printf("guest AES appl_init returned %d\n", application);
 		return 10;
+	}
+	if (staged) {
+		char resource_path[128] = "AES.FND";
+		addresses[0] = resource_path;
+		if (aes_call(124,0,1,1) != 1 || strcmp(resource_path,"C:\\GUEST\\AES.FND")) {
+			printf("guest AES shel_find returned path %s\n", resource_path);
+			return 52;
+		}
 	}
 	if (getenv("AES_IMAGE_CHILD")) {
 		/* The native PROCESS and emulator teardown clean up this endpoint. */
@@ -269,8 +279,11 @@ int main(void)
 	if (status) return status;
 	static char command_tail[128];
 	static char environment[] = "AES_IMAGE_CHILD=yes\0";
-	long child = Pexec(3, "C:\\AES.TOS",command_tail,environment);
+	static char staged_environment[] = "AES_IMAGE_CHILD=yes\0AES_IMAGE_STAGED=yes\0";
+	if (Dsetpath("C:\\GUEST")) return 53;
+	long child = Pexec(3,"AES.TOS",command_tail,staged_environment);
 	if (child <= 0) return 15;
+	if (Dsetpath("C:\\")) return 54;
 	if (Pexec(6,NULL,(void *)child,NULL)) return 16;
 	addresses[0] = (void *)1;
 	if (aes_call(13,0,1,1) != application) return 17;

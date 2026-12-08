@@ -272,7 +272,7 @@ static const char *guest_env(uint32_t address, size_t *size)
 
 static char ptos_executable[PTOS_PATH_MAX];
 
-int32_t ptos_set_executable(const char *path)
+int32_t ptos_absolute_path(const char *path, char *absolute, size_t capacity)
 {
 	int32_t drive;
 	if (!path || !*path) return PTOS_EINVAL;
@@ -284,7 +284,7 @@ int32_t ptos_set_executable(const char *path)
 	else
 		drive = ptos_call(GEMDOS_OP_DGETDRV, 0, 0, 0, 0);
 	if (drive < 0 || drive >= 26 || !*path) return PTOS_EINVAL;
-	char cwd[129] = {0};
+	char cwd[PTOS_PATH_MAX] = {0};
 	if (*path == '\\' || *path == '/')
 		path++;
 	else
@@ -293,12 +293,17 @@ int32_t ptos_set_executable(const char *path)
 		if (status < 0) return status;
 	}
 	const char *directory = cwd + (cwd[0] == '\\' || cwd[0] == '/');
-	int length = snprintf(ptos_executable, sizeof(ptos_executable), "%c:\\%s%s%s",
+	int length = snprintf(absolute, capacity, "%c:\\%s%s%s",
 		'A' + (int)drive, directory, *directory ? "\\" : "", path);
-	if (length < 0 || (size_t)length >= sizeof(ptos_executable)) return PTOS_ERANGE;
-	for (char *p = ptos_executable; *p; p++)
+	if (length < 0 || (size_t)length >= capacity) return PTOS_ERANGE;
+	for (char *p = absolute; *p; p++)
 		if (*p == '/') *p = '\\';
 	return 0;
+}
+
+int32_t ptos_set_executable(const char *path)
+{
+	return ptos_absolute_path(path, ptos_executable, sizeof(ptos_executable));
 }
 
 int32_t ptos_exec(uint16_t mode, uint32_t path, uint32_t tail, uint32_t env)

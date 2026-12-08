@@ -14,6 +14,7 @@ int32_t ptos_unmap(uint32_t address, uint32_t length);
 #define PTOS_PATH_MAX 1024u
 
 int32_t ptos_set_executable(const char *path);
+int32_t ptos_absolute_path(const char *path, char *absolute, size_t capacity);
 int32_t ptos_is_prg(const char *path);
 
 #define PTOS_NATIVE_BASE 0x41000000u

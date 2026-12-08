@@ -107,6 +107,10 @@ def run(args):
                 raise ValueError("The disk's RUNTESTS.TOS must be a 68k TOS PRG, not a native ELF")
         elif args.aes_image:
             shutil.copyfile(args.fixtures / "aes_image.tos", stage / "AES.TOS")
+            guest = stage / "GUEST"
+            guest.mkdir()
+            shutil.copyfile(args.fixtures / "aes_image.tos", guest / "AES.TOS")
+            (guest / "AES.FND").write_bytes(b"resource directory marker")
         elif args.pclone:
             prg = args.fixtures / "pclone_guest.tos"
             if prg.read_bytes()[:2] != b"\x60\x1a":

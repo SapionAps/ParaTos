@@ -270,7 +270,10 @@ int32_t ptos_load(const char *path, const char *tail, const char *environment)
 #ifdef PARATOS_GUEST_AES
 	for (block *b = blocks; b; b = b->next) {
 		if (b->start != (uint32_t)bp) continue;
-		b->command = strdup(path);
+		char absolute[PTOS_PATH_MAX];
+		result = ptos_absolute_path(path, absolute, sizeof(absolute));
+		if (result < 0) goto done;
+		b->command = strdup(absolute);
 		if (!b->command) { result = PTOS_ENSMEM; goto done; }
 		break;
 	}
