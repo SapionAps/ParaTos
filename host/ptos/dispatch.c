@@ -96,7 +96,7 @@ void dispatch_gemdos_trap(void)
 	uint16_t fn = word(sp, 0);
 	/* These handlers can join or suspend the native thread. Finish the
 	 * Musashi timeslice first so peers cannot overwrite its scratch state. */
-	if ((blocking_io(fn) || fn == GEMDOS_OP_PEXEC || fn == GEMDOS_OP_SYIELD || fn == GEMDOS_OP_PWAIT ||
+	if (((fn >= 0x160 && fn <= 0x16e) || blocking_io(fn) || fn == GEMDOS_OP_PEXEC || fn == GEMDOS_OP_SYIELD || fn == GEMDOS_OP_PWAIT ||
 		fn == GEMDOS_OP_PWAIT3 || fn == GEMDOS_OP_PWAITPID) &&
 		ptos_defer_trap(dispatch_gemdos_trap)) return;
 #ifdef PARATOS_TRACE
@@ -342,7 +342,9 @@ void dispatch_gemdos_trap(void)
 		else r = ptos_call(fn, query, 0, 0, 0);
 		break;
 	}
-	default: break; /* unimplemented ABIs must not forward guest structures blindly */
+	default:
+		if (fn >= 0x160 && fn <= 0x16e) r = ptos_guest_socket_call(fn, sp);
+		break; /* unimplemented ABIs must not forward guest structures blindly */
 	}
 	m68k_set_reg(M68K_REG_D0, (uint32_t)r);
 	if (fn == GEMDOS_OP_PSIGPAUSE && !r) ptos_signal_deliver_mask(pause_mask);

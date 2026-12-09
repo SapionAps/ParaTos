@@ -202,6 +202,15 @@ int32_t ptos_unmap(uint32_t address, uint32_t length)
 	return munmap((void *)(uintptr_t)address, length);
 }
 
+/* The dispatch-only harness has no native socket provider. The kernel
+ * boot tests exercise the real guest translation. */
+int32_t ptos_guest_socket_call(uint16_t fn, uint32_t sp)
+{
+	(void)fn;
+	(void)sp;
+	return PTOS_ENOSYS;
+}
+
 int32_t ptos_call(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d)
 {
 	int32_t filesystem_result;

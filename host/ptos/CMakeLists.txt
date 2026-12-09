@@ -57,7 +57,7 @@ endfunction()
 
 add_executable(paratos main.c native.c ${PTOS_ARCH_SOURCE} vdi_native.c
 	${PROJECT_SOURCE_DIR}/guest_launch.c ${PROJECT_SOURCE_DIR}/guest_launch_options.c
-	memory.c ${PROJECT_SOURCE_DIR}/prg_image.c loader.c process.c files.c filesystem.c native_search.c vdi.c signals.c
+	memory.c ${PROJECT_SOURCE_DIR}/prg_image.c loader.c process.c files.c sockets.c filesystem.c native_search.c vdi.c signals.c
 	${PROJECT_SOURCE_DIR}/guest_signals.c
 	${PROJECT_SOURCE_DIR}/guest_keytbl.c ${PROJECT_SOURCE_DIR}/keytbl.c
 	${PROJECT_SOURCE_DIR}/vdi/vdi.c dispatch.c runtime.c)

@@ -186,27 +186,33 @@ int32_t ptos_file_close(int16_t handle)
 	return ptos_call(GEMDOS_OP_FCLOSE, handle, 0, 0, 0);
 }
 
+/* A native syscall has already installed these descriptors. Either register
+ * every one in the legacy guest table or close the entire batch. */
+int32_t ptos_file_adopt_handles(const int16_t *handles, unsigned count)
+{
+	if (!legacy) return 0;
+	for (unsigned i = 0; i < count; i++)
+	{
+		int32_t result = remember(handles[i], 1);
+		if (result < 0)
+		{
+			for (unsigned j = 0; j < i; j++) ptos_file_close(handles[j]);
+			for (unsigned j = i; j < count; j++)
+				ptos_call(GEMDOS_OP_FCLOSE, handles[j], 0, 0, 0);
+			return result;
+		}
+	}
+	return 0;
+}
+
 int32_t ptos_file_pipe(uint32_t output)
 {
 	int16_t handles[2];
 	if (!ptos_guest_range(output, 4)) return PTOS_EIMBA;
 	int32_t result = ptos_call(GEMDOS_OP_FPIPE, (intptr_t)handles, 0, 0, 0);
 	if (result < 0) return result;
-	if (legacy)
-	{
-		result = remember(handles[0], 1);
-		if (result >= 0)
-		{
-			result = remember(handles[1], 1);
-			if (result < 0) ptos_file_close(handles[0]);
-		}
-		else ptos_call(GEMDOS_OP_FCLOSE, handles[0], 0, 0, 0);
-		if (result < 0)
-		{
-			ptos_call(GEMDOS_OP_FCLOSE, handles[1], 0, 0, 0);
-			return result;
-		}
-	}
+	result = ptos_file_adopt_handles(handles, 2);
+	if (result < 0) return result;
 	m68k_write_memory_16(output, handles[0]);
 	m68k_write_memory_16(output + 2, handles[1]);
 	return 0;

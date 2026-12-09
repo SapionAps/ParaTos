@@ -7,6 +7,7 @@
 #include "../../tos_errors.h"
 #include "pclone.h"
 #include "psetunimpl.h"
+#include "../socket_traps.h"
 #define STR_(n) #n
 #define STR(n) STR_(n)
 #define CHECK(expr) do { if (!(expr)) { Cconws("OrthoTOS Pexec FAIL line " STR(__LINE__) "\r\n"); Pterm(1); } } while (0)
@@ -322,6 +323,12 @@ void staged_test(BASEPAGE *bp, BASEPAGE *entry_basepage)
 	CHECK(keys[0][0x1e] == 'a' && keys[1][2] == '!');
 	CHECK(trap_14_w(0x7fff) == 0x7fff);
 	Cconws("OrthoTOS read-only XBIOS Keytbl: PASS\r\n");
+	/* Socket traps are implemented in GEMDOS. The native PRG calls
+	 * directly, with no redirection through OrthoTOS's fallback hook. */
+	int sockets = test_socket_traps();
+	if (sockets) printf("OrthoTOS FreeMiNT socket ABI check: %d\n", sockets);
+	CHECK(!sockets);
+	Cconws("OrthoTOS native FreeMiNT socket ABI: PASS\r\n");
 	graphics_test();
 	legacy_calls(bp);
 	fork_search(bp);

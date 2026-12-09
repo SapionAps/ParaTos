@@ -499,3 +499,10 @@ ParaTOS emulated guest traps use their own guest-memory interface.
 
 The OrthoTOS CI matrix boots the staged PRG fixture both with and without
 the graphics installation, against standard and fastcall interpreters.
+
+FreeMiNT socket calls 0x160 through 0x16e are available to emulated m68k
+programs on a pTOS kernel with local sockets. ParaTOS converts WORD
+descriptors and address families, LONG lengths and option values, and
+the pointers, lengths and opt-in rights array in the FreeMiNT message
+header. Payload bytes are passed unchanged. Native m68k programs under
+OrthoTOS use the same trap numbers and structures directly in GEMDOS.
