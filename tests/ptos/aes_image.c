@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <stddef.h>
 #include <string.h>
+#include <mint/basepage.h>
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 #include "libaes.h"
@@ -17,6 +18,19 @@ static long gem(uint32_t function, void *block)
 {
 	register uint32_t selector __asm__("d0") = function;
 	register void *parameter __asm__("d1") = block;
+	if (function == 200) {
+		uint32_t before, after, canary;
+		/* Model GFA's live evaluation data below A7, including in USERDEF. */
+		__asm__ volatile ("move.l %%sp,%[before]\n\t"
+			"move.l #0x13572468,-4(%%sp)\n\t"
+			"trap #2\n\t"
+			"move.l %%sp,%[after]\n\t"
+			"move.l -4(%%sp),%[canary]"
+			: "+d"(selector), "+d"(parameter), [before] "=&d"(before),
+			  [after] "=d"(after), [canary] "=d"(canary)
+			: : "a0", "a1", "a2", "cc", "memory");
+		return before == after && canary == 0x13572468 ? (int32_t)selector : TOS_EIMBA;
+	}
 	__asm__ volatile ("trap #2" : "+d"(selector), "+d"(parameter) :
 		: "a0", "a1", "a2", "cc", "memory");
 	return (int32_t)selector;
@@ -37,13 +51,50 @@ static short vpoints[4];
 static VDIPB vdi_block = {(VDICONTROL *)vcontrol,vin,vpoints,vout,voutpoints};
 static int callback_count;
 
+#ifdef PTOS_TEST_CLONED_GUESTS
+static void peer_trap(void)
+{
+	short control[5] = {-1,0,1,0,0}, result = -1;
+	void *block[6] = {control,NULL,NULL,&result,NULL,NULL};
+	/* Reach the actual AES dispatcher without acquiring the parent's display lock. */
+	Pterm(gem(200,block) == TOS_EINVFN && result == 0 ? 0 : 1);
+}
+
+static int run_stack_peer(void)
+{
+	static char tail[128];
+	long address = Pexec(5,0L,tail,0L);
+	if (address <= 0) return 0;
+	BASEPAGE *child = (BASEPAGE *)address;
+	void *environment = child->p_env;
+	child->p_tbase = (void *)peer_trap;
+	long pid = Mshrink(child,4096);
+	if (!pid) pid = Pexec(106,0L,child,0L);
+	if (pid > 0) return Pwaitpid((short)pid,0,0L) == (pid << 16);
+	Mfree(environment);
+	Mfree(child);
+	return 0;
+}
+#endif
+
 static short redraw(PARMBLK *parameters)
 {
 	if (!parameters || parameters->pb_parm != 0x1234) return 0;
+#ifdef PTOS_TEST_CLONED_GUESTS
+	/* Keep this invocation live across a CPU handoff to another 68k task. */
+	if (!run_stack_peer() || parameters->pb_parm != 0x1234) return 0;
+#endif
 	short control[5] = {13,0,1,1,0}, app;
 	void *self = (void *)1;
 	void *block[6] = {control,global,NULL,&app,&self,NULL};
 	if (gem(200,block) || app != global[2]) return 0;
+	/* USERDEF can pass strings and buffers on the AES stack to GEMDOS. */
+	char path[] = "C:\\PTOS.INI", header[4];
+	long fd = Fopen(path,0);
+	if (fd < 0) return 0;
+	long count = Fread(fd,sizeof(header),header);
+	if (Fclose(fd) || count != sizeof(header) || memcmp(header,"[bin",sizeof(header)))
+		return 0;
 	vcontrol[0] = 114; /* vr_recfl */
 	vcontrol[1] = 2;
 	vcontrol[3] = 0;

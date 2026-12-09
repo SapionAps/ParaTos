@@ -404,6 +404,7 @@ void dispatch_gem_trap(void)
 	int32_t result = PTOS_ENOSYS;
 	uint32_t selector = m68k_get_reg(NULL, M68K_REG_D0);
 #ifdef PARATOS_GUEST_AES
+	if (ptos_aes_return()) return;
 	if ((uint16_t)selector == AES_TRAP && ptos_aes_redirect()) return;
 	if (selector == AES_HOST_TRAP && ptos_aes_host_pc()) {
 		if (ptos_defer_trap(dispatch_gem_trap)) return;

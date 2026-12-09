@@ -22,7 +22,7 @@ SECTIONS
         LONG(__aes_file_end)
         LONG(__aes_bss_start)
         LONG(__aes_bss_end)
-        LONG(0)
+        LONG(aes_image_return)
     } :readonly
     .text : {
         KEEP(*(.text.aes_image_entry))

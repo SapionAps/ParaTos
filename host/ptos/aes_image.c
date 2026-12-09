@@ -11,7 +11,19 @@
 
 extern const uint8_t paratos_aes_image_start[], paratos_aes_image_end[];
 
-static uint32_t entry, text_end, readonly_end, state_size, mapped_size;
+enum {
+	AES_STACK_BYTES = 64 * 1024,
+	/* The guest memory accessors reject the low page of each slot. */
+	AES_STACK_SLOT = AES_IMAGE_PAGE + AES_STACK_BYTES,
+	AES_STACK_MAX = (AES_IMAGE_LIMIT - AES_IMAGE_BASE) / AES_STACK_SLOT
+};
+
+static uint32_t entry, return_trap, text_end, readonly_end, state_size, mapped_size;
+static uint32_t stack_base, stack_count;
+static struct aes_stack {
+	uint32_t owner, caller_sp, continuation;
+	int in_use;
+} stacks[AES_STACK_MAX];
 static struct aes_state {
 	struct aes_state *next;
 	uint32_t owner;
@@ -39,14 +51,15 @@ int32_t ptos_aes_image_load(void)
 	if (bytes < AES_IMAGE_HEADER_BYTES || bytes > AES_IMAGE_LIMIT - AES_IMAGE_BASE)
 		return PTOS_EPLFMT;
 	uint32_t begin = word(2), start = word(3), code_end = word(4);
-	uint32_t read_end = word(5), data_end = word(6), bss = word(7), end = word(8);
-	if (word(0) != AES_IMAGE_MAGIC || word(1) != AES_IMAGE_VERSION || word(9) ||
+	uint32_t read_end = word(5), data_end = word(6), bss = word(7), end = word(8), finish = word(9);
+	if (word(0) != AES_IMAGE_MAGIC || word(1) != AES_IMAGE_VERSION ||
 		begin != AES_IMAGE_BASE || start < begin + AES_IMAGE_HEADER_BYTES ||
 		(start & 1) || start >= code_end || code_end > read_end ||
+		(finish & 1) || finish <= start || finish >= code_end ||
 		(read_end & (AES_IMAGE_PAGE - 1)) || read_end > data_end ||
-		data_end > bss || bss > end || end > AES_IMAGE_LIMIT || data_end - begin != bytes)
+		data_end > bss || bss > end || end > AES_IMAGE_LIMIT - AES_STACK_SLOT || data_end - begin != bytes)
 		return PTOS_EPLFMT;
-	uint32_t length = (end - begin + AES_IMAGE_PAGE - 1) & ~(AES_IMAGE_PAGE - 1);
+	uint32_t length = AES_IMAGE_LIMIT - begin;
 	int32_t r = ptos_map(begin,length);
 	if (r < 0) return r;
 	if ((uint32_t)r != begin) {
@@ -60,9 +73,12 @@ int32_t ptos_aes_image_load(void)
 		return r;
 	}
 	entry = start;
+	return_trap = finish;
 	text_end = code_end;
 	readonly_end = read_end;
 	state_size = end - read_end;
+	stack_base = (end + AES_IMAGE_PAGE - 1) & ~(AES_IMAGE_PAGE - 1);
+	stack_count = (AES_IMAGE_LIMIT - stack_base) / AES_STACK_SLOT;
 	mapped_size = length;
 	return 0;
 }
@@ -80,6 +96,9 @@ void ptos_aes_image_unload(void)
 	if (mapped_size) ptos_unmap(AES_IMAGE_BASE,mapped_size);
 	mapped_size = 0;
 	entry = 0;
+	return_trap = 0;
+	stack_count = 0;
+	memset(stacks,0,sizeof(stacks));
 }
 
 int ptos_aes_image_access(uint32_t address, uint32_t length, int writing)
@@ -87,6 +106,21 @@ int ptos_aes_image_access(uint32_t address, uint32_t length, int writing)
 	uint32_t low = writing ? readonly_end : AES_IMAGE_BASE;
 	uint32_t end = readonly_end + state_size;
 	return mapped_size && address >= low && address < end && length <= end - address;
+}
+
+static uint32_t stack_top(unsigned slot)
+{
+	return stack_base + (slot + 1) * AES_STACK_SLOT;
+}
+
+uint32_t ptos_aes_stack_bytes(uint32_t address)
+{
+	if (address < stack_base) return 0;
+	unsigned slot = (address - stack_base) / AES_STACK_SLOT;
+	if (slot >= stack_count || !stacks[slot].in_use || stacks[slot].owner != ptos_process)
+		return 0;
+	uint32_t top = stack_top(slot);
+	return address >= top - AES_STACK_BYTES ? top - address : 0;
 }
 
 void ptos_aes_select(uint32_t image)
@@ -103,6 +137,20 @@ void ptos_aes_select(uint32_t image)
 int ptos_aes_redirect(void)
 {
 	if (!entry) return 0;
+	unsigned slot = stack_count;
+	for (unsigned i = 0; i < stack_count; i++) {
+		if (stacks[i].in_use) continue;
+		if (stacks[i].owner == ptos_process) {
+			slot = i;
+			break;
+		}
+		if (slot == stack_count || (!stacks[i].owner && stacks[slot].owner))
+			slot = i;
+	}
+	if (slot == stack_count) {
+		m68k_set_reg(M68K_REG_D0,PTOS_ENSMEM);
+		return 1;
+	}
 	ptos_aes_select(ptos_process);
 	if (!active) {
 		active = malloc(sizeof(*active) + state_size);
@@ -114,8 +162,33 @@ int ptos_aes_redirect(void)
 		active->next = states;
 		states = active;
 	}
-	m68k_set_reg(M68K_REG_A2,m68k_get_reg(NULL,M68K_REG_PC));
+	struct aes_stack *stack = &stacks[slot];
+	uint32_t top = stack_top(slot);
+	/* Keep live stacks at distinct addresses when the emulator switches tasks.
+	 * Clear reused storage on image changes, without copying on every trap. */
+	if (stack->owner != ptos_process)
+		memset((void *)(uintptr_t)(top - AES_STACK_BYTES),0,AES_STACK_BYTES);
+	*stack = (struct aes_stack){ptos_process, m68k_get_reg(NULL,M68K_REG_SP),
+		m68k_get_reg(NULL,M68K_REG_PC), 1};
+	m68k_set_reg(M68K_REG_SP,top);
 	m68k_set_reg(M68K_REG_PC,entry);
+	return 1;
+}
+
+int ptos_aes_return(void)
+{
+	if (!return_trap || m68k_get_reg(NULL,M68K_REG_PPC) != return_trap) return 0;
+	uint32_t sp = m68k_get_reg(NULL,M68K_REG_SP);
+	if (sp <= stack_base) ptos_fault(sp, "invalid AES return stack");
+	unsigned slot = (sp - stack_base - 1) / AES_STACK_SLOT;
+	if (slot >= stack_count || sp != stack_top(slot) ||
+		!stacks[slot].in_use || stacks[slot].owner != ptos_process)
+		ptos_fault(sp, "invalid AES return stack");
+	struct aes_stack *stack = &stacks[slot];
+	/* The private return trap leaves the AES result in D0. */
+	m68k_set_reg(M68K_REG_SP,stack->caller_sp);
+	m68k_set_reg(M68K_REG_PC,stack->continuation);
+	stack->in_use = 0;
 	return 1;
 }
 
@@ -127,6 +200,9 @@ int ptos_aes_host_pc(void)
 
 void ptos_aes_drop(uint32_t image)
 {
+	for (unsigned slot = 0; slot < stack_count; slot++)
+		if (stacks[slot].owner == image)
+			stacks[slot] = (struct aes_stack){0};
 	for (struct aes_state **p = &states; *p; p = &(*p)->next) {
 		struct aes_state *s = *p;
 		if (s->owner != image) continue;
