@@ -25,8 +25,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          # Includes the native AESPB dispatcher and both m68k libaes builds.
-          ref: d0eeaf0e374ee4d5404d9ba43aaf1b52f2199bce
+          # Includes the FreeMiNT socket traps used by the native PRG tests.
+          ref: af65c85dde5c43b4f91ca779dd94c8836a66b020
           submodules: recursive
       - uses: actions/checkout@v4
         with:
@@ -93,7 +93,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: 94c43cb52d4254c8863ae25c4d1e47531981542f
+          ref: af65c85dde5c43b4f91ca779dd94c8836a66b020
           submodules: recursive
       - name: Check out the classic PRG regression disk sources (last-non-mmu)
         uses: actions/checkout@v4
