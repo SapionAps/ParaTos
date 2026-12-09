@@ -7,6 +7,7 @@
 #include "../../tos_errors.h"
 #ifdef PTOS_TEST_MINT_CALLS
 #include "mint_calls.h"
+#include "../socket_traps.h"
 #endif
 
 static char empty_tail[128];
@@ -203,6 +204,9 @@ int main(void)
 	int checkpoint = check_signal_checkpoint();
 	if (checkpoint) { printf("guest native signal checkpoint: %d\n", checkpoint); return 30; }
 	puts("pTOS guest pipe, poll and signals: PASS");
+	int sockets = test_socket_traps();
+	if (sockets) { printf("guest MiNT socket ABI check: %d\n", sockets); return 32; }
+	puts("pTOS guest FreeMiNT socket ABI: PASS");
 #endif
 	puts("pTOS guest semantics: PASS");
 #ifdef PTOS_TEST_EXEC_REPLACEMENT

@@ -102,6 +102,7 @@ foreach(fixture IN LISTS PTOS_FIXTURES)
 		DEPENDS ${PROJECT_SOURCE_DIR}/tests/ptos/${fixture}.c
 			${PROJECT_SOURCE_DIR}/tests/ptos/vdi_fixture.h
 			${PROJECT_SOURCE_DIR}/tests/ptos/mint_calls.h
+			${PROJECT_SOURCE_DIR}/tests/socket_traps.h
 			${PTOS_GUEST_LIBCMINI_DIR}/objs/crt0.o ${PTOS_GUEST_LIBCMINI_DIR}/libc.a
 		VERBATIM)
 	list(APPEND PTOS_GUEST_OUTPUTS ${output})

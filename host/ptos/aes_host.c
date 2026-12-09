@@ -364,10 +364,8 @@ static int32_t guest_fcntl(const uint64_t a[6])
 	int32_t fd = (int16_t)a[0];
 	uint64_t address = a[1];
 	unsigned code = a[2];
-	if (code == 1) {
-		fd = ptos_file_handle(fd);
-		return fd == PTOS_EIHNDL ? fd : ptos_call(0x104,fd,0,code,0);
-	}
+	if (code >= 1 && code <= 4)
+		return ptos_file_control(fd, address, code);
 	aes_endpoint *endpoint = *endpoint_link(ptos_process);
 	if (!endpoint || endpoint->wait_fd < 0 || fd != endpoint->wait_fd) return PTOS_EIHNDL;
 	switch (code) {

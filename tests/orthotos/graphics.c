@@ -313,7 +313,13 @@ static int accessory_aes_test(void)
 		.flags = PEXECVE_ACCESSORY,
 		.process_fd = -1
 	};
-	long pid = trap_1_wwlll(GEMDOS_PEXECVE, PEXECVE_START_ATTRS, &launch, sizeof(launch), 0);
+	/* The classic PRG linker can place the read-only segment on a
+	 * two-byte boundary. Pexecve requires a four-byte-aligned record. */
+	unsigned char storage[sizeof(launch) + 3];
+	volatile unsigned char *request = (void *)(((uintptr_t)storage + 3) & ~(uintptr_t)3);
+	const unsigned char *source = (const unsigned char *)&launch;
+	for (unsigned i = 0; i < sizeof(launch); i++) request[i] = source[i];
+	long pid = trap_1_wwlll(GEMDOS_PEXECVE, PEXECVE_START_ATTRS, request, sizeof(launch), 0);
 	long status = pid > 0 ? Pwaitpid(pid, PTOS_WAIT_EXIT_WORD, NULL) : pid;
 	if (status || pid <= 0) {
 		Cconws("Accessory status: "); diagnostic(pid); diagnostic(status); Cconws("\r\n");

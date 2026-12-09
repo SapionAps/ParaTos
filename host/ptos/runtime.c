@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include "m68k.h"
 #include "host.h"
+#include "native.h"
 #include "aes_image.h"
 #ifdef PARATOS_GUEST_AES
 #include "cuisbind.h"
@@ -214,6 +215,16 @@ int32_t ptos_task_io4(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t 
 	int32_t result = ptos_call(fn, a, b, c, d);
 	end_io(t);
 	return poll_interrupted && result == 0 ? TOS_EINTR : result;
+}
+
+int32_t ptos_task_socket_io(uint16_t fn, intptr_t a, intptr_t b, intptr_t c,
+	intptr_t d, intptr_t e, intptr_t f, void *buffer)
+{
+	if (ptos_signal_pending()) return TOS_EINTR;
+	task *t = begin_io(buffer);
+	int32_t result = ptos_native_call6(fn, a, b, c, d, e, f);
+	end_io(t);
+	return result;
 }
 
 #ifdef PARATOS_GUEST_AES

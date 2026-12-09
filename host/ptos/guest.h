@@ -39,7 +39,10 @@ int32_t ptos_file_handle(int16_t handle);
 int32_t ptos_file_open(uint16_t fn, const char *path, uint16_t mode);
 int32_t ptos_file_dup(int16_t handle);
 int32_t ptos_file_close(int16_t handle);
+int32_t ptos_file_control(int16_t handle, uint32_t arg, uint16_t command);
 int32_t ptos_file_pipe(uint32_t output);
+int32_t ptos_file_adopt_handles(const int16_t *handles, unsigned count);
+int32_t ptos_guest_socket_call(uint16_t fn, uint32_t sp);
 int32_t ptos_file_poll(uint32_t address, uint32_t count, uint32_t high, uint32_t low);
 int32_t ptos_file_force(int16_t standard, int16_t handle);
 

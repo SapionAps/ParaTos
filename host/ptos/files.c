@@ -155,6 +155,26 @@ int32_t ptos_file_handle(int16_t handle)
 	return handle;
 }
 
+int32_t ptos_file_control(int16_t handle, uint32_t arg, uint16_t command)
+{
+	int32_t fd = ptos_file_handle(handle);
+	int32_t value, rc;
+
+	if (fd == PTOS_EIHNDL) return fd;
+	switch (command)
+	{
+	case 1: case 2: case 3: case 4: /* F_GETFD, F_SETFD, F_GETFL, F_SETFL */
+		return ptos_call(GEMDOS_OP_FCNTL, fd, arg, command, 0);
+	case 0x4601: case 0x4602: case 0x4605: /* FIONREAD, FIONWRITE, FIOEXCEPT */
+		if (!ptos_guest_range(arg, 4)) return PTOS_EIMBA;
+		rc = ptos_call(GEMDOS_OP_FCNTL, fd, (intptr_t)&value, command, 0);
+		if (rc >= 0) m68k_write_memory_32(arg, value);
+		return rc;
+	default:
+		return PTOS_ENOSYS;
+	}
+}
+
 int32_t ptos_file_open(uint16_t fn, const char *path, uint16_t mode)
 {
 	int32_t handle = ptos_call(fn, (intptr_t)path, mode, 0, 0);
@@ -186,27 +206,33 @@ int32_t ptos_file_close(int16_t handle)
 	return ptos_call(GEMDOS_OP_FCLOSE, handle, 0, 0, 0);
 }
 
+/* A native syscall has already installed these descriptors. Either register
+ * every one in the legacy guest table or close the entire batch. */
+int32_t ptos_file_adopt_handles(const int16_t *handles, unsigned count)
+{
+	if (!legacy) return 0;
+	for (unsigned i = 0; i < count; i++)
+	{
+		int32_t result = remember(handles[i], 1);
+		if (result < 0)
+		{
+			for (unsigned j = 0; j < i; j++) ptos_file_close(handles[j]);
+			for (unsigned j = i; j < count; j++)
+				ptos_call(GEMDOS_OP_FCLOSE, handles[j], 0, 0, 0);
+			return result;
+		}
+	}
+	return 0;
+}
+
 int32_t ptos_file_pipe(uint32_t output)
 {
 	int16_t handles[2];
 	if (!ptos_guest_range(output, 4)) return PTOS_EIMBA;
 	int32_t result = ptos_call(GEMDOS_OP_FPIPE, (intptr_t)handles, 0, 0, 0);
 	if (result < 0) return result;
-	if (legacy)
-	{
-		result = remember(handles[0], 1);
-		if (result >= 0)
-		{
-			result = remember(handles[1], 1);
-			if (result < 0) ptos_file_close(handles[0]);
-		}
-		else ptos_call(GEMDOS_OP_FCLOSE, handles[0], 0, 0, 0);
-		if (result < 0)
-		{
-			ptos_call(GEMDOS_OP_FCLOSE, handles[1], 0, 0, 0);
-			return result;
-		}
-	}
+	result = ptos_file_adopt_handles(handles, 2);
+	if (result < 0) return result;
 	m68k_write_memory_16(output, handles[0]);
 	m68k_write_memory_16(output + 2, handles[1]);
 	return 0;
