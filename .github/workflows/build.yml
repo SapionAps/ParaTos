@@ -26,7 +26,7 @@ jobs:
         with:
           repository: kelihlodversson/pTOS
           # Includes the FreeMiNT socket traps used by the native PRG tests.
-          ref: af65c85dde5c43b4f91ca779dd94c8836a66b020
+          ref: 43a7dbbff481faba4e32bfa0073b3134b13a19e7
           submodules: recursive
       - uses: actions/checkout@v4
         with:
@@ -93,7 +93,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: af65c85dde5c43b4f91ca779dd94c8836a66b020
+          ref: 43a7dbbff481faba4e32bfa0073b3134b13a19e7
           submodules: recursive
       - name: Check out the classic PRG regression disk sources (last-non-mmu)
         uses: actions/checkout@v4
