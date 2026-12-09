@@ -329,8 +329,8 @@ void staged_test(BASEPAGE *bp, BASEPAGE *entry_basepage)
 	if (sockets) {
 		char error[] = "OrthoTOS FreeMiNT socket ABI check: 00\r\n";
 
-		error[35] = '0' + sockets / 10;
-		error[36] = '0' + sockets % 10;
+		error[sizeof(error) - 5] = '0' + sockets / 10;
+		error[sizeof(error) - 4] = '0' + sockets % 10;
 		Cconws(error);
 	}
 	CHECK(!sockets);
