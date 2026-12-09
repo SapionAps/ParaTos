@@ -2,6 +2,7 @@
 #include <mint/mintbind.h>
 #include <mint/osbind.h>
 #include <stdint.h>
+#include "../tos_errors.h"
 
 /* Raw m68k programs deliberately spell out the trap payloads independently
  * of the bridge and pt/libc's BSD wrappers. */
@@ -63,6 +64,12 @@ static int test_socket_traps(void)
 	iov.length = 1;
 	message.vectors = &iov;
 	message.count = 1;
+	/* GEMDOS rejects an oversized packet before touching its payload. The
+	 * bridge must preserve that result for both forms of the send call. */
+	iov.length = INT32_MAX;
+	if (Fsendto(pair[0], &data, iov.length, 0, 0, 0) != TOS_EMSGSIZE ||
+		Fsendmsg(pair[0], &message, 0) != TOS_EMSGSIZE) return 14;
+	iov.length = 1;
 	message.rights = &sent;
 	message.rightslen = 2;
 	if (Fsendmsg(pair[0], &message, 0x10000000L) != 1 || Fclose(sent)) return 11;

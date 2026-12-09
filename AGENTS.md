@@ -126,6 +126,9 @@ Follow local style in each file and avoid unrelated reformatting.
 - Use `m68k_read_field` / `m68k_write_field` for struct members.
 - Avoid raw pointer casting into emulated RAM unless pattern already exists.
 - Be explicit about endian conversions (host vs emulated big-endian).
+- The native pTOS backend shares the guest's process privileges. Let GEMDOS validate
+  payload pointers passed through unchanged. Use guest-memory helpers for metadata
+  and buffers the adapter itself must read or write during ABI translation.
 
 ### 5.8 Logging and Diagnostics
 

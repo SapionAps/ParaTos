@@ -108,8 +108,6 @@ static int32_t guest_datagram(uint16_t fn, int32_t fd, uint32_t sp)
 	native_address name = {0};
 	const bool receive = fn == GEMDOS_OP_FRECVFROM;
 
-	if (length < 0) return PTOS_EINVAL;
-	if (length && !ptos_guest_range(address, length)) return PTOS_EIMBA;
 	if (name_ptr)
 	{
 		if (receive)
@@ -123,6 +121,7 @@ static int32_t guest_datagram(uint16_t fn, int32_t fd, uint32_t sp)
 			result = address_in(&name, name_ptr, name_len);
 		if (result < 0) return result;
 	}
+	/* GEMDOS consumes the payload directly in this process's address space. */
 	result = ptos_native_call6(fn, fd, address, length, flags,
 		name_ptr ? (intptr_t)&name : 0, receive ? (name_ptr ? (intptr_t)&length_out : 0) : (intptr_t)name_len);
 	if (result >= 0 && receive && name_ptr)
@@ -171,8 +170,6 @@ static int32_t guest_message(int32_t fd, bool receive, uint32_t header, uint32_t
 	{
 		uint32_t ptr = m68k_read_memory_32(vector + i * 8);
 		int32_t len = m68k_read_memory_32(vector + i * 8 + 4);
-		if (len < 0) { result = PTOS_EINVAL; goto done; }
-		if (len && !ptos_guest_range(ptr, len)) { result = PTOS_EIMBA; goto done; }
 		msg.iov[i] = (native_iov){ (void *)(uintptr_t)ptr, len };
 	}
 	if (!receive)
