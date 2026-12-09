@@ -155,6 +155,26 @@ int32_t ptos_file_handle(int16_t handle)
 	return handle;
 }
 
+int32_t ptos_file_control(int16_t handle, uint32_t arg, uint16_t command)
+{
+	int32_t fd = ptos_file_handle(handle);
+	int32_t value, rc;
+
+	if (fd == PTOS_EIHNDL) return fd;
+	switch (command)
+	{
+	case 1: case 2: case 3: case 4: /* F_GETFD, F_SETFD, F_GETFL, F_SETFL */
+		return ptos_call(GEMDOS_OP_FCNTL, fd, arg, command, 0);
+	case 0x4601: case 0x4602: case 0x4605: /* FIONREAD, FIONWRITE, FIOEXCEPT */
+		if (!ptos_guest_range(arg, 4)) return PTOS_EIMBA;
+		rc = ptos_call(GEMDOS_OP_FCNTL, fd, (intptr_t)&value, command, 0);
+		if (rc >= 0) m68k_write_memory_32(arg, value);
+		return rc;
+	default:
+		return PTOS_ENOSYS;
+	}
+}
+
 int32_t ptos_file_open(uint16_t fn, const char *path, uint16_t mode)
 {
 	int32_t handle = ptos_call(fn, (intptr_t)path, mode, 0, 0);

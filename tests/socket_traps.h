@@ -2,7 +2,6 @@
 #include <mint/mintbind.h>
 #include <mint/osbind.h>
 #include <stdint.h>
-#include <string.h>
 
 /* Raw m68k programs deliberately spell out the trap payloads independently
  * of the bridge and pt/libc's BSD wrappers. */
@@ -36,10 +35,12 @@ static int test_socket_traps(void)
 	client = Fsocket(1, 1, 0);
 	if (server < 0 || client < 0) return 1;
 	if (Fbind(server, &address, sizeof(address)) || Flisten(server, 2) ||
-		Fconnect(client, &address, sizeof(address))) return 2;
+		Fcntl(client, 0x100, 4) || Fconnect(client, &address, sizeof(address)) != -325L) return 2;
 	connection = Faccept(server, 0, 0);
 	if (connection < 0 || Fgetpeername(client, &received, &size) ||
-		received.family != 1 || strcmp(received.path, address.path)) return 3;
+		received.family != 1) return 3;
+	for (unsigned i = 0; i < sizeof("C:\\GSOCK.TMP"); i++)
+		if (received.path[i] != address.path[i]) return 3;
 	if (Fsetsockopt(client, 0xffffL, 7, &limit, sizeof(limit))) return 4;
 	size = sizeof(limit);
 	limit = 0;
@@ -68,7 +69,7 @@ static int test_socket_traps(void)
 	message.rights = &got;
 	if (Frecvmsg(pair[1], &message, 0x70000000L) != 1 ||
 		message.rightslen != 2 || message.flags != 8 || got < 0) return 12;
-	if (Fread(got, 1, &data) != 1 || data != 'G' || Fclose(got) ||
+	if ((Fcntl(got, 0, 1) & 1) != 1 || Fread(got, 1, &data) != 1 || data != 'G' || Fclose(got) ||
 		Fclose(pair[0]) || Fclose(pair[1]) || Fdelete("C:\\GRIGHTS.TMP"))
 		return 13;
 

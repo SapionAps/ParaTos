@@ -83,7 +83,7 @@ static int32_t guest_names(uint16_t fn, int32_t fd, uint32_t ptr, uint32_t lenpt
 	}
 	result = ptos_call(fn, fd, ptr ? (intptr_t)&name : 0, ptr ? (intptr_t)&len : 0, 0);
 	if (result < 0) return result;
-	if (fn == 0x162)
+	if (fn == GEMDOS_OP_FACCEPT)
 	{
 		int16_t accepted = result;
 		int32_t status = ptos_file_adopt_handles(&accepted, 1);
@@ -106,7 +106,7 @@ static int32_t guest_datagram(uint16_t fn, int32_t fd, uint32_t sp)
 	uint32_t name_len = m68k_read_memory_32(sp + 20);
 	int32_t capacity = 0, length_out = 0, result;
 	native_address name = {0};
-	const bool receive = fn == 0x168;
+	const bool receive = fn == GEMDOS_OP_FRECVFROM;
 
 	if (length < 0) return PTOS_EINVAL;
 	if (length && !ptos_guest_range(address, length)) return PTOS_EIMBA;
@@ -209,7 +209,7 @@ static int32_t guest_options(uint16_t fn, int32_t fd, uint32_t sp)
 	uint32_t value = m68k_read_memory_32(sp + 12), len = m68k_read_memory_32(sp + 16);
 	int32_t native[3] = {0}, size, result;
 
-	if (fn == 0x16a)
+	if (fn == GEMDOS_OP_FSETSOCKOPT)
 	{
 		/* The implemented local setters take a single MiNT LONG. */
 		if (len != 4) return PTOS_EINVAL;
@@ -233,11 +233,11 @@ static int32_t guest_options(uint16_t fn, int32_t fd, uint32_t sp)
 
 int32_t ptos_guest_socket_call(uint16_t fn, uint32_t sp)
 {
-	if (fn == 0x160 || fn == 0x161)
+	if (fn == GEMDOS_OP_FSOCKET || fn == GEMDOS_OP_FSOCKETPAIR)
 	{
 		int32_t family = m68k_read_memory_32(sp + 2), type = m68k_read_memory_32(sp + 6);
 		int32_t protocol = m68k_read_memory_32(sp + 10);
-		if (fn == 0x160)
+		if (fn == GEMDOS_OP_FSOCKET)
 		{
 			int32_t rc = Fsocket(family, type, protocol);
 			if (rc < 0) return rc;
@@ -261,9 +261,9 @@ int32_t ptos_guest_socket_call(uint16_t fn, uint32_t sp)
 	uint32_t first = m68k_read_memory_32(sp + 4);
 	switch (fn)
 	{
-	case 0x162: case 0x16c: case 0x16d:
+	case GEMDOS_OP_FACCEPT: case GEMDOS_OP_FGETPEERNAME: case GEMDOS_OP_FGETSOCKNAME:
 		return guest_names(fn, fd, first, m68k_read_memory_32(sp + 8));
-	case 0x163: case 0x164:
+	case GEMDOS_OP_FCONNECT: case GEMDOS_OP_FBIND:
 	{
 		uint32_t len = m68k_read_memory_32(sp + 8);
 		native_address address;
@@ -271,14 +271,14 @@ int32_t ptos_guest_socket_call(uint16_t fn, uint32_t sp)
 		if (rc < 0) return rc;
 		return ptos_call(fn, fd, (intptr_t)&address, len, 0);
 	}
-	case 0x165: return Flisten(fd, first);
-	case 0x166: case 0x167:
-		return guest_message(fd, fn == 0x166, first, m68k_read_memory_32(sp + 8));
-	case 0x168: case 0x169:
+	case GEMDOS_OP_FLISTEN: return Flisten(fd, first);
+	case GEMDOS_OP_FRECVMSG: case GEMDOS_OP_FSENDMSG:
+		return guest_message(fd, fn == GEMDOS_OP_FRECVMSG, first, m68k_read_memory_32(sp + 8));
+	case GEMDOS_OP_FRECVFROM: case GEMDOS_OP_FSENDTO:
 		return guest_datagram(fn, fd, sp);
-	case 0x16a: case 0x16b:
+	case GEMDOS_OP_FSETSOCKOPT: case GEMDOS_OP_FGETSOCKOPT:
 		return guest_options(fn, fd, sp);
-	case 0x16e: return Fshutdown(fd, first);
+	case GEMDOS_OP_FSHUTDOWN: return Fshutdown(fd, first);
 	default: return PTOS_ENOSYS;
 	}
 }

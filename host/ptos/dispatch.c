@@ -96,7 +96,7 @@ void dispatch_gemdos_trap(void)
 	uint16_t fn = word(sp, 0);
 	/* These handlers can join or suspend the native thread. Finish the
 	 * Musashi timeslice first so peers cannot overwrite its scratch state. */
-	if (((fn >= 0x160 && fn <= 0x16e) || blocking_io(fn) || fn == GEMDOS_OP_PEXEC || fn == GEMDOS_OP_SYIELD || fn == GEMDOS_OP_PWAIT ||
+	if (((fn >= GEMDOS_OP_FSOCKET && fn <= GEMDOS_OP_FSHUTDOWN) || blocking_io(fn) || fn == GEMDOS_OP_PEXEC || fn == GEMDOS_OP_SYIELD || fn == GEMDOS_OP_PWAIT ||
 		fn == GEMDOS_OP_PWAIT3 || fn == GEMDOS_OP_PWAITPID) &&
 		ptos_defer_trap(dispatch_gemdos_trap)) return;
 #ifdef PARATOS_TRACE
@@ -168,6 +168,7 @@ void dispatch_gemdos_trap(void)
 		r = ptos_task_io(fn, (int16_t)word(sp, 2), 0, 0, NULL); break;
 	case GEMDOS_OP_FCLOSE: r = ptos_file_close(word(sp, 2)); break;
 	case GEMDOS_OP_FDUP: r = ptos_file_dup(word(sp, 2)); break;
+	case GEMDOS_OP_FCNTL: r = ptos_file_control(word(sp, 2), lng(sp, 4), word(sp, 8)); break;
 	case GEMDOS_OP_FPIPE: r = ptos_file_pipe(lng(sp, 2)); break;
 	case GEMDOS_OP_FPOLL_TIME64:
 		r = ptos_file_poll(lng(sp, 2), lng(sp, 6), lng(sp, 10), lng(sp, 14)); break;
@@ -343,7 +344,7 @@ void dispatch_gemdos_trap(void)
 		break;
 	}
 	default:
-		if (fn >= 0x160 && fn <= 0x16e) r = ptos_guest_socket_call(fn, sp);
+		if (fn >= GEMDOS_OP_FSOCKET && fn <= GEMDOS_OP_FSHUTDOWN) r = ptos_guest_socket_call(fn, sp);
 		break; /* unimplemented ABIs must not forward guest structures blindly */
 	}
 	m68k_set_reg(M68K_REG_D0, (uint32_t)r);

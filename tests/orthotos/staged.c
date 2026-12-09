@@ -326,7 +326,13 @@ void staged_test(BASEPAGE *bp, BASEPAGE *entry_basepage)
 	/* Socket traps are implemented in GEMDOS. The native PRG calls
 	 * directly, with no redirection through OrthoTOS's fallback hook. */
 	int sockets = test_socket_traps();
-	if (sockets) printf("OrthoTOS FreeMiNT socket ABI check: %d\n", sockets);
+	if (sockets) {
+		char error[] = "OrthoTOS FreeMiNT socket ABI check: 00\r\n";
+
+		error[35] = '0' + sockets / 10;
+		error[36] = '0' + sockets % 10;
+		Cconws(error);
+	}
 	CHECK(!sockets);
 	Cconws("OrthoTOS native FreeMiNT socket ABI: PASS\r\n");
 	graphics_test();
