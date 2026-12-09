@@ -178,6 +178,35 @@ static void shutdown_parent(void)
 }
 
 #ifdef PTOS_TEST_MINT_CALLS
+static short socket_pair[2];
+
+static void socket_child(void)
+{
+	char request = 0;
+	if (Frecvfrom(socket_pair[1], &request, 1, 0, 0, 0) != 1 || request != 'Q' ||
+		Fsendto(socket_pair[1], "R", 1, 0, 0, 0) != 1)
+		Pterm(1);
+	Pterm(0);
+}
+
+static int check_blocking_sockets(void)
+{
+	char reply = 0;
+	if (Fsocketpair(1, 1, 0, socket_pair) ||
+		Fcntl(socket_pair[0], 0, 2) || Fcntl(socket_pair[1], 0, 2))
+		return 1;
+	long pid = start(socket_child, 106, 1);
+	if (pid <= 0) return 2;
+	/* The child can block before the request arrives. The parent can
+	 * block before the reply arrives. Both must release the CPU lock. */
+	if (Fsendto(socket_pair[0], "Q", 1, 0, 0, 0) != 1 ||
+		Frecvfrom(socket_pair[0], &reply, 1, 0, 0, 0) != 1 || reply != 'R')
+		return 3;
+	if (Pwaitpid((short)pid, 0, 0L) != (pid << 16) ||
+		Fclose(socket_pair[0]) || Fclose(socket_pair[1])) return 4;
+	return 0;
+}
+
 static void pausing_child(void)
 {
 	child_pid = Pgetpid();
@@ -250,6 +279,13 @@ int main(void)
 	}
 	puts("Pclone guest modes: PASS");
 #ifdef PTOS_TEST_MINT_CALLS
+	int socket_result = check_blocking_sockets();
+	if (socket_result)
+	{
+		printf("Pclone guest blocking sockets failed at %d\n", socket_result);
+		return 18;
+	}
+	puts("Pclone guest blocking sockets: PASS");
 	int signal_result = check_signalled_child();
 	if (signal_result)
 	{

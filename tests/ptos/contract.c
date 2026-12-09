@@ -14,6 +14,7 @@
 #include <poll.h>
 #include "m68k.h"
 #include "host.h"
+#include "native.h"
 #include "memory.h"
 #include "guest.h"
 #include "tasks.h"
@@ -188,6 +189,13 @@ static int32_t fake_wait(int pid, int flags)
 		}
 		pthread_cond_wait(&native_finished, &native_lock);
 	}
+}
+
+int32_t ptos_native_call6(uint16_t fn, intptr_t a, intptr_t b, intptr_t c,
+	intptr_t d, intptr_t e, intptr_t f)
+{
+	assert(e == 0 && f == 0);
+	return ptos_call(fn, a, b, c, d);
 }
 
 int32_t ptos_map(uint32_t address, uint32_t length)

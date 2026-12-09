@@ -45,6 +45,8 @@ int32_t ptos_task_wait(int16_t pid, int16_t flags, uint32_t usage);
 int32_t ptos_task_exec(uint16_t mode, const char *path, char *const argv[], char *const envp[]);
 void ptos_task_yield(void);
 int32_t ptos_task_io(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, void *buffer);
+int32_t ptos_task_socket_io(uint16_t fn, intptr_t a, intptr_t b, intptr_t c,
+	intptr_t d, intptr_t e, intptr_t f, void *buffer);
 int32_t ptos_task_io4(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d, void *buffer);
 #ifdef PARATOS_GUEST_AES
 int32_t ptos_task_cuis(unsigned op, const uint64_t args[6]);

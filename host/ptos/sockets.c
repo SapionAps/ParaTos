@@ -4,7 +4,7 @@
 #include "m68k.h"
 #include "guest.h"
 #include "memory.h"
-#include "native.h"
+#include "tasks.h"
 #include "../../tos_errors.h"
 
 /* FreeMiNT's trap frame uses 16-bit families and descriptors, 32-bit
@@ -81,7 +81,11 @@ static int32_t guest_names(uint16_t fn, int32_t fd, uint32_t ptr, uint32_t lenpt
 		if (result < 0) return result;
 		len = capacity < UNIX_ADDR_BYTES ? capacity : UNIX_ADDR_BYTES;
 	}
-	result = ptos_call(fn, fd, ptr ? (intptr_t)&name : 0, ptr ? (intptr_t)&len : 0, 0);
+	if (fn == GEMDOS_OP_FACCEPT)
+		result = ptos_task_socket_io(fn, fd, ptr ? (intptr_t)&name : 0,
+			ptr ? (intptr_t)&len : 0, 0, 0, 0, NULL);
+	else
+		result = ptos_call(fn, fd, ptr ? (intptr_t)&name : 0, ptr ? (intptr_t)&len : 0, 0);
 	if (result < 0) return result;
 	if (fn == GEMDOS_OP_FACCEPT)
 	{
@@ -122,8 +126,8 @@ static int32_t guest_datagram(uint16_t fn, int32_t fd, uint32_t sp)
 		if (result < 0) return result;
 	}
 	/* GEMDOS consumes the payload directly in this process's address space. */
-	result = ptos_native_call6(fn, fd, address, length, flags,
-		name_ptr ? (intptr_t)&name : 0, receive ? (name_ptr ? (intptr_t)&length_out : 0) : (intptr_t)name_len);
+	result = ptos_task_socket_io(fn, fd, address, length, flags,
+		name_ptr ? (intptr_t)&name : 0, receive ? (name_ptr ? (intptr_t)&length_out : 0) : (intptr_t)name_len, NULL);
 	if (result >= 0 && receive && name_ptr)
 	{
 		address_out(name_ptr, capacity, &name, length_out);
@@ -180,11 +184,11 @@ static int32_t guest_message(int32_t fd, bool receive, uint32_t header, uint32_t
 			if (native == PTOS_EIHNDL) { result = native; goto done; }
 			rights[i] = native;
 		}
-		result = Fsendmsg(fd, &msg, flags);
+		result = ptos_task_socket_io(GEMDOS_OP_FSENDMSG, fd, (intptr_t)&msg, flags, 0, 0, 0, msg.iov);
 	}
 	else
 	{
-		result = Frecvmsg(fd, &msg, flags);
+		result = ptos_task_socket_io(GEMDOS_OP_FRECVMSG, fd, (intptr_t)&msg, flags, 0, 0, 0, msg.iov);
 		if (result < 0) goto done;
 		int32_t status = ptos_file_adopt_handles(rights, msg.rightslen / 2);
 		if (status < 0) { result = status; goto done; }
@@ -266,6 +270,8 @@ int32_t ptos_guest_socket_call(uint16_t fn, uint32_t sp)
 		native_address address;
 		int32_t rc = address_in(&address, first, len);
 		if (rc < 0) return rc;
+		if (fn == GEMDOS_OP_FCONNECT)
+			return ptos_task_socket_io(fn, fd, (intptr_t)&address, len, 0, 0, 0, NULL);
 		return ptos_call(fn, fd, (intptr_t)&address, len, 0);
 	}
 	case GEMDOS_OP_FLISTEN: return Flisten(fd, first);
