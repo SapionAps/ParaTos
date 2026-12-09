@@ -7,7 +7,7 @@
  * of the bridge and pt/libc's BSD wrappers. */
 static int test_socket_traps(void)
 {
-	struct {
+	static struct {
 		uint16_t family;
 		char path[128];
 	} address = { 1, "C:\\GSOCK.TMP" }, received = {0};
@@ -15,7 +15,7 @@ static int test_socket_traps(void)
 		void *base;
 		int32_t length;
 	} iov;
-	struct {
+	static struct {
 		void *name;
 		int32_t namelen;
 		void *vectors;

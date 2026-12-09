@@ -327,7 +327,7 @@ void staged_test(BASEPAGE *bp, BASEPAGE *entry_basepage)
 	 * directly, with no redirection through OrthoTOS's fallback hook. */
 	int sockets = test_socket_traps();
 	if (sockets) {
-		char error[] = "OrthoTOS FreeMiNT socket ABI check: 00\r\n";
+		static char error[] = "OrthoTOS FreeMiNT socket ABI check: 00\r\n";
 
 		error[sizeof(error) - 5] = '0' + sockets / 10;
 		error[sizeof(error) - 4] = '0' + sockets % 10;
