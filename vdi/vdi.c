@@ -44,7 +44,7 @@ static int32_t shape(paratos_vdi_control *c, int *ni, int *np)
 	#ifdef PARATOS_GUEST_AES
 	case 2: /* Physical workstation explicitly opened by the guest AES image. */
 #endif
-	case VDI_CLOSE: break;
+	case VDI_CLOSE: case VDI_HIDE_CURSOR: break;
 	case VDI_POLYLINE:
 		if (c->nptsin < 2 || c->nptsin > VDI_MAX_POINTS) return VDI_EINVAL;
 		points = c->nptsin; break;
@@ -52,7 +52,7 @@ static int32_t shape(paratos_vdi_control *c, int *ni, int *np)
 		if (c->nintin > VDI_MAX_INTEGERS) return VDI_EINVAL;
 		input = c->nintin; points = 1; break;
 	case VDI_GDP:
-		if (c->subcode == VDI_GDP_BAR) {
+		if (c->subcode == VDI_GDP_BAR || c->subcode == VDI_GDP_ELLIPSE) {
 			points = 2;
 			break;
 		}
@@ -74,6 +74,8 @@ static int32_t shape(paratos_vdi_control *c, int *ni, int *np)
 		input = c->nintin;
 		*ni = c->code == VDI_LOAD_FONTS;
 		break;
+	case VDI_LINE_ATTRIBUTES: case VDI_MARKER_ATTRIBUTES: *ni = 3; *np = 1; break;
+	case VDI_FILL_ATTRIBUTES: *ni = 5; break;
 	case VDI_TEXT_ATTRIBUTES: *ni = 6; *np = 2; break;
 	case VDI_INQUIRE: input = 1; *ni = 45; *np = 6; break;
 	case VDI_PIXEL: points = 1; *ni = 2; break;
@@ -87,7 +89,14 @@ static int32_t shape(paratos_vdi_control *c, int *ni, int *np)
 		input = c->nintin; *np = 4; break;
 	case VDI_TEXT_WIDTH: input = 1; *ni = 1; *np = 3; break;
 	case VDI_FONT_INFO: *ni = 2; *np = 5; break;
-	case VDI_CLIP: input = 1; points = 2; break;
+	case VDI_QUERY_MOUSE: *ni = 1; *np = 1; break;
+	case VDI_QUERY_KEY_STATE: *ni = 1; break;
+	case VDI_SHOW_CURSOR: case VDI_CLIP:
+		/* Classic VDI reads intin[0] even when the binding reports zero words. */
+		if (c->nintin == 0) c->nintin = 1;
+		input = 1;
+		if (c->code == VDI_CLIP && c->nptsin != 0) points = 2;
+		break;
 	/* Font chains and 68k callback addresses cannot be native pointers. */
 	default: return VDI_ENOSYS;
 	}
@@ -193,6 +202,8 @@ int32_t paratos_vdi_marshal(uint32_t address, const paratos_vdi_host *host)
 	int16_t input[VDI_MAX_INTEGERS] = {0}, points[VDI_MAX_POINTS * 2] = {0};
 	int16_t output[45] = {0}, outpoints[12] = {0};
 	read_words(pointers[1], input, control.nintin);
+	if (control.code == VDI_CLIP && input[0] && control.nptsin == 0)
+		return VDI_EINVAL;
 	read_words(pointers[2], points, control.nptsin * 2);
 	/* Some classic callers omit the font selector. Native VDI takes one
 	 * integer, so use the zero-initialized selector after copying guest input. */

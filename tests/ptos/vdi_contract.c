@@ -17,6 +17,17 @@ static int32_t native_error;
 static int malformed_counts, fail_close, check_raster;
 static int16_t last_input, last_x, last_y;
 
+static void inquiry_result(paratos_vdi_pb *block, int words, int points)
+{
+	block->control->nintout = words;
+	block->control->nptsout = points;
+	for (int i = 0; i < words; i++) block->intout[i] = 0x1234 + i;
+	if (points) {
+		block->ptsout[0] = -20;
+		block->ptsout[1] = 40;
+	}
+}
+
 int32_t ptos_native_vdi(paratos_vdi_pb *block)
 {
 	paratos_vdi_control *c = block->control;
@@ -60,6 +71,25 @@ int32_t ptos_native_vdi(paratos_vdi_pb *block)
 	{
 	case VDI_LINE_COLOR:
 		last_input = block->intin[0]; block->intout[0] = 0x2345; c->nintout = 1; break;
+	case VDI_SHOW_CURSOR: case VDI_CLIP:
+		assert(c->nintin == 1);
+		last_input = block->intin[0];
+		if (c->code == VDI_CLIP && c->nptsin == 2) {
+			last_x = block->ptsin[0];
+			last_y = block->ptsin[3];
+		}
+		break;
+	case VDI_HIDE_CURSOR:
+		assert(!c->nintin && !c->nptsin);
+		break;
+	case VDI_LINE_ATTRIBUTES: case VDI_MARKER_ATTRIBUTES:
+		inquiry_result(block, 3, 1); break;
+	case VDI_FILL_ATTRIBUTES:
+		inquiry_result(block, 5, 0); break;
+	case VDI_QUERY_MOUSE:
+		inquiry_result(block, 1, 1); break;
+	case VDI_QUERY_KEY_STATE:
+		inquiry_result(block, 1, 0); break;
 	case VDI_LOAD_FONTS: case VDI_UNLOAD_FONTS:
 		assert(c->nintin == 1 && c->nptsin == 0);
 		last_input = block->intin[0];
@@ -88,6 +118,8 @@ int32_t ptos_native_vdi(paratos_vdi_pb *block)
 		if (c->subcode == VDI_GDP_JUSTIFIED) {
 			assert(c->nintin == 3 && block->intin[0] == 1 && block->intin[2] == 'A');
 			assert(block->ptsin[0] == 3 && block->ptsin[2] == 80);
+		} else if (c->subcode == VDI_GDP_ELLIPSE) {
+			assert(c->nintin == 0 && block->ptsin[0] == -20 && block->ptsin[3] == 40);
 		} else assert(c->subcode == VDI_GDP_BAR && c->nintin == 0);
 		break;
 	case VDI_COPY: case VDI_TRANSFORM: {
@@ -209,6 +241,47 @@ void test_vdi(void)
 	assert(invoke() == 0 && last_input == 0x1234 && m68k_read_memory_16(CONTROL + 8) == 0);
 	request(11, 0, 2, handle); m68k_write_memory_16(CONTROL + 10, 1);
 	assert(invoke() == 0 && m68k_read_memory_16(CONTROL + 10) == 1);
+	request(VDI_GDP, 0, 2, handle); m68k_write_memory_16(CONTROL + 10, VDI_GDP_ELLIPSE);
+	m68k_write_memory_16(POINTS, -20); m68k_write_memory_16(POINTS + 6, 40);
+	assert(invoke() == 0 && m68k_read_memory_16(CONTROL + 10) == VDI_GDP_ELLIPSE);
+	request(VDI_CLIP, 0, 2, handle);
+	m68k_write_memory_16(INPUT, 1);
+	assert(invoke() == 0 && last_input == 1 && last_x == -20 && last_y == 40);
+	assert(m68k_read_memory_16(CONTROL + 6) == 0);
+	request(VDI_CLIP, 0, 0, handle);
+	assert(invoke() == PTOS_EINVAL); /* Enabled clipping needs two corners. */
+	m68k_write_memory_16(INPUT, 0);
+	m68k_write_memory_32(PB + 8, PTOS_NATIVE_BASE);
+	assert(invoke() == 0 && last_input == 0);
+	m68k_write_memory_32(PB + 4, PTOS_NATIVE_BASE);
+	assert(invoke() == PTOS_EIMBA); /* The legacy flag still needs a readable word. */
+	request(VDI_HIDE_CURSOR, 0, 0, handle);
+	m68k_write_memory_32(PB + 4, PTOS_NATIVE_BASE);
+	assert(invoke() == 0);
+	request(VDI_SHOW_CURSOR, 0, 0, handle);
+	m68k_write_memory_16(INPUT, 1);
+	assert(invoke() == 0 && last_input == 1);
+	request(VDI_SHOW_CURSOR, 1, 0, handle);
+	m68k_write_memory_16(INPUT, 0);
+	assert(invoke() == 0 && last_input == 0);
+	const struct { uint16_t code, words, points; } inquiries[] = {
+		{VDI_LINE_ATTRIBUTES, 3, 1}, {VDI_MARKER_ATTRIBUTES, 3, 1}, {VDI_FILL_ATTRIBUTES, 5, 0},
+		{VDI_QUERY_MOUSE, 1, 1}, {VDI_QUERY_KEY_STATE, 1, 0}
+	};
+	for (unsigned int i = 0; i < sizeof(inquiries) / sizeof(inquiries[0]); i++) {
+		unsigned int words = inquiries[i].words, points = inquiries[i].points;
+		request(inquiries[i].code, 0, 0, handle);
+		assert(invoke() == 0);
+		assert(m68k_read_memory_16(CONTROL + 8) == words);
+		assert(m68k_read_memory_16(CONTROL + 4) == points);
+		assert(m68k_read_memory_16(OUTPUT + (words - 1) * 2) == 0x1234 + words - 1);
+		assert(m68k_read_memory_16(OUTPUT + words * 2) == 0xa7a7);
+		if (points) {
+			assert(m68k_read_memory_16(OUTPOINTS) == (uint16_t)-20);
+			assert(m68k_read_memory_16(OUTPOINTS + 2) == 40);
+		}
+		assert(m68k_read_memory_16(OUTPOINTS + points * 4) == 0xb8b8);
+	}
 	request(VDI_GDP, 3, 3, handle); m68k_write_memory_16(CONTROL + 10, VDI_GDP_JUSTIFIED);
 	m68k_write_memory_16(INPUT, 1); m68k_write_memory_16(INPUT + 4, 'A');
 	m68k_write_memory_16(POINTS, 3); m68k_write_memory_16(POINTS + 4, 80);
