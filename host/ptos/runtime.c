@@ -25,8 +25,7 @@ _Static_assert(sizeof(ptos_clone_args) == 32 && offsetof(ptos_clone_args, child_
  * PID, descriptors and directories. Switch the shared emulator only outside
  * m68k_execute(). */
 enum {
-	SUPER_STACK_BYTES = 4096,
-	SUPER_SLOTS = PTOS_SUPER_STACK_BYTES / SUPER_STACK_BYTES,
+	SUPER_SLOTS = PTOS_SUPER_STACK_BYTES / PTOS_TASK_SUPER_STACK_BYTES,
 	NATIVE_STACK_BYTES = 64 * 1024
 };
 
@@ -126,7 +125,7 @@ static void select_task(task *t)
 #ifdef PARATOS_GUEST_AES
 	ptos_aes_select(ptos_process);
 #endif
-	ptos_use_super_state(&t->super, PTOS_ALLOC_START - t->super_slot * SUPER_STACK_BYTES);
+	ptos_use_super_state(&t->super, PTOS_ALLOC_START - t->super_slot * PTOS_TASK_SUPER_STACK_BYTES);
 	ptos_filesystem_select(t == root ? NULL : &t->search);
 	ptos_signal_bind(&t->signals, t->pid);
 	ptos_finished = t->done;

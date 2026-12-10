@@ -14,6 +14,10 @@ int32_t ptos_free(uint32_t address);
 int32_t ptos_shrink(uint32_t address, int32_t size);
 void ptos_take_image(uint32_t basepage);
 int ptos_image_valid(uint32_t basepage);
+#ifdef PARATOS_GUEST_AES
+int ptos_stack_allocation_contains(uint32_t reference, uint32_t sp);
+int ptos_super_stack_contains(uint32_t sp);
+#endif
 int ptos_image_startable(uint32_t basepage, int take_ownership);
 void ptos_free_owned(uint32_t owner);
 int32_t ptos_load(const char *path, const char *tail, const char *environment);

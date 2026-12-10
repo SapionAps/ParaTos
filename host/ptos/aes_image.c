@@ -166,8 +166,8 @@ void ptos_aes_stack_check(void)
 		struct aes_stack *outer = stack;
 		while (outer->caller && !contains_sp(outer->caller,sp))
 			outer = outer->caller;
-		if (sp >= outer->caller_sp &&
-			(outer->caller || (sp >= PTOS_RAM_START && sp <= PTOS_GUEST_HEAP_END))) {
+		if (outer->caller || ptos_stack_allocation_contains(outer->caller_sp,sp) ||
+			(ptos_super_stack_contains(outer->caller_sp) && ptos_super_stack_contains(sp))) {
 			struct aes_stack *keep = outer->caller;
 			while (stack != keep) {
 				release_stack(stack);
@@ -176,6 +176,14 @@ void ptos_aes_stack_check(void)
 			instruction_stack = NULL;
 			return;
 		}
+	}
+	/* MOVEA.L to A7 can select a separate guest stack while leaving
+	 * the AES invocation live. Arithmetic and MOVEM restores must
+	 * remain in the slot unless a signal unwind is pending. */
+	if ((m68k_get_reg(NULL,M68K_REG_IR) & 0xffc0) == 0x2e40 &&
+		ptos_stack_allocation_contains(sp,sp)) {
+		instruction_stack = NULL;
+		return;
 	}
 	ptos_fault(sp, "AES stack pointer outside its slot");
 }

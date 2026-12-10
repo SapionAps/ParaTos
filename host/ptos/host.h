@@ -24,6 +24,7 @@ int32_t ptos_is_prg(const char *path);
 /* C callbacks may pass supervisor-stack buffers to native syscalls. Keep
  * that stack in identity-mapped RAM, reserved below the guest heap. */
 #define PTOS_SUPER_STACK_BYTES 0x00010000u
+#define PTOS_TASK_SUPER_STACK_BYTES 4096u
 #define PTOS_ALLOC_START (PTOS_RAM_START + PTOS_SUPER_STACK_BYTES)
 
 #define PTOS_ENOSYS (-32)

@@ -42,6 +42,13 @@ void ptos_use_super_state(ptos_super_state *state, uint32_t stack)
 	super_stack = stack;
 }
 
+#ifdef PARATOS_GUEST_AES
+int ptos_super_stack_contains(uint32_t sp)
+{
+	return sp >= super_stack - PTOS_TASK_SUPER_STACK_BYTES && sp <= super_stack;
+}
+#endif
+
 int ptos_in_overlay(void) { return parents != NULL; }
 
 int32_t ptos_save_directories(ptos_directories *p)

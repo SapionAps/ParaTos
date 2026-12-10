@@ -109,9 +109,24 @@ static int run_supervisor_child(void)
 	return 0;
 }
 
+static int use_alternate_stack(void)
+{
+	static uint32_t alternate[256];
+	uint32_t saved, value;
+	__asm__ volatile ("move.l %%sp,%[saved]\n\t"
+		"movea.l %[top],%%sp\n\t"
+		"move.l #0x13572468,-(%%sp)\n\t"
+		"move.l (%%sp)+,%[value]\n\t"
+		"movea.l %[saved],%%sp"
+		: [saved] "=&a"(saved), [value] "=&d"(value)
+		: [top] "a"(alternate + 256)
+		: "memory", "cc");
+	return value == UINT32_C(0x13572468);
+}
+
 static short redraw(PARMBLK *parameters)
 {
-	if (!parameters || parameters->pb_parm != 0x1234) return 0;
+	if (!parameters || parameters->pb_parm != 0x1234 || !use_alternate_stack()) return 0;
 	/* Both the staged child and its environment originate inside a
 	 * USERDEF reached from Supexec. The child has its own supervisor stack. */
 	volatile uint32_t canary[2] = {UINT32_C(0x13572468), UINT32_C(0x24681357)};
