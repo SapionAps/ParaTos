@@ -112,6 +112,159 @@ static int cancelled_workstations(void)
 }
 #endif
 
+static void linea_full_tpa_child(void)
+{
+	if ((long)Malloc(-1) != 0) Pterm(1);
+	register long result __asm__("d0");
+	register uint16_t *table __asm__("a0");
+	__asm__ volatile (".word 0xa000" : "=d"(result), "=a"(table) : : "a1", "a2", "cc", "memory");
+	Pterm(result > 0 && (long)table == result && table[0] == 32 ? 0 : 2);
+}
+
+static int linea_full_tpa(void)
+{
+	char tail[128] = {0};
+	long address = Pexec(5, 0L, tail, 0L);
+	if (address <= 0) return 0;
+	BASEPAGE *child = (BASEPAGE *)address;
+	void *environment = child->p_env;
+	child->p_tbase = (void *)linea_full_tpa_child;
+	long first = Pexec(4, 0L, child, 0L);
+	long second = Pexec(4, 0L, child, 0L);
+	long freed_env = Mfree(environment), freed_child = Mfree(child);
+	return !first && !second && !freed_env && !freed_child;
+}
+
+static int linea_pixels(void)
+{
+	register uint32_t result __asm__("d0");
+	register uint16_t *table_result __asm__("a0");
+	register uint32_t *entries_result __asm__("a2");
+	__asm__ volatile (".word 0xa000" : "=d"(result), "=a"(table_result), "=a"(entries_result) :
+		: "a1", "cc", "memory");
+	uint16_t *table = table_result;
+	uint32_t *entries = entries_result;
+	if ((int32_t)result <= 0 || (uintptr_t)table != result || table[0] != 32 ||
+		table[1] != 128 || table[-6] != 32 || table[-2] != 32 || !entries[2])
+		return 0;
+	table[17] = 0x8001; /* A003 needs Line-A's pattern phase. */
+	__asm__ volatile (".word 0xa003" : "=d"(result) : : "cc", "memory");
+	if ((int32_t)result != -32 || table[17] != 0x8001) return 0;
+	table[17] = 0xffff;
+	table[18] = 2; /* XOR with the final endpoint excluded. */
+	__asm__ volatile (".word 0xa003" : "=d"(result) : : "cc", "memory");
+	if ((int32_t)result != -32) return 0;
+	table[18] = 0;
+	result = 0;
+	uint16_t **arrays = (uint16_t **)(table + 2);
+	arrays[1][0] = 0xf81f;
+	arrays[2][0] = 2;
+	arrays[2][1] = 1;
+	__asm__ volatile (".word 0xa001" : "+d"(result) : : "cc", "memory");
+	if ((int32_t)result < 0) return 0;
+	/* Exercise the callable guest entry table as well as a raw opcode. */
+	void *get_pixel = (void *)(uintptr_t)entries[2];
+	__asm__ volatile ("jsr (%1)" : "=d"(result) : "a"(get_pixel) : "cc", "memory");
+	if (result != 0xf81f) return 0;
+	static const form screen;
+	const form *screen_ptr = &screen;
+	memcpy(arrays[0] + 7, &screen_ptr, sizeof(screen_ptr));
+	memcpy(arrays[0] + 9, &screen_ptr, sizeof(screen_ptr));
+	arrays[1][0] = 3;
+	const uint16_t coordinates[] = {2,1,2,1,3,1,3,1};
+	memcpy(arrays[2], coordinates, sizeof(coordinates));
+	result = 0;
+	__asm__ volatile (".word 0xa00e" : "+d"(result) : : "cc", "memory");
+	if (result) return 0;
+	arrays[2][0] = 3;
+	__asm__ volatile (".word 0xa002" : "=d"(result) : : "cc", "memory");
+	if (result != 0xf81f) return 0;
+	/* Clear a separate region on each launch. The delegated backing is
+	 * reused across runs, so a no-op could otherwise leave a passing image. */
+	arrays[1][0] = 0xffff;
+	for (unsigned y = 1; y <= 8; y++)
+		for (unsigned x = 4; x <= 13; x++) {
+			arrays[2][0] = x;
+			arrays[2][1] = y;
+			result = 0;
+			__asm__ volatile (".word 0xa001" : "+d"(result) : : "cc", "memory");
+			if (result) return 0;
+		}
+
+	uint16_t pattern[] = {0xffff, 0xffff};
+	uint16_t *pattern_ptr = pattern;
+	memcpy(table + 23, &pattern_ptr, sizeof(pattern_ptr));
+	table[25] = 1;
+	for (unsigned i = 12; i <= 15; i++) table[i] = 1; /* Black, device index 15. */
+	table[19] = 4;
+	table[20] = 1;
+	table[21] = 5;
+	table[22] = 2; /* A004 uses only Y1. */
+	result = 0;
+	__asm__ volatile (".word 0xa004" : "+d"(result) : : "cc", "memory");
+	if (result) return 0;
+
+	table[25] = 0;
+	table[19] = 7;
+	table[20] = 3;
+	table[21] = 9;
+	table[22] = 5;
+	__asm__ volatile (".word 0xa005" : "+d"(result) : : "cc", "memory");
+	if (result) return 0;
+	pattern[0] = 0x8000;
+	__asm__ volatile (".word 0xa005" : "=d"(result) : : "cc", "memory");
+	if ((int32_t)result != -32) return 0;
+
+	table[19] = 11;
+	table[20] = 6;
+	table[21] = 13;
+	table[22] = 8;
+	result = 0;
+	__asm__ volatile (".word 0xa003" : "+d"(result) : : "cc", "memory");
+	if (result) return 0;
+
+	/* Reversed Line-A clips are empty. VDI would otherwise sort these
+	 * bounds and draw a rectangle over the still-white corner. */
+	pattern[0] = 0xffff;
+	table[19] = 4;
+	table[20] = 6;
+	table[21] = 5;
+	table[22] = 8;
+	table[27] = 1;
+	table[28] = 5;
+	table[29] = 6;
+	table[30] = 4;
+	table[31] = 8;
+	result = 0;
+	__asm__ volatile (".word 0xa005" : "+d"(result) : : "cc", "memory");
+	if (result) return 0;
+	table[28] = 4;
+	table[29] = 8;
+	table[30] = 5;
+	table[31] = 6;
+	__asm__ volatile (".word 0xa005" : "+d"(result) : : "cc", "memory");
+	if (result) return 0;
+
+	static const char expected[8][11] = {
+		"##........",
+		"..........",
+		"...###....",
+		"...###....",
+		"...###....",
+		".......#..",
+		"........#.",
+		".........#"
+	};
+	for (unsigned y = 0; y < 8; y++)
+		for (unsigned x = 0; x < 10; x++) {
+			arrays[2][0] = x + 4;
+			arrays[2][1] = y + 1;
+			__asm__ volatile (".word 0xa002" : "=d"(result) : : "cc", "memory");
+			if (result != (expected[y][x] == '#' ? 0 : 0xffffu)) return 0;
+		}
+	return 1;
+}
+
 int main(void)
 {
 	const char *mode = getenv("VDI");
@@ -203,6 +356,8 @@ int main(void)
 #endif
 	request(101, 0, 0, handle);
 	if (call() || control[6]) return 16;
+	if (!linea_full_tpa()) return 55;
+	if (!linea_pixels()) return 54;
 	puts("pTOS VDI marshalling: PASS");
 	return 0;
 }

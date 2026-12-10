@@ -64,6 +64,7 @@ add_executable(paratos main.c native.c ${PTOS_ARCH_SOURCE} vdi_native.c
 target_include_directories(paratos PRIVATE ${PROJECT_SOURCE_DIR}/mushashi)
 target_link_libraries(paratos PRIVATE mushashi)
 if(PTOS_VDI_LIBRARY)
+	target_sources(paratos PRIVATE linea.c)
 	ptos_executable(paratos 0x41000000 SHARED_VDI)
 else()
 	ptos_executable(paratos 0x41000000)
