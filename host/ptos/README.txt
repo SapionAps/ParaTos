@@ -119,6 +119,8 @@ selector 200 saves the guest A7 and continuation in the emulator, then runs
 the linker-recorded entry on a dedicated stack. The image returns through an
 internal trap that restores A7 and the continuation. Each live invocation,
 including nested AES from USERDEF, has its own stack across task switches.
+A USERDEF callback may temporarily use an application stack and must restore
+its AES stack before returning. MiNT Psigreturn handles signal frames only.
 The AESPB, objects, resource relocation and callbacks
 all execute on the emulated CPU. Selector 115 still uses the shared VDI
 marshaller and can open a workstation on the current application's

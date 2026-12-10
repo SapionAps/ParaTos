@@ -13,7 +13,6 @@ void ptos_aes_finish_supervisor(uint32_t reserved, uint32_t owner);
 void ptos_aes_stack_check(void);
 void ptos_aes_instruction(void);
 void ptos_aes_instruction_end(void);
-void ptos_aes_signal_unwind(void);
 int ptos_aes_redirect(void);
 int ptos_aes_return(void);
 int ptos_aes_host_pc(void);

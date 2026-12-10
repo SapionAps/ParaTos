@@ -1,6 +1,5 @@
 #include <stdint.h>
 
-#include "aes_image.h"
 #include "host.h"
 #include "memory.h"
 #include "signals.h"
@@ -145,13 +144,8 @@ int32_t ptos_signal_call(uint16_t fn, int32_t a, uint32_t b, uint32_t c)
 		return guest_signal_set(selected, &operations, a, b);
 	case GEMDOS_OP_PSIGACTION:
 		return guest_signal_action_call(selected, &operations, a, b, c);
-	case GEMDOS_OP_PSIGRETURN: {
-		int result = guest_signal_return(selected, &operations);
-#ifdef PARATOS_GUEST_AES
-		if (!result) ptos_aes_signal_unwind();
-#endif
-		return result;
-	}
+	case GEMDOS_OP_PSIGRETURN:
+		return guest_signal_return(selected, &operations);
 	case GEMDOS_OP_PAUSE: case GEMDOS_OP_PSIGPAUSE: {
 		uint32_t mask = fn == GEMDOS_OP_PAUSE ? (uint32_t)native_mask(UINT32_MAX) : (uint32_t)a;
 		/* The native callback may have already consumed the kernel's
