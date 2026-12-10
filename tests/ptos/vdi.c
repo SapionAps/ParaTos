@@ -179,24 +179,68 @@ static int linea_pixels(void)
 	arrays[2][0] = 3;
 	__asm__ volatile (".word 0xa002" : "=d"(result) : : "cc", "memory");
 	if (result != 0xf81f) return 0;
+	/* Clear a separate region on each launch. The delegated backing is
+	 * reused across runs, so a no-op could otherwise leave a passing image. */
+	arrays[1][0] = 0xffff;
+	for (unsigned y = 1; y <= 8; y++)
+		for (unsigned x = 4; x <= 13; x++) {
+			arrays[2][0] = x;
+			arrays[2][1] = y;
+			result = 0;
+			__asm__ volatile (".word 0xa001" : "+d"(result) : : "cc", "memory");
+			if (result) return 0;
+		}
+
 	uint16_t pattern[] = {0xffff, 0xffff};
 	uint16_t *pattern_ptr = pattern;
 	memcpy(table + 23, &pattern_ptr, sizeof(pattern_ptr));
 	table[25] = 1;
-	table[12] = 1;
+	for (unsigned i = 12; i <= 15; i++) table[i] = 1; /* Black, device index 15. */
 	table[19] = 4;
 	table[20] = 1;
 	table[21] = 5;
-	table[22] = 2;
+	table[22] = 2; /* A004 uses only Y1. */
 	result = 0;
 	__asm__ volatile (".word 0xa004" : "+d"(result) : : "cc", "memory");
 	if (result) return 0;
+
 	table[25] = 0;
+	table[19] = 7;
+	table[20] = 3;
+	table[21] = 9;
+	table[22] = 5;
 	__asm__ volatile (".word 0xa005" : "+d"(result) : : "cc", "memory");
 	if (result) return 0;
 	pattern[0] = 0x8000;
 	__asm__ volatile (".word 0xa005" : "=d"(result) : : "cc", "memory");
-	return (int32_t)result == -32;
+	if ((int32_t)result != -32) return 0;
+
+	table[19] = 11;
+	table[20] = 6;
+	table[21] = 13;
+	table[22] = 8;
+	result = 0;
+	__asm__ volatile (".word 0xa003" : "+d"(result) : : "cc", "memory");
+	if (result) return 0;
+
+	static const char expected[8][11] = {
+		"##........",
+		"..........",
+		"...###....",
+		"...###....",
+		"...###....",
+		".......#..",
+		"........#.",
+		".........#"
+	};
+	for (unsigned y = 0; y < 8; y++)
+		for (unsigned x = 0; x < 10; x++) {
+			arrays[2][0] = x + 4;
+			arrays[2][1] = y + 1;
+			__asm__ volatile (".word 0xa002" : "=d"(result) : : "cc", "memory");
+			if (result != (expected[y][x] == '#' ? 0 : 0xffffu)) return 0;
+		}
+	return 1;
 }
 
 int main(void)
