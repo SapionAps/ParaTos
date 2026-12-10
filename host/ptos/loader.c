@@ -29,6 +29,16 @@ static void release_block(block *b)
 }
 
 #ifdef PARATOS_GUEST_AES
+int ptos_stack_allocation_contains(uint32_t sp)
+{
+	/* A stack pointer can equal the top of its allocation. */
+	for (const block *b = blocks; b; b = b->next)
+		if ((b->owner == ptos_process || (b->image && b->start == ptos_process)) &&
+			sp > b->start && sp <= b->start + b->size)
+			return 1;
+	return 0;
+}
+
 const char *ptos_aes_launch_command(uint32_t image, uint32_t *environment_bytes, uint32_t *accessory)
 {
 	for (const block *b = blocks; b; b = b->next) {

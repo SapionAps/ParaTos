@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <stddef.h>
 #include <string.h>
+#include <mint/basepage.h>
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 #include "libaes.h"
@@ -17,6 +18,19 @@ static long gem(uint32_t function, void *block)
 {
 	register uint32_t selector __asm__("d0") = function;
 	register void *parameter __asm__("d1") = block;
+	if (function == 200) {
+		uint32_t before, after, canary;
+		/* Model GFA's live evaluation data below A7, including in USERDEF. */
+		__asm__ volatile ("move.l %%sp,%[before]\n\t"
+			"move.l #0x13572468,-4(%%sp)\n\t"
+			"trap #2\n\t"
+			"move.l %%sp,%[after]\n\t"
+			"move.l -4(%%sp),%[canary]"
+			: "+d"(selector), "+d"(parameter), [before] "=&d"(before),
+			  [after] "=d"(after), [canary] "=d"(canary)
+			: : "a0", "a1", "a2", "cc", "memory");
+		return before == after && canary == 0x13572468 ? (int32_t)selector : TOS_EIMBA;
+	}
 	__asm__ volatile ("trap #2" : "+d"(selector), "+d"(parameter) :
 		: "a0", "a1", "a2", "cc", "memory");
 	return (int32_t)selector;
@@ -35,15 +49,110 @@ static short vcontrol[15], vout[45], voutpoints[12];
 static short vin[11] = {1,1,1,1,1,1,1,1,1,1,2};
 static short vpoints[4];
 static VDIPB vdi_block = {(VDICONTROL *)vcontrol,vin,vpoints,vout,voutpoints};
-static int callback_count;
+static int callback_count, in_place_overlay;
+static short supervisor_parent_pid;
+enum { SUPERVISOR_CHILD_FAILED = 1, SUPERVISOR_CHILD_IN_PLACE = 2 };
+
+#ifdef PTOS_TEST_CLONED_GUESTS
+static void peer_trap(void)
+{
+	short control[5] = {-1,0,1,0,0}, result = -1;
+	void *block[6] = {control,NULL,NULL,&result,NULL,NULL};
+	/* Reach the actual AES dispatcher without acquiring the parent's display lock. */
+	Pterm(gem(200,block) == TOS_EINVFN && result == 0 ? 0 : 1);
+}
+
+static int run_stack_peer(void)
+{
+	static char tail[128];
+	long address = Pexec(5,0L,tail,0L);
+	if (address <= 0) return 0;
+	BASEPAGE *child = (BASEPAGE *)address;
+	void *environment = child->p_env;
+	child->p_tbase = (void *)peer_trap;
+	long pid = Mshrink(child,4096);
+	if (!pid) pid = Pexec(106,0L,child,0L);
+	if (pid > 0) return Pwaitpid((short)pid,0,0L) == (pid << 16);
+	Mfree(environment);
+	Mfree(child);
+	return 0;
+}
+#endif
+
+static long supervisor_probe(void)
+{
+	return 42;
+}
+
+static void supervisor_child(void)
+{
+	if (Supexec(supervisor_probe) != 42) Pterm(SUPERVISOR_CHILD_FAILED);
+	Pterm(Pgetpid() == supervisor_parent_pid ? SUPERVISOR_CHILD_IN_PLACE : 0);
+}
+
+static int run_supervisor_child(void)
+{
+	char tail[128] = {0}, env[] = "AES_SUPERVISOR_CHILD=1\0";
+	long address = Pexec(5,0L,tail,env);
+	if (address <= 0) return 0;
+	BASEPAGE *child = (BASEPAGE *)address;
+	void *environment = child->p_env;
+	child->p_tbase = (void *)supervisor_child;
+	if (!Mshrink(child,4096)) {
+		supervisor_parent_pid = Pgetpid();
+		long status = Pexec(6,0L,child,0L);
+		in_place_overlay = status == SUPERVISOR_CHILD_IN_PLACE;
+		return status == 0 || in_place_overlay;
+	}
+	Mfree(environment);
+	Mfree(child);
+	return 0;
+}
+
+static int use_alternate_stack(void)
+{
+	static uint32_t alternate[256];
+	short control[5] = {13,0,1,1,0}, app;
+	void *self = (void *)1;
+	void *block[6] = {control,global,NULL,&app,&self,NULL};
+	register uint32_t selector __asm__("d0") = 200;
+	register void *parameter __asm__("d1") = block;
+	uint32_t saved, value;
+	__asm__ volatile ("move.l %%sp,%[saved]\n\t"
+		"lea 1024(%[stack]),%%sp\n\t"
+		"move.l #0x13572468,-(%%sp)\n\t"
+		"trap #2\n\t"
+		"move.l (%%sp)+,%[value]\n\t"
+		"movea.l %[saved],%%sp"
+		: "+d"(selector), "+d"(parameter), [saved] "=&a"(saved), [value] "=&d"(value)
+		: [stack] "a"(alternate)
+		: "a0", "a1", "a2", "memory", "cc");
+	return !selector && app == global[2] && value == UINT32_C(0x13572468);
+}
 
 static short redraw(PARMBLK *parameters)
 {
-	if (!parameters || parameters->pb_parm != 0x1234) return 0;
+	if (!parameters || parameters->pb_parm != 0x1234 || !use_alternate_stack()) return 0;
+	/* Both the staged child and its environment originate inside a
+	 * USERDEF reached from Supexec. The child has its own supervisor stack. */
+	volatile uint32_t canary[2] = {UINT32_C(0x13572468), UINT32_C(0x24681357)};
+	if (!run_supervisor_child() || parameters->pb_parm != 0x1234 ||
+		canary[0] != UINT32_C(0x13572468) || canary[1] != UINT32_C(0x24681357)) return 0;
+#ifdef PTOS_TEST_CLONED_GUESTS
+	/* Keep this invocation live across a CPU handoff to another 68k task. */
+	if (in_place_overlay || !run_stack_peer() || parameters->pb_parm != 0x1234) return 0;
+#endif
 	short control[5] = {13,0,1,1,0}, app;
 	void *self = (void *)1;
 	void *block[6] = {control,global,NULL,&app,&self,NULL};
 	if (gem(200,block) || app != global[2]) return 0;
+	/* USERDEF can pass strings and buffers on the AES stack to GEMDOS. */
+	char path[] = "C:\\PTOS.INI", header[4];
+	long fd = Fopen(path,0);
+	if (fd < 0) return 0;
+	long count = Fread(fd,sizeof(header),header);
+	if (Fclose(fd) || count != sizeof(header) || memcmp(header,"[bin",sizeof(header)))
+		return 0;
 	vcontrol[0] = 114; /* vr_recfl */
 	vcontrol[1] = 2;
 	vcontrol[3] = 0;
@@ -53,6 +162,11 @@ static short redraw(PARMBLK *parameters)
 	vpoints[3] = vpoints[1] + 8;
 	if (!gem(115,&vdi_block)) callback_count++;
 	return 0;
+}
+
+static long supervisor_draw(void)
+{
+	return aes_call(42,6,1,1); /* objc_draw */
 }
 
 static int draw(short workstation)
@@ -80,7 +194,7 @@ static int draw(short workstation)
 	object.ob_y = input[3];
 	object.ob_spec.userblk = &user;
 	addresses[0] = &object;
-	if (aes_call(42,6,1,1) != 1 || callback_count != 1) return 25; /* objc_draw */
+	if (Supexec(supervisor_draw) != 1 || callback_count != 1) return 25;
 	vcontrol[0] = 105; /* v_get_pixel through the same active target */
 	vcontrol[1] = 1;
 	if (gem(115,&vdi_block) || vcontrol[4] != 2) return 26;
@@ -277,26 +391,37 @@ int main(void)
 	if (status) return status;
 	status = draw(workstation);
 	if (status) return status;
-	static char command_tail[128];
-	static char environment[] = "AES_IMAGE_CHILD=yes\0";
-	static char staged_environment[] = "AES_IMAGE_CHILD=yes\0AES_IMAGE_STAGED=yes\0";
-	if (Dsetpath("C:\\GUEST")) return 53;
-	long child = Pexec(3,"AES.TOS",command_tail,staged_environment);
-	if (child <= 0) return 15;
-	if (Dsetpath("C:\\")) return 54;
-	if (Pexec(6,NULL,(void *)child,NULL)) return 16;
-	addresses[0] = (void *)1;
-	if (aes_call(13,0,1,1) != application) return 17;
-	static char command[] = "C:\\AES.TOS";
-	static SHELW launch = {.newcmd = command, .env = environment};
-	addresses[0] = &launch;
-	addresses[1] = command_tail;
-	input[0] = SWM_LAUNCHNOW | SW_ENVIRON;
-	input[1] = GEMAPP;
-	input[2] = SHW_IMMED;
-	int pid = aes_call(121,3,1,2); /* shel_write */
-	if (pid <= 0) { printf("shel_write returned %d\n",pid); return 18; }
-	if (Pwaitpid(pid,0,0L) != ((long)pid << 16)) return 19;
+	if (in_place_overlay) {
+		/* The focused overlay check completed inside the live USERDEF. */
+		puts("68k AES in-place supervisor overlay: PASS");
+	} else {
+		/* These launches require separate native PROCESSes and AES endpoints. */
+		static char command_tail[128];
+		static char staged_environment[] = "AES_IMAGE_CHILD=yes\0AES_IMAGE_STAGED=yes\0";
+		if (Dsetpath("C:\\GUEST")) return 53;
+		long child = Pexec(3,"AES.TOS",command_tail,staged_environment);
+		if (child <= 0) return 15;
+		if (Dsetpath("C:\\")) return 54;
+		if (Pexec(6,NULL,(void *)child,NULL)) return 16;
+		addresses[0] = (void *)1;
+		if (aes_call(13,0,1,1) != application) return 17;
+	}
+#ifdef PTOS_TEST_AES_NATIVE_LAUNCH
+	{
+		static char command_tail[128];
+		static char environment[] = "AES_IMAGE_CHILD=yes\0";
+		static char command[] = "C:\\AES.TOS";
+		static SHELW launch = {.newcmd = command, .env = environment};
+		addresses[0] = &launch;
+		addresses[1] = command_tail;
+		input[0] = SWM_LAUNCHNOW | SW_ENVIRON;
+		input[1] = GEMAPP;
+		input[2] = SHW_IMMED;
+		int pid = aes_call(121,3,1,2); /* shel_write */
+		if (pid <= 0) { printf("shel_write returned %d\n",pid); return 18; }
+		if (Pwaitpid(pid,0,0L) != ((long)pid << 16)) return 19;
+	}
+#endif
 	if (aes_call(19, 0, 1, 0) != 1) return 13; /* appl_exit */
 	puts("68k AES image: PASS");
 	return 0;

@@ -42,7 +42,7 @@ ptos_executable(ptos_native_child 0x00400000)
 # Kernel options independently control the replacement fixture and the guest's
 # staged PROCESSes.
 file(STRINGS "${PTOS_KERNEL_DIR}/obj/autoconf.h" PTOS_KERNEL_OPTIONS
-	REGEX "^#define CONF_WITH_(MULTITHREADING|EXEC_REPLACE|PEXEC200|PCLONE|PROCESS_FILES|NATIVE_SCHED|FPIPE|FPOLL_TIME64|SIGNALS) [01]$")
+	REGEX "^#define CONF_WITH_(MULTITHREADING|EXEC_REPLACE|PEXEC200|PCLONE|PROCESS_FILES|NATIVE_SCHED|FPIPE|FPOLL_TIME64|SIGNALS|PEXECVE) [01]$")
 if("#define CONF_WITH_SIGNALS 1" IN_LIST PTOS_KERNEL_OPTIONS
 	AND "#define CONF_WITH_FPIPE 1" IN_LIST PTOS_KERNEL_OPTIONS
 	AND "#define CONF_WITH_FPOLL_TIME64 1" IN_LIST PTOS_KERNEL_OPTIONS)
@@ -79,7 +79,8 @@ foreach(fixture IN LISTS PTOS_FIXTURES)
 	set(fixture_definitions)
 	if(PTOS_EXEC_REPLACEMENT AND (fixture STREQUAL "semantics" OR fixture STREQUAL "cli"))
 		list(APPEND fixture_definitions -DPTOS_TEST_EXEC_REPLACEMENT=1)
-	elseif(PTOS_CLONED_GUESTS AND (fixture STREQUAL "filesystem" OR fixture STREQUAL "fs_overlay" OR fixture STREQUAL "vdi"))
+	elseif(PTOS_CLONED_GUESTS AND (fixture STREQUAL "filesystem" OR fixture STREQUAL "fs_overlay"
+		OR fixture STREQUAL "vdi" OR fixture STREQUAL "aes_image"))
 		set(fixture_definitions -DPTOS_TEST_CLONED_GUESTS=1)
 	endif()
 	if(PTOS_MINT_CALLS AND (fixture STREQUAL "semantics" OR fixture STREQUAL "pclone_guest" OR fixture STREQUAL "vdi"))
@@ -89,6 +90,10 @@ foreach(fixture IN LISTS PTOS_FIXTURES)
 		list(APPEND fixture_definitions -DPTOS_TEST_GUEST_AES=1)
 	endif()
 	if(fixture STREQUAL "aes_image")
+		if("#define CONF_WITH_PEXECVE 1" IN_LIST PTOS_KERNEL_OPTIONS
+			AND "#define CONF_WITH_FPOLL_TIME64 1" IN_LIST PTOS_KERNEL_OPTIONS)
+			list(APPEND fixture_definitions -DPTOS_TEST_AES_NATIVE_LAUNCH=1)
+		endif()
 		list(APPEND fixture_definitions "-iquote${PTOS_KERNEL_DIR}/include")
 	endif()
 	set(output ${PTOS_FIXTURES_DIR}/${fixture}.tos)

@@ -22,7 +22,7 @@ SECTIONS
         LONG(__aes_file_end)
         LONG(__aes_bss_start)
         LONG(__aes_bss_end)
-        LONG(0)
+        LONG(aes_image_return)
     } :readonly
     .text : {
         KEEP(*(.text.aes_image_entry))
@@ -47,4 +47,4 @@ SECTIONS
 ASSERT(SIZEOF(.image_header) == AES_IMAGE_HEADER_BYTES, "invalid AES image header")
 ASSERT(aes_image_entry >= AES_IMAGE_BASE + AES_IMAGE_HEADER_BYTES &&
        aes_image_entry < __aes_text_end, "AES entry must be inside image text")
-ASSERT(__aes_bss_end <= AES_IMAGE_LIMIT, "AES image exceeds guest reservation")
+ASSERT(__aes_bss_end <= AES_IMAGE_END_MAX, "AES image leaves no room for a guest stack slot")

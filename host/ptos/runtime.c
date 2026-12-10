@@ -352,6 +352,9 @@ static void run(task *t)
 		{
 			in_slice = 1;
 			m68k_execute(10000);
+#ifdef PARATOS_GUEST_AES
+			ptos_aes_instruction_end();
+#endif
 			in_slice = 0;
 			if (pending_trap)
 			{
@@ -515,6 +518,9 @@ int32_t ptos_run_program(uint32_t bp)
 	select_task(root);
 	root->env = m68k_read_memory_32(bp + BP_ENV);
 	m68k_init();
+#ifdef PARATOS_GUEST_AES
+	m68k_set_instr_hook_callback(ptos_aes_instruction);
+#endif
 	m68k_set_cpu_type(M68K_CPU_TYPE_68020);
 	ptos_signal_init_root();
 	ptos_take_image(bp);

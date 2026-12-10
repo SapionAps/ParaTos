@@ -99,6 +99,7 @@ if(PARATOS_GUEST_AES)
 		"${CMAKE_CURRENT_BINARY_DIR}/aes_embed.S")
 	target_link_options(paratos PRIVATE -Wl,-z,separate-code)
 	target_compile_definitions(paratos PRIVATE PARATOS_GUEST_AES=1)
+	target_compile_definitions(mushashi PRIVATE PARATOS_GUEST_AES=1)
 endif()
 
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm")
