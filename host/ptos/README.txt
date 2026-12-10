@@ -126,7 +126,7 @@ all execute on the emulated CPU. Selector 115 still uses the shared VDI
 marshaller and can open a workstation on the current application's
 native CDIS redraw context.
 
-With the image enabled, membot stays at 0x00020000 and memtop is
+With the image enabled, membot is 0x00020100 and memtop is
 0x00e00000. The image is placed at memtop, with a separate read-only
 TEXT/RODATA mapping and writable space for DATA/BSS and the stack pool. Its
 mappings are non-executable on the native CPU. AES stacks are outside the
@@ -162,9 +162,36 @@ Guest memory and privileges
   41000000 upward    native emulator image (native heap/stack follow host ABI)
 
 The first 64 KiB of mapped guest RAM (00010000..0001ffff) is reserved for
-the emulated supervisor stack. The guest heap starts at 00020000, also
-reported by membot. This lets Supexec callbacks pass their stack buffers
-to native file/console calls while preserving the low-memory shadow rules.
+the emulated supervisor stack, so Supexec callbacks can pass stack buffers
+to native file and console calls. Address 00020000 holds a synthetic
+launcher basepage for the first guest, with an empty environment and no parent
+of its own. Later guest launches use the calling guest's basepage. The guest
+heap starts at 00020100, also reported by membot.
+
+Calamus LE 2015 on virt-arm
+--------------------------
+
+Use the embedded AES image built from a current pTOS checkout. Set
+PARATOS_CALAMUS_IOREC=ON at CMake configure time to expose an empty IKBD
+Iorec(1) ring in guest low memory. This dummy ring does not deliver input.
+PARATOS_TRACE_VDI=ON logs guest VDI calls and return values.
+
+The temporary packed 32-bit VDI readback fallback supplies white pixels
+when libvdi reports EACCDN for a screen-to-bitmap copy.
+
+The diagnostic run also used a local pTOS libaes workaround. In the
+OBJC_DRAW dispatch case in lib/aes/aespb.c, it called
+mt_form_dial(FMD_START,0,0,0,0,in[2],in[3],in[4],in[5],g)
+before drawing ROOT when aes_app_context(g)->windows.redraw_scopes was zero.
+This made the startup dialogs visible. It is an experiment against the
+pTOS checkout and requires rebuilding the embedded AES image.
+
+The new document rendered into its backing, but scanout stayed stale while
+Calamus held the display lock without a CUIS overlay. A temporary compositor
+bypass revealed the page and the fatal dialog. The 68020 trace showed vector
+4 at guest PC 0x00075290, where execution encountered 0x00ff just after a
+BSR. The compositor bypass was reverted. pTOS issue #1150 tracks exposed
+window drawing separately.
 
 No TT-RAM or Atari hardware/MMIO mapping is supplied. Unavailable guest
 ranges fault rather than falling through into native image/heap/stack

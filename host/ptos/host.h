@@ -25,6 +25,11 @@ int32_t ptos_is_prg(const char *path);
  * that stack in identity-mapped RAM, reserved below the guest heap. */
 #define PTOS_SUPER_STACK_BYTES 0x00010000u
 #define PTOS_ALLOC_START (PTOS_RAM_START + PTOS_SUPER_STACK_BYTES)
+#ifdef PARATOS_CALAMUS_IOREC
+#define PTOS_IKBD_IOREC 0x1800u
+#define PTOS_IKBD_BUFFER 0x1820u
+#define PTOS_IKBD_BUFFER_BYTES 256u
+#endif
 
 #define PTOS_ENOSYS (-32)
 #define PTOS_EINVAL (-25)

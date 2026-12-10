@@ -142,7 +142,7 @@ enum ptos_bios_device {
 };
 
 enum ptos_xbios_op {
-	XBIOS_OP_SUPEXEC = 38
+	XBIOS_OP_IOREC = 14, XBIOS_OP_SUPEXEC = 38
 };
 
 enum ptos_ssystem_op {

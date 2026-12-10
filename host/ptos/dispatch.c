@@ -363,6 +363,12 @@ void dispatch_xbios_trap(void)
 	if (ptos_super_return()) return;
 	uint32_t sp = m68k_get_reg(NULL, M68K_REG_SP);
 	uint16_t fn = word(sp, 0);
+#ifdef PARATOS_CALAMUS_IOREC
+	if (fn == XBIOS_OP_IOREC && word(sp, 2) == 1) {
+		m68k_set_reg(M68K_REG_D0, PTOS_IKBD_IOREC);
+		return;
+	}
+#endif
 	if (fn == TOS_XBIOS_KEYTBL)
 	{
 		m68k_set_reg(M68K_REG_D0, guest_keytbl());

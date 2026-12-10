@@ -71,6 +71,16 @@ int32_t ptos_native_vdi(paratos_vdi_pb *block)
 	{
 	case VDI_LINE_COLOR:
 		last_input = block->intin[0]; block->intout[0] = 0x2345; c->nintout = 1; break;
+	case VDI_SET_PALETTE_COLOR:
+		assert(c->nintin == 4 && !c->nptsin);
+		assert(block->intin[0] == 7 && block->intin[1] == 1000 &&
+		       block->intin[2] == 500 && block->intin[3] == 250);
+		break;
+	case VDI_QUERY_PALETTE_COLOR:
+		assert(c->nintin == 2 && !c->nptsin && block->intin[1] == 1);
+		inquiry_result(block, block->intin[0] == -1 ? 1 : 4, 0);
+		if (block->intin[0] == -1) block->intout[0] = -1;
+		break;
 	case VDI_SHOW_CURSOR: case VDI_CLIP:
 		assert(c->nintin == 1);
 		last_input = block->intin[0];
@@ -234,6 +244,24 @@ void test_vdi(void)
 	assert(m68k_read_memory_16(CONTROL + 10) == 0x4567);
 	request(17, 1, 0, handle); m68k_write_memory_32(PB + 12, CONTROL + 22);
 	assert(invoke() == 0 && m68k_read_memory_16(CONTROL + 22) == 0x2345);
+	request(VDI_SET_PALETTE_COLOR, 4, 0, handle);
+	m68k_write_memory_16(INPUT, 7);
+	m68k_write_memory_16(INPUT + 2, 1000);
+	m68k_write_memory_16(INPUT + 4, 500);
+	m68k_write_memory_16(INPUT + 6, 250);
+	assert(invoke() == 0 && m68k_read_memory_16(CONTROL + 8) == 0);
+	assert(m68k_read_memory_16(OUTPUT) == 0xa7a7);
+	request(VDI_QUERY_PALETTE_COLOR, 2, 0, handle);
+	m68k_write_memory_16(INPUT, 7);
+	m68k_write_memory_16(INPUT + 2, 1);
+	assert(invoke() == 0 && m68k_read_memory_16(CONTROL + 8) == 4);
+	assert(m68k_read_memory_16(OUTPUT) == 0x1234 && m68k_read_memory_16(OUTPUT + 6) == 0x1237);
+	assert(m68k_read_memory_16(OUTPUT + 8) == 0xa7a7);
+	request(VDI_QUERY_PALETTE_COLOR, 2, 0, handle);
+	m68k_write_memory_16(INPUT, -1);
+	m68k_write_memory_16(INPUT + 2, 1);
+	assert(invoke() == 0 && m68k_read_memory_16(CONTROL + 8) == 1);
+	assert(m68k_read_memory_16(OUTPUT) == UINT16_MAX && m68k_read_memory_16(OUTPUT + 2) == 0xa7a7);
 	request(VDI_LOAD_FONTS, 0, 0, handle);
 	m68k_write_memory_32(PB + 4, PTOS_NATIVE_BASE);
 	assert(invoke() == 0 && last_input == 0 && m68k_read_memory_16(OUTPUT) == 3);
@@ -381,6 +409,17 @@ void test_vdi(void)
 	m68k_write_memory_16(SOURCE_DATA, 0xa55a); m68k_write_memory_16(DEST_DATA, 0x1234);
 	native_error = -36;
 	assert(invoke() == -36 && m68k_read_memory_16(DEST_DATA) == 0x1234);
+	request(VDI_COPY, 1, 4, handle);
+	mfdb(SOURCE, 0, 32, 0);
+	mfdb(DEST, DEST_DATA, 32, 0);
+	m68k_write_memory_32(CONTROL + 14, SOURCE);
+	m68k_write_memory_32(CONTROL + 18, DEST);
+	for (unsigned i = 0; i < 8; i++) m68k_write_memory_16(POINTS + 2 * i, 0);
+	m68k_write_memory_16(POINTS + 8, 1);
+	m68k_write_memory_16(POINTS + 12, 1);
+	m68k_write_memory_32(DEST_DATA, 0x11223344);
+	assert(invoke() == 0 && m68k_read_memory_32(DEST_DATA + 4) == 0x00ffffff);
+	assert(m68k_read_memory_32(DEST_DATA) == 0x11223344);
 	native_error = 0;
 	/* Transform output updates only fd_stand in the guest descriptor. */
 	request(110, 0, 0, handle); mfdb(SOURCE, SOURCE_DATA, 1, 1); mfdb(DEST, DEST_DATA, 1, 1);

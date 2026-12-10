@@ -850,6 +850,10 @@ static void test_guest_super(void)
 	m68k_write_memory_32(base + 2, base + 24);
 	m68k_write_memory_32(base + 26, base + 512);
 	assert(ptos_run_program(bp) == 37);
+	uint32_t parent = m68k_read_memory_32(bp + BP_PARENT);
+	assert(parent == PTOS_LAUNCHER_BASEPAGE);
+	assert(m68k_read_memory_32(parent + BP_LOW) == parent);
+	assert(m68k_read_memory_32(parent + BP_HIGH) == parent + BP_SIZE);
 	assert(m68k_read_memory_16(base + 512) & 0x2000);
 	assert(!(m68k_get_reg(NULL, M68K_REG_SR) & 0x2000));
 	assert(ptos_super(1) == 0);
@@ -911,13 +915,13 @@ static void test_bad_images(void)
 	assert(fwrite(bad, 1, 4, f) == 4); fclose(f);
 	char tail[128] = {0};
 	assert(ptos_load("contract.prg", tail, "\0") == PTOS_EPLFMT);
-	assert(ptos_alloc(-1) == PTOS_RAM_END - PTOS_ALLOC_START);
+	assert(ptos_alloc(-1) == PTOS_RAM_END - PTOS_GUEST_HEAP_START);
 	fixture(code, sizeof(code));
 	f = fopen("contract.prg", "r+b"); assert(f);
 	/* Require a relocation table, but leave it truncated. */
 	assert(fseek(f, 27, SEEK_SET) == 0); assert(fputc(0, f) != EOF); fclose(f);
 	assert(ptos_load("contract.prg", tail, "\0") == PTOS_EPLFMT);
-	assert(ptos_alloc(-1) == PTOS_RAM_END - PTOS_ALLOC_START);
+	assert(ptos_alloc(-1) == PTOS_RAM_END - PTOS_GUEST_HEAP_START);
 }
 
 static void test_async_go(int mode, int32_t error)
@@ -965,7 +969,7 @@ static void test_async_go(int mode, int32_t error)
 		assert(m68k_read_memory_32(results + 8) == 42);
 	}
 	assert(!ptos_image_valid(bp) && !ptos_image_valid(child));
-	assert(ptos_alloc(-1) == PTOS_RAM_END - PTOS_ALLOC_START);
+	assert(ptos_alloc(-1) == PTOS_RAM_END - PTOS_GUEST_HEAP_START);
 }
 
 static void test_blocking_console(void)
@@ -1038,7 +1042,7 @@ static void test_native_exit(int asynchronous, int outcome)
 	}
 	else assert(result == (uint8_t)-32);
 	assert(!ptos_image_valid(bp) && !ptos_image_valid(child));
-	assert(ptos_alloc(-1) == PTOS_RAM_END - PTOS_ALLOC_START);
+	assert(ptos_alloc(-1) == PTOS_RAM_END - PTOS_GUEST_HEAP_START);
 }
 
 static void test_root_and_child_bindings(void)
@@ -1176,7 +1180,7 @@ int main(int argc, char **argv)
 	test_fault();
 	test_cli();
 	ptos_allocator_destroy();
-	assert(ptos_alloc(-1) == PTOS_RAM_END - PTOS_ALLOC_START);
+	assert(ptos_alloc(-1) == PTOS_RAM_END - PTOS_GUEST_HEAP_START);
 	ptos_memory_destroy();
 	remove("contract.prg");
 	puts("pTOS backend contract: PASS");

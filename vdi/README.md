@@ -15,7 +15,8 @@ Supported operations match the existing pTOS userspace client:
 - Virtual workstation open/close, polyline, text, rectangular bars and ellipses.
 - Character height, line type/width/colour, text colour, fill attributes,
   writing mode, text-attribute queries and user-defined line patterns.
-- Extended workstation inquiry, pixel queries, filled rectangles and clipping.
+- Extended workstation inquiry, palette reads and writes, pixel queries, filled
+  rectangles and clipping.
 - Line, marker and fill attribute inquiries, cursor show/hide, mouse position
   and button queries, and keyboard modifier queries.
 - MFDB raster copy, transformation and monochrome transparent copy, subject
@@ -37,7 +38,7 @@ reports zero input words. The adapter reads the actual flag and passes it to
 native VDI. Disabling clipping can omit the rectangle.
 
 MFDB fields are converted separately from their bitmap data. Each non-screen
-bitmap is limited to 1 MiB. Planar words, packed RGB565 pixels and packed 32-bit
+bitmap is limited to 4 MiB. Planar words, packed RGB565 pixels and packed 32-bit
 pixels are converted into native byte order in separate source/destination
 snapshots, preserving overlapping guest buffers. Only the destination bitmap
 and `fd_stand` for a successful transformation are written back. Descriptor

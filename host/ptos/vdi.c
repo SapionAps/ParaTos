@@ -3,6 +3,10 @@
 #include "guest.h"
 #include "vdi.h"
 #include "memory.h"
+#ifdef PARATOS_TRACE_VDI
+#include <stdio.h>
+#include "m68k.h"
+#endif
 #ifdef PARATOS_GUEST_AES
 #include "aes_host.h"
 #endif
@@ -96,7 +100,24 @@ static int32_t invoke(paratos_vdi_pb *block)
 int32_t ptos_vdi(uint32_t parameter_block)
 {
 	static const paratos_vdi_host host = {guest_range, invoke};
-	return paratos_vdi_marshal(parameter_block, &host);
+#ifdef PARATOS_TRACE_VDI
+	uint32_t control = 0;
+	if (!(parameter_block & 1) && guest_range(parameter_block,20,0))
+		control = m68k_read_memory_32(parameter_block);
+	int opcode = -1, subcode = 0, handle = 0;
+	if (!(control & 1) && guest_range(control,24,0)) {
+		opcode = m68k_read_memory_16(control);
+		subcode = m68k_read_memory_16(control+10);
+		handle = m68k_read_memory_16(control+12);
+	}
+	int32_t result = paratos_vdi_marshal(parameter_block, &host);
+	if (result < 0 || (opcode != VDI_QUERY_MOUSE && opcode != VDI_QUERY_KEY_STATE))
+		fprintf(stderr,"GUEST-VDI pc=%08lx op=%d sub=%d h=%d result=%ld\r\n",
+			(unsigned long)m68k_get_reg(NULL,M68K_REG_PC),opcode,subcode,handle,(long)result);
+	return result;
+#else
+	return paratos_vdi_marshal(parameter_block,&host);
+#endif
 }
 
 void ptos_vdi_drop(uint32_t owner)
