@@ -18,6 +18,11 @@ typedef struct block {
 #endif
 } block;
 
+#ifdef PARATOS_GUEST_AES
+/* AES runs in guest memory and needs storage even when a PRG retains its TPA. */
+enum { AES_HEAP_START = PTOS_GUEST_HEAP_END - 64 * 1024 };
+#endif
+
 static block *blocks;
 uint32_t ptos_process;
 
@@ -84,20 +89,22 @@ static uint32_t gap(uint32_t start, uint32_t end, uint32_t need, uint32_t *large
 	return need && end - start >= need ? start : 0;
 }
 
-int32_t ptos_alloc(int32_t size)
+static int32_t alloc_range(int32_t size, uint32_t start, uint32_t end)
 {
-	if (size != -1 && (size <= 0 || (uint32_t)size > PTOS_GUEST_HEAP_END - PTOS_ALLOC_START))
+	if (size != -1 && (size <= 0 || (uint32_t)size > end - start))
 		return PTOS_ENSMEM;
 	uint32_t need = size == -1 ? 0 : ((uint32_t)size + 3) & ~3u;
-	uint32_t start = PTOS_ALLOC_START, largest = 0, found = 0;
+	uint32_t largest = 0, found = 0;
 	block **at = &blocks;
-	while (*at)
+	while (*at && (*at)->start + (*at)->size <= start)
+		at = &(*at)->next;
+	while (*at && (*at)->start - (*at)->prefix < end)
 	{
 		if ((found = gap(start, (*at)->start - (*at)->prefix, need, &largest))) break;
 		start = (*at)->start + (*at)->size;
 		at = &(*at)->next;
 	}
-	if (!found) found = gap(start, PTOS_GUEST_HEAP_END, need, &largest);
+	if (!found) found = gap(start, end, need, &largest);
 	if (size == -1) return largest;
 	if (!found) return PTOS_ENSMEM;
 	block *b = calloc(1,sizeof(*b));
@@ -108,6 +115,25 @@ int32_t ptos_alloc(int32_t size)
 	memset(ptos_guest_buffer(found, need), 0, need);
 	return found;
 }
+
+int32_t ptos_alloc(int32_t size)
+{
+#ifdef PARATOS_GUEST_AES
+	return alloc_range(size, PTOS_ALLOC_START, AES_HEAP_START);
+#else
+	return alloc_range(size, PTOS_ALLOC_START, PTOS_GUEST_HEAP_END);
+#endif
+}
+
+#ifdef PARATOS_GUEST_AES
+int32_t ptos_aes_alloc(int32_t size)
+{
+	int32_t result = ptos_alloc(size);
+	if (result == PTOS_ENSMEM)
+		return alloc_range(size, AES_HEAP_START, PTOS_GUEST_HEAP_END);
+	return result;
+}
+#endif
 
 int32_t ptos_free(uint32_t address)
 {

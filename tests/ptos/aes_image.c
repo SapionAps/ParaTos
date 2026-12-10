@@ -359,12 +359,14 @@ int main(void)
 	if (available <= 0 || (long)arena <= 0 || (uintptr_t)arena + available > 0x00e00000UL ||
 	    Mfree((void *)0x00e00000UL) != -40L) return 9;
 	arena[available-1] = 'Z';
-	if (*(const volatile uint32_t *)0x00e00000UL != 0x41455349 || Mfree(arena)) return 8;
+	if (*(const volatile uint32_t *)0x00e00000UL != 0x41455349) return 8;
+	/* appl_init must still work while the guest holds its largest free block. */
 	int application = aes_call(10, 0, 1, 0); /* appl_init */
 	if (application <= 0 || global[0] != 0x0400) {
 		printf("guest AES appl_init returned %d\n", application);
 		return 10;
 	}
+	if (Mfree(arena)) return 8;
 	if (staged) {
 		char resource_path[128] = "AES.FND";
 		addresses[0] = resource_path;

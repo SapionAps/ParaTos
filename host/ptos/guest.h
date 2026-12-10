@@ -10,6 +10,9 @@ extern uint32_t ptos_process;
 void ptos_allocator_init(void);
 void ptos_allocator_destroy(void);
 int32_t ptos_alloc(int32_t size);
+#ifdef PARATOS_GUEST_AES
+int32_t ptos_aes_alloc(int32_t size);
+#endif
 int32_t ptos_free(uint32_t address);
 int32_t ptos_shrink(uint32_t address, int32_t size);
 void ptos_take_image(uint32_t basepage);
