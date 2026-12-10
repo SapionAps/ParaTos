@@ -15,9 +15,11 @@ enum { AES_STACK_MAX = (AES_IMAGE_LIMIT - AES_IMAGE_BASE) / AES_STACK_SLOT };
 
 static uint32_t entry, return_trap, text_end, readonly_end, state_size, mapped_size;
 static uint32_t stack_base, stack_count, stack_owner, live_stacks;
+enum aes_stack_bank { AES_USER_STACK, AES_INTERRUPT_STACK, AES_MASTER_STACK, AES_STACK_BANKS };
 static struct aes_stack {
 	uint32_t owner, caller_sp, continuation;
-	struct aes_stack *caller;
+	struct aes_stack *caller, *previous;
+	enum aes_stack_bank bank;
 	int unwind;
 	int in_use;
 } stacks[AES_STACK_MAX], *instruction_stack;
@@ -25,6 +27,7 @@ static m68k_register_t instruction_sp;
 static struct aes_state {
 	struct aes_state *next;
 	uint32_t owner;
+	struct aes_stack *invocation[AES_STACK_BANKS];
 	uint8_t contents[];
 } *states, *active;
 
@@ -142,8 +145,42 @@ static int contains_sp(const struct aes_stack *stack, uint32_t sp)
 	return sp >= top - AES_STACK_BYTES && sp <= top;
 }
 
+static enum aes_stack_bank current_bank(void)
+{
+	uint32_t sr = m68k_get_reg(NULL,M68K_REG_SR);
+	return !(sr & 0x2000) ? AES_USER_STACK :
+		(sr & 0x1000) ? AES_MASTER_STACK : AES_INTERRUPT_STACK;
+}
+
+static struct aes_stack *current_invocation(uint32_t sp, enum aes_stack_bank bank)
+{
+	struct aes_stack *physical = stack_at_sp(sp);
+	return physical ? physical : active ? active->invocation[bank] : NULL;
+}
+
+static int is_stack_handoff(void)
+{
+	uint32_t opcode = m68k_get_reg(NULL,M68K_REG_IR);
+	/* MOVEA.L and simple, non-A7-relative LEA instructions can select
+	 * another stack. A7-relative LEA is also used to grow a frame. */
+	if ((opcode & 0xffc0) == 0x2e40) return 1;
+	uint32_t mode = (opcode >> 3) & 7, reg = opcode & 7;
+	return (opcode & 0xffc0) == 0x4fc0 &&
+		(((mode == 2 || mode == 5) && reg != 7) || (mode == 7 && reg <= 1));
+}
+
+static int caller_contains_sp(const struct aes_stack *stack, uint32_t sp)
+{
+	if (stack->caller && contains_sp(stack->caller,sp)) return 1;
+	return ptos_stack_allocation_contains(stack->caller_sp,sp) ||
+		(ptos_super_stack_contains(stack->caller_sp) && ptos_super_stack_contains(sp));
+}
+
 static void release_stack(struct aes_stack *stack)
 {
+	if (active && active->owner == stack->owner &&
+		active->invocation[stack->bank] == stack)
+		active->invocation[stack->bank] = stack->previous;
 	if (stack->owner == stack_owner) live_stacks--;
 	stack->in_use = 0;
 }
@@ -164,10 +201,9 @@ void ptos_aes_stack_check(void)
 	 * unwind once SP reaches a live caller. */
 	if (stack->unwind) {
 		struct aes_stack *outer = stack;
-		while (outer->caller && !contains_sp(outer->caller,sp))
+		while (outer && !caller_contains_sp(outer,sp))
 			outer = outer->caller;
-		if (outer->caller || ptos_stack_allocation_contains(outer->caller_sp,sp) ||
-			(ptos_super_stack_contains(outer->caller_sp) && ptos_super_stack_contains(sp))) {
+		if (outer) {
 			struct aes_stack *keep = outer->caller;
 			while (stack != keep) {
 				release_stack(stack);
@@ -177,11 +213,8 @@ void ptos_aes_stack_check(void)
 			return;
 		}
 	}
-	/* MOVEA.L to A7 can select a separate guest stack while leaving
-	 * the AES invocation live. Arithmetic and MOVEM restores must
-	 * remain in the slot unless a signal unwind is pending. */
-	if ((m68k_get_reg(NULL,M68K_REG_IR) & 0xffc0) == 0x2e40 &&
-		ptos_stack_allocation_contains(sp,sp)) {
+	/* A deliberate switch to an ordinary stack keeps the AES frame live. */
+	if (is_stack_handoff() && ptos_stack_allocation_contains(sp,sp)) {
 		instruction_stack = NULL;
 		return;
 	}
@@ -201,15 +234,16 @@ void ptos_aes_instruction(void)
 	uint32_t sp = m68k_get_reg(NULL,M68K_REG_SP);
 	instruction_stack = stack_at_sp(sp);
 	if (instruction_stack) {
-		uint32_t sr = m68k_get_reg(NULL,M68K_REG_SR);
-		instruction_sp = !(sr & 0x2000) ? M68K_REG_USP :
-			(sr & 0x1000) ? M68K_REG_MSP : M68K_REG_ISP;
+		static const m68k_register_t registers[AES_STACK_BANKS] = {
+			M68K_REG_USP, M68K_REG_ISP, M68K_REG_MSP
+		};
+		instruction_sp = registers[current_bank()];
 	}
 }
 
 void ptos_aes_signal_unwind(void)
 {
-	for (struct aes_stack *stack = stack_at_sp(m68k_get_reg(NULL,M68K_REG_SP));
+	for (struct aes_stack *stack = current_invocation(m68k_get_reg(NULL,M68K_REG_SP),current_bank());
 		stack && stack->continuation; stack = stack->caller)
 		stack->unwind = 1;
 }
@@ -295,17 +329,22 @@ int ptos_aes_redirect(void)
 			return 1;
 		}
 		active->owner = ptos_process;
+		memset(active->invocation,0,sizeof(active->invocation));
 		active->next = states;
 		states = active;
 	}
 	/* Keep live stacks at distinct addresses when the emulator switches tasks.
 	 * Clear reused storage on image changes, without copying on every trap. */
 	uint32_t caller_sp = m68k_get_reg(NULL,M68K_REG_SP);
-	struct aes_stack *caller = stack_at_sp(caller_sp);
+	enum aes_stack_bank bank = current_bank();
+	struct aes_stack *caller = current_invocation(caller_sp,bank);
 	assign_stack(stack,top,ptos_process);
 	stack->caller_sp = caller_sp;
 	stack->continuation = m68k_get_reg(NULL,M68K_REG_PC);
 	stack->caller = caller;
+	stack->bank = bank;
+	stack->previous = active->invocation[bank];
+	active->invocation[bank] = stack;
 	m68k_set_reg(M68K_REG_SP,top);
 	m68k_set_reg(M68K_REG_PC,entry);
 	return 1;

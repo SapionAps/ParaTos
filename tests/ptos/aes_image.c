@@ -112,16 +112,22 @@ static int run_supervisor_child(void)
 static int use_alternate_stack(void)
 {
 	static uint32_t alternate[256];
+	short control[5] = {13,0,1,1,0}, app;
+	void *self = (void *)1;
+	void *block[6] = {control,global,NULL,&app,&self,NULL};
+	register uint32_t selector __asm__("d0") = 200;
+	register void *parameter __asm__("d1") = block;
 	uint32_t saved, value;
 	__asm__ volatile ("move.l %%sp,%[saved]\n\t"
-		"movea.l %[top],%%sp\n\t"
+		"lea 1024(%[stack]),%%sp\n\t"
 		"move.l #0x13572468,-(%%sp)\n\t"
+		"trap #2\n\t"
 		"move.l (%%sp)+,%[value]\n\t"
 		"movea.l %[saved],%%sp"
-		: [saved] "=&a"(saved), [value] "=&d"(value)
-		: [top] "a"(alternate + 256)
-		: "memory", "cc");
-	return value == UINT32_C(0x13572468);
+		: "+d"(selector), "+d"(parameter), [saved] "=&a"(saved), [value] "=&d"(value)
+		: [stack] "a"(alternate)
+		: "a0", "a1", "a2", "memory", "cc");
+	return !selector && app == global[2] && value == UINT32_C(0x13572468);
 }
 
 static short redraw(PARMBLK *parameters)
