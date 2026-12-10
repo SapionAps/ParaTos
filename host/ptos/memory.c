@@ -1,7 +1,11 @@
 #include <string.h>
 #include "host.h"
 #include "memory.h"
+#include "m68k.h"
 #include "aes_image.h"
+
+#define IKBD_ACIA_STATUS UINT32_C(0xfffffc00)
+#define IKBD_ACIA_DATA UINT32_C(0xfffffc02)
 
 static uint8_t low[PTOS_RAM_START];
 static int mapped;
@@ -166,6 +170,11 @@ int32_t ptos_low_write(uint32_t address, unsigned int width, uint32_t value)
 
 static uint32_t read_value(uint32_t address, unsigned int width)
 {
+	/* GEMBench drains the receive register and polls for transmitter ready.
+	 * Present an idle IKBD. Normal input remains on the host's AES/BIOS path. */
+	if (width == 1 && (address == IKBD_ACIA_STATUS || address == IKBD_ACIA_DATA) &&
+		(m68k_get_reg(NULL, M68K_REG_SR) & 0x2000))
+		return address == IKBD_ACIA_STATUS ? 2 : 0;
 	uint32_t result = 0;
 	if (address < sizeof(low) && width <= sizeof(low) - address)
 	{
@@ -203,6 +212,20 @@ static void write_value(uint32_t address, unsigned int width, uint32_t value)
 	/* Catch instructions that update A7 and write before the next hook. */
 	ptos_aes_stack_check();
 #endif
+	if (width == 1 && address == IKBD_ACIA_DATA &&
+		(m68k_get_reg(NULL, M68K_REG_SR) & 0x2000))
+	{
+		switch ((uint8_t)value)
+		{
+		case 0x08: /* Relative mouse mode */
+		case 0x11: /* Resume output */
+		case 0x12: /* Disable mouse */
+		case 0x13: /* Pause output */
+		case 0x14: /* Joystick event mode */
+		case 0x1a: /* Disable joysticks */
+			return;
+		}
+	}
 	if (address < sizeof(low))
 	{
 		if (width > sizeof(low) - address || ptos_low_write(address, width, value) < 0)

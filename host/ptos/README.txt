@@ -165,9 +165,12 @@ the emulated supervisor stack. The guest heap starts at 00020000, also
 reported by membot. This lets Supexec callbacks pass their stack buffers
 to native file/console calls while preserving the low-memory shadow rules.
 
-No TT-RAM or Atari hardware/MMIO mapping is supplied. Unavailable guest
-ranges fault rather than falling through into native image/heap/stack
-memory. A fatal guest fault ends the emulation run with status 255.
+Unavailable guest ranges fault rather than falling through into native
+image/heap/stack memory. A fatal guest fault ends the emulation run with
+status 255. For GEMBench, supervisor byte reads at $FFFFFC00 and $FFFFFC02
+report an idle keyboard ACIA. Writes to its data register accept the six
+mode commands used by the benchmark. Keyboard and mouse input still go
+through AES and BIOS.
 
 Live scalar low-memory fields use native Ssystem() on every read, including
 byte/word reads within a wider field and reads crossing field boundaries.
