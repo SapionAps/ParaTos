@@ -199,6 +199,10 @@ static uint32_t read_value(uint32_t address, unsigned int width)
 
 static void write_value(uint32_t address, unsigned int width, uint32_t value)
 {
+#ifdef PARATOS_GUEST_AES
+	/* Catch instructions that update A7 and write before the next hook. */
+	ptos_aes_stack_check();
+#endif
 	if (address < sizeof(low))
 	{
 		if (width > sizeof(low) - address || ptos_low_write(address, width, value) < 0)

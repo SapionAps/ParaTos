@@ -17,8 +17,11 @@ static uint32_t entry, return_trap, text_end, readonly_end, state_size, mapped_s
 static uint32_t stack_base, stack_count;
 static struct aes_stack {
 	uint32_t owner, caller_sp, continuation;
+	struct aes_stack *caller;
+	int unwind;
 	int in_use;
-} stacks[AES_STACK_MAX];
+} stacks[AES_STACK_MAX], *instruction_stack;
+static m68k_register_t instruction_sp;
 static struct aes_state {
 	struct aes_state *next;
 	uint32_t owner;
@@ -93,6 +96,7 @@ void ptos_aes_image_unload(void)
 	entry = 0;
 	return_trap = 0;
 	stack_count = 0;
+	instruction_stack = NULL;
 	memset(stacks,0,sizeof(stacks));
 }
 
@@ -122,6 +126,72 @@ uint32_t ptos_aes_stack_bytes(uint32_t address)
 {
 	uint32_t top;
 	return owned_stack(address,ptos_process,&top) ? top - address : 0;
+}
+
+/* SP may point one byte past the usable stack when the frame is empty. */
+static struct aes_stack *stack_at_sp(uint32_t sp)
+{
+	uint32_t top;
+	struct aes_stack *stack = sp ? owned_stack(sp - 1,ptos_process,&top) : NULL;
+	return stack ? stack : owned_stack(sp,ptos_process,&top);
+}
+
+static int contains_sp(const struct aes_stack *stack, uint32_t sp)
+{
+	uint32_t top = stack_top(stack - stacks);
+	return sp >= top - AES_STACK_BYTES && sp <= top;
+}
+
+void ptos_aes_stack_check(void)
+{
+	struct aes_stack *stack = instruction_stack;
+	if (!stack) return;
+	uint32_t sp = m68k_get_reg(NULL,instruction_sp);
+	if (contains_sp(stack,sp)) return;
+
+	/* Psigreturn outside the gate leaves the handler running. Only release
+	 * slots when SP reaches a live caller, keeping that caller resumable. */
+	if (stack->unwind) {
+		struct aes_stack *outer = stack;
+		while (outer->caller && !contains_sp(outer->caller,sp))
+			outer = outer->caller;
+		if (sp >= outer->caller_sp &&
+			(outer->caller || (sp >= PTOS_RAM_START && sp <= PTOS_GUEST_HEAP_END))) {
+			struct aes_stack *keep = outer->caller;
+			while (stack != keep) {
+				stack->in_use = 0;
+				stack = stack->caller;
+			}
+			instruction_stack = NULL;
+			return;
+		}
+	}
+	ptos_fault(sp, "AES stack pointer outside its slot");
+}
+
+void ptos_aes_instruction_end(void)
+{
+	ptos_aes_stack_check();
+	instruction_stack = NULL;
+}
+
+void ptos_aes_instruction(void)
+{
+	ptos_aes_instruction_end();
+	uint32_t sp = m68k_get_reg(NULL,M68K_REG_SP);
+	instruction_stack = stack_at_sp(sp);
+	if (instruction_stack) {
+		uint32_t sr = m68k_get_reg(NULL,M68K_REG_SR);
+		instruction_sp = !(sr & 0x2000) ? M68K_REG_USP :
+			(sr & 0x1000) ? M68K_REG_MSP : M68K_REG_ISP;
+	}
+}
+
+void ptos_aes_signal_unwind(void)
+{
+	for (struct aes_stack *stack = stack_at_sp(m68k_get_reg(NULL,M68K_REG_SP));
+		stack && stack->continuation; stack = stack->caller)
+		stack->unwind = 1;
 }
 
 static struct aes_stack *find_stack(uint32_t owner, uint32_t *top)
@@ -202,9 +272,12 @@ int ptos_aes_redirect(void)
 	}
 	/* Keep live stacks at distinct addresses when the emulator switches tasks.
 	 * Clear reused storage on image changes, without copying on every trap. */
+	uint32_t caller_sp = m68k_get_reg(NULL,M68K_REG_SP);
+	struct aes_stack *caller = stack_at_sp(caller_sp);
 	assign_stack(stack,top,ptos_process);
-	stack->caller_sp = m68k_get_reg(NULL,M68K_REG_SP);
+	stack->caller_sp = caller_sp;
 	stack->continuation = m68k_get_reg(NULL,M68K_REG_PC);
+	stack->caller = caller;
 	m68k_set_reg(M68K_REG_SP,top);
 	m68k_set_reg(M68K_REG_PC,entry);
 	return 1;
@@ -235,6 +308,7 @@ int ptos_aes_host_pc(void)
 
 void ptos_aes_drop(uint32_t image)
 {
+	if (instruction_stack && instruction_stack->owner == image) instruction_stack = NULL;
 	for (unsigned slot = 0; slot < stack_count; slot++)
 		if (stacks[slot].owner == image)
 			stacks[slot] = (struct aes_stack){0};
