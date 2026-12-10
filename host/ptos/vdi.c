@@ -101,6 +101,9 @@ int32_t ptos_vdi(uint32_t parameter_block)
 
 void ptos_vdi_drop(uint32_t owner)
 {
+#ifdef PARATOS_PTOS_VDI
+	if (owner) ptos_linea_drop(owner);
+#endif
 	for (workstation **at = &workstations; *at; )
 	{
 		workstation *p = *at;

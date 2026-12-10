@@ -112,6 +112,39 @@ static int cancelled_workstations(void)
 }
 #endif
 
+static int linea_pixels(void)
+{
+	register uint32_t result __asm__("d0");
+	register uint16_t *table __asm__("a0");
+	register uint32_t *entries __asm__("a2");
+	__asm__ volatile (".word 0xa000" : "=d"(result), "=a"(table), "=a"(entries) : : "a1", "cc", "memory");
+	if ((int32_t)result <= 0 || (uintptr_t)table != result || table[0] != 32 || !entries[2])
+		return 0;
+	uint16_t **arrays = (uint16_t **)(table + 2);
+	arrays[1][0] = 0xf81f;
+	arrays[2][0] = 2;
+	arrays[2][1] = 1;
+	__asm__ volatile (".word 0xa001" : "+d"(result) : : "cc", "memory");
+	if ((int32_t)result < 0) return 0;
+	/* Exercise the callable guest entry table as well as a raw opcode. */
+	void *get_pixel = (void *)(uintptr_t)entries[2];
+	__asm__ volatile ("jsr (%1)" : "=d"(result) : "a"(get_pixel) : "cc", "memory");
+	if (result != 0xf81f) return 0;
+	static const form screen;
+	const form *screen_ptr = &screen;
+	memcpy(arrays[0] + 7, &screen_ptr, sizeof(screen_ptr));
+	memcpy(arrays[0] + 9, &screen_ptr, sizeof(screen_ptr));
+	arrays[1][0] = 3;
+	const uint16_t coordinates[] = {2,1,2,1,3,1,3,1};
+	memcpy(arrays[2], coordinates, sizeof(coordinates));
+	result = 0;
+	__asm__ volatile (".word 0xa00e" : "+d"(result) : : "cc", "memory");
+	if (result) return 0;
+	arrays[2][0] = 3;
+	__asm__ volatile (".word 0xa002" : "=d"(result) : : "cc", "memory");
+	return result == 0xf81f;
+}
+
 int main(void)
 {
 	const char *mode = getenv("VDI");
@@ -203,6 +236,7 @@ int main(void)
 #endif
 	request(101, 0, 0, handle);
 	if (call() || control[6]) return 16;
+	if (!linea_pixels()) return 54;
 	puts("pTOS VDI marshalling: PASS");
 	return 0;
 }

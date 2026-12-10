@@ -10,3 +10,8 @@ int32_t ptos_native_vdi(paratos_vdi_pb *block);
 int ptos_vdi_owns(int16_t handle, int16_t close_code);
 int32_t ptos_vdi_adopt(int16_t handle, int16_t close_code);
 #endif
+
+#ifdef PARATOS_PTOS_VDI
+void ptos_linea(uint16_t opcode);
+void ptos_linea_drop(uint32_t owner);
+#endif

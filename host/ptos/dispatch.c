@@ -430,5 +430,17 @@ void dispatch_gem_trap(void)
 	m68k_set_reg(M68K_REG_D0, (uint32_t)result);
 	ptos_signal_trap_complete();
 }
-void dispatch_line_a(void) { ptos_fault(m68k_get_reg(NULL, M68K_REG_PC), "Line-A is not supported"); }
+void dispatch_line_a(void)
+{
+#ifdef PARATOS_PTOS_VDI
+#ifdef PARATOS_GUEST_AES
+	ptos_aes_instruction_end();
+#endif
+	if (ptos_defer_trap(dispatch_line_a)) return;
+	ptos_linea(m68k_get_reg(NULL, M68K_REG_IR));
+	ptos_signal_trap_complete();
+#else
+	ptos_fault(m68k_get_reg(NULL, M68K_REG_PC), "Line-A is not supported");
+#endif
+}
 void dispatch_line_f(void) { ptos_fault(m68k_get_reg(NULL, M68K_REG_PC), "FPU is not supported"); }
