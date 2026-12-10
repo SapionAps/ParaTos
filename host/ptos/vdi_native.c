@@ -61,12 +61,18 @@ int32_t ptos_native_vdi_open_linea(int16_t *handle, uint32_t *width,
 	int32_t result = open_guest(&pb, &layout);
 	if (result < 0) return result;
 	if (control[6] <= 0) return PTOS_ENOSYS;
-	*handle = control[6];
 	/* A surface workstation reports the logical display size through
 	 * VDI. The delegated backing's geometry is available through CDIS. */
 	*width = layout.width ? layout.width : (uint32_t)(device[0] + 1);
 	*height = layout.height ? layout.height : (uint32_t)(device[1] + 1);
 	*stride = layout.stride ? layout.stride : *width * 4;
+	if (!*width || *width > INT16_MAX || !*height || *height > INT16_MAX ||
+		*stride > UINT16_MAX) {
+		control[0] = VDI_CLOSE;
+		(void)vdi_call(&pb);
+		return PTOS_ERANGE;
+	}
+	*handle = control[6];
 	return 0;
 }
 

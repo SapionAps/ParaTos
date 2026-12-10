@@ -223,6 +223,28 @@ static int linea_pixels(void)
 	__asm__ volatile (".word 0xa003" : "+d"(result) : : "cc", "memory");
 	if (result) return 0;
 
+	/* Reversed Line-A clips are empty. VDI would otherwise sort these
+	 * bounds and draw a rectangle over the still-white corner. */
+	pattern[0] = 0xffff;
+	table[19] = 4;
+	table[20] = 6;
+	table[21] = 5;
+	table[22] = 8;
+	table[27] = 1;
+	table[28] = 5;
+	table[29] = 6;
+	table[30] = 4;
+	table[31] = 8;
+	result = 0;
+	__asm__ volatile (".word 0xa005" : "+d"(result) : : "cc", "memory");
+	if (result) return 0;
+	table[28] = 4;
+	table[29] = 8;
+	table[30] = 5;
+	table[31] = 6;
+	__asm__ volatile (".word 0xa005" : "+d"(result) : : "cc", "memory");
+	if (result) return 0;
+
 	static const char expected[8][11] = {
 		"##........",
 		"..........",

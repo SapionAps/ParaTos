@@ -508,6 +508,8 @@ x32 builds with native VDI expose a per-image Line-A table and 68k entry
 stubs. The bridge handles initialization, pixel reads and writes, solid lines with
 standard endpoints, solid spans and rectangles, mouse visibility, and raster copies. The
 font table is empty, and unsupported Line-A operations return ENOSYS.
+A target geometry outside the classic table fields returns ERANGE.
+Drawing with reversed Line-A clip bounds leaves the target untouched.
 
 The OrthoTOS CI matrix boots the staged PRG fixture both with and without
 the graphics installation, against standard and fastcall interpreters.

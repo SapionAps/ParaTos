@@ -49,8 +49,6 @@ static linea *find_instance(void)
 
 static void set_geometry(uint32_t table, uint32_t width, uint32_t height, uint32_t stride)
 {
-	if (width > INT16_MAX || height > INT16_MAX || stride > UINT16_MAX)
-		return;
 	m68k_write_memory_16(table, 32);
 	m68k_write_memory_16(table + 2, stride);
 	m68k_write_memory_16(table - 2, stride);
@@ -167,6 +165,8 @@ static int32_t draw(linea *p, uint32_t table, uint16_t opcode)
 		 (mode == 3 && !m68k_read_memory_16(table + LA_LSTLIN))))
 		return PTOS_ENOSYS;
 	int16_t enabled = m68k_read_memory_16(table + LA_CLIP) != 0;
+	/* Native Line-A treats reversed clips as empty. VDI sorts them. */
+	if (enabled && (clip[0] > clip[2] || clip[1] > clip[3])) return 0;
 	int32_t result = call(p, VDI_CLIP, 1, enabled ? 2 : 0, &enabled, clip);
 	if (result >= 0) result = call(p, VDI_WRITE_MODE, 1, 0, &mode, NULL);
 	if (result < 0) return result;
@@ -233,7 +233,11 @@ void ptos_linea(uint16_t opcode)
 		if (!result) {
 			/* Programs may initialize before AES has a rendering target.
 			 * Use its geometry immediately when available and retry on draw. */
-			(void)open_workstation(p);
+			result = open_workstation(p);
+			if (result == PTOS_ERANGE) {
+				m68k_set_reg(M68K_REG_D0, (uint32_t)result);
+				return;
+			}
 			uint32_t table = p->base + LA_TABLE;
 			m68k_set_reg(M68K_REG_D0, table);
 			m68k_set_reg(M68K_REG_A0, table);
