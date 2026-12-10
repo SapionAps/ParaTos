@@ -112,12 +112,38 @@ static int cancelled_workstations(void)
 }
 #endif
 
+static void linea_full_tpa_child(void)
+{
+	if ((long)Malloc(-1) != 0) Pterm(1);
+	register long result __asm__("d0");
+	register uint16_t *table __asm__("a0");
+	__asm__ volatile (".word 0xa000" : "=d"(result), "=a"(table) : : "a1", "a2", "cc", "memory");
+	Pterm(result > 0 && (long)table == result && table[0] == 32 ? 0 : 2);
+}
+
+static int linea_full_tpa(void)
+{
+	char tail[128] = {0};
+	long address = Pexec(5, 0L, tail, 0L);
+	if (address <= 0) return 0;
+	BASEPAGE *child = (BASEPAGE *)address;
+	void *environment = child->p_env;
+	child->p_tbase = (void *)linea_full_tpa_child;
+	long first = Pexec(4, 0L, child, 0L);
+	long second = Pexec(4, 0L, child, 0L);
+	long freed_env = Mfree(environment), freed_child = Mfree(child);
+	return !first && !second && !freed_env && !freed_child;
+}
+
 static int linea_pixels(void)
 {
 	register uint32_t result __asm__("d0");
-	register uint16_t *table __asm__("a0");
-	register uint32_t *entries __asm__("a2");
-	__asm__ volatile (".word 0xa000" : "=d"(result), "=a"(table), "=a"(entries) : : "a1", "cc", "memory");
+	register uint16_t *table_result __asm__("a0");
+	register uint32_t *entries_result __asm__("a2");
+	__asm__ volatile (".word 0xa000" : "=d"(result), "=a"(table_result), "=a"(entries_result) :
+		: "a1", "cc", "memory");
+	uint16_t *table = table_result;
+	uint32_t *entries = entries_result;
 	if ((int32_t)result <= 0 || (uintptr_t)table != result || table[0] != 32 ||
 		table[1] != 128 || table[-6] != 32 || table[-2] != 32 || !entries[2])
 		return 0;
@@ -152,7 +178,25 @@ static int linea_pixels(void)
 	if (result) return 0;
 	arrays[2][0] = 3;
 	__asm__ volatile (".word 0xa002" : "=d"(result) : : "cc", "memory");
-	return result == 0xf81f;
+	if (result != 0xf81f) return 0;
+	uint16_t pattern[] = {0xffff, 0xffff};
+	uint16_t *pattern_ptr = pattern;
+	memcpy(table + 23, &pattern_ptr, sizeof(pattern_ptr));
+	table[25] = 1;
+	table[12] = 1;
+	table[19] = 4;
+	table[20] = 1;
+	table[21] = 5;
+	table[22] = 2;
+	result = 0;
+	__asm__ volatile (".word 0xa004" : "+d"(result) : : "cc", "memory");
+	if (result) return 0;
+	table[25] = 0;
+	__asm__ volatile (".word 0xa005" : "+d"(result) : : "cc", "memory");
+	if (result) return 0;
+	pattern[0] = 0x8000;
+	__asm__ volatile (".word 0xa005" : "=d"(result) : : "cc", "memory");
+	return (int32_t)result == -32;
 }
 
 int main(void)
@@ -246,6 +290,7 @@ int main(void)
 #endif
 	request(101, 0, 0, handle);
 	if (call() || control[6]) return 16;
+	if (!linea_full_tpa()) return 55;
 	if (!linea_pixels()) return 54;
 	puts("pTOS VDI marshalling: PASS");
 	return 0;

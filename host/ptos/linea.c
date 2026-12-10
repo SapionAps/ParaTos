@@ -17,9 +17,9 @@ enum {
 	LA_TABLE = 910, LA_CONTROL = 1040, LA_INTIN = 1070, LA_PTSIN = 1326,
 	LA_INTOUT = 1838, LA_PTSOUT = 2094, LA_FONTS = 2608, LA_ENTRIES = 2624,
 	LA_STUBS = 2688, LA_PB = 2752, LA_RASTER_CONTROL = 2772,
-	LA_RASTER_INPUT = 2796, LA_BYTES = 2804,
+	LA_RASTER_INPUT = 2796,
 	LA_COLBIT = 24, LA_LSTLIN = 32, LA_LNMASK = 34, LA_WMODE = 36, LA_X1 = 38,
-	LA_PATPTR = 46, LA_MFILL = 52, LA_CLIP = 54, LA_XMINCL = 56, LA_COPYTRAN = 116
+	LA_PATPTR = 46, LA_PATMSK = 50, LA_MFILL = 52, LA_CLIP = 54, LA_XMINCL = 56, LA_COPYTRAN = 116
 };
 
 typedef struct linea {
@@ -64,16 +64,16 @@ static void set_geometry(uint32_t table, uint32_t width, uint32_t height, uint32
 static int32_t init_linea(linea **instance)
 {
 	if (*instance) return 0;
+	uint32_t address = ptos_linea_storage(ptos_process);
+	if (!address) return PTOS_EIMBA;
 	linea *p = calloc(1, sizeof(*p));
 	if (!p) return PTOS_ENSMEM;
-	int32_t address = ptos_alloc(LA_BYTES);
-	if (address < 0) { free(p); return address; }
 	p->base = address;
 	p->owner = ptos_process;
 	p->next = instances;
 	instances = *instance = p;
 
-	memset(ptos_guest_buffer(p->base, LA_BYTES), 0, LA_BYTES);
+	memset(ptos_guest_buffer(p->base, PTOS_LINEA_BYTES), 0, PTOS_LINEA_BYTES);
 	uint32_t table = p->base + LA_TABLE;
 	const uint32_t offsets[] = {LA_CONTROL, LA_INTIN, LA_PTSIN, LA_INTOUT, LA_PTSOUT};
 	for (unsigned i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++)
@@ -176,8 +176,15 @@ static int32_t draw(linea *p, uint32_t table, uint16_t opcode)
 		if (result >= 0) result = call(p, VDI_LINE_TYPE, 1, 0, &style, NULL);
 		return result < 0 ? result : call(p, VDI_POLYLINE, 0, 2, NULL, points);
 	}
-	if (m68k_read_memory_16(table + LA_MFILL) || m68k_read_memory_32(table + LA_PATPTR))
-		return PTOS_ENOSYS;
+	if (m68k_read_memory_16(table + LA_MFILL)) return PTOS_ENOSYS;
+	uint32_t pattern = m68k_read_memory_32(table + LA_PATPTR);
+	if (pattern) {
+		uint32_t rows = m68k_read_memory_16(table + LA_PATMSK) + 1u;
+		if (!guest_range(pattern, 2 * rows, 0)) return PTOS_EIMBA;
+		for (uint32_t i = 0; i < rows; i++)
+			if (m68k_read_memory_16(pattern + 2 * i) != UINT16_MAX)
+				return PTOS_ENOSYS;
+	}
 	if (opcode == 0xa004) points[3] = points[1];
 	int16_t solid = 1;
 	result = call(p, VDI_FILL_INTERIOR, 1, 0, &solid, NULL);
@@ -265,7 +272,7 @@ void ptos_linea_drop(uint32_t owner)
 {
 	for (linea **at = &instances; *at;) {
 		linea *p = *at;
-		if (owner != p->owner && owner != p->base) { at = &p->next; continue; }
+		if (owner != p->owner) { at = &p->next; continue; }
 		if (p->handle) (void)call(p, VDI_CLOSE, 0, 0, NULL, NULL);
 		*at = p->next;
 		free(p);
