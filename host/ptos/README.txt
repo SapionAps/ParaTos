@@ -505,8 +505,8 @@ A redirected accessory retains the ELF launch role and receives its classic
 basepage in A0. Ordinary PRGs receive the basepage at 4(SP) with A0 cleared.
 ParaTOS emulated guest traps use their own guest-memory interface. ARM and
 x32 builds with native VDI expose a per-image Line-A table and 68k entry
-stubs. The bridge handles initialization, pixel reads and writes, lines,
-solid spans and rectangles, mouse visibility, and raster copies. The
+stubs. The bridge handles initialization, pixel reads and writes, solid lines with
+standard endpoints, solid spans and rectangles, mouse visibility, and raster copies. The
 font table is empty, and unsupported Line-A operations return ENOSYS.
 
 The OrthoTOS CI matrix boots the staged PRG fixture both with and without

@@ -12,6 +12,8 @@ int32_t ptos_vdi_adopt(int16_t handle, int16_t close_code);
 #endif
 
 #ifdef PARATOS_PTOS_VDI
+int32_t ptos_native_vdi_open_linea(int16_t *handle, uint32_t *width,
+	uint32_t *height, uint32_t *stride);
 void ptos_linea(uint16_t opcode);
 void ptos_linea_drop(uint32_t owner);
 #endif

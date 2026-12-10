@@ -118,8 +118,18 @@ static int linea_pixels(void)
 	register uint16_t *table __asm__("a0");
 	register uint32_t *entries __asm__("a2");
 	__asm__ volatile (".word 0xa000" : "=d"(result), "=a"(table), "=a"(entries) : : "a1", "cc", "memory");
-	if ((int32_t)result <= 0 || (uintptr_t)table != result || table[0] != 32 || !entries[2])
+	if ((int32_t)result <= 0 || (uintptr_t)table != result || table[0] != 32 ||
+		table[1] != 128 || table[-6] != 32 || table[-2] != 32 || !entries[2])
 		return 0;
+	table[17] = 0x8001; /* A003 needs Line-A's pattern phase. */
+	__asm__ volatile (".word 0xa003" : "=d"(result) : : "cc", "memory");
+	if ((int32_t)result != -32 || table[17] != 0x8001) return 0;
+	table[17] = 0xffff;
+	table[18] = 2; /* XOR with the final endpoint excluded. */
+	__asm__ volatile (".word 0xa003" : "=d"(result) : : "cc", "memory");
+	if ((int32_t)result != -32) return 0;
+	table[18] = 0;
+	result = 0;
 	uint16_t **arrays = (uint16_t **)(table + 2);
 	arrays[1][0] = 0xf81f;
 	arrays[2][0] = 2;

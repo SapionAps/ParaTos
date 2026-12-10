@@ -18,7 +18,7 @@ enum {
 	LA_INTOUT = 1838, LA_PTSOUT = 2094, LA_FONTS = 2608, LA_ENTRIES = 2624,
 	LA_STUBS = 2688, LA_PB = 2752, LA_RASTER_CONTROL = 2772,
 	LA_RASTER_INPUT = 2796, LA_BYTES = 2804,
-	LA_COLBIT = 24, LA_LNMASK = 34, LA_WMODE = 36, LA_X1 = 38,
+	LA_COLBIT = 24, LA_LSTLIN = 32, LA_LNMASK = 34, LA_WMODE = 36, LA_X1 = 38,
 	LA_PATPTR = 46, LA_MFILL = 52, LA_CLIP = 54, LA_XMINCL = 56, LA_COPYTRAN = 116
 };
 
@@ -47,9 +47,10 @@ static linea *find_instance(void)
 	return NULL;
 }
 
-static void set_geometry(uint32_t table, uint32_t width, uint32_t height)
+static void set_geometry(uint32_t table, uint32_t width, uint32_t height, uint32_t stride)
 {
-	uint32_t stride = width * 4;
+	if (width > INT16_MAX || height > INT16_MAX || stride > UINT16_MAX)
+		return;
 	m68k_write_memory_16(table, 32);
 	m68k_write_memory_16(table + 2, stride);
 	m68k_write_memory_16(table - 2, stride);
@@ -88,22 +89,17 @@ static int32_t init_linea(linea **instance)
 	int32_t result = cdis_call(CDIS_DISPLAY_INFO, &display, sizeof(display), 0);
 	if (result || display.width > UINT16_MAX / 4 || display.height > INT16_MAX)
 		display = (CDIS_DISPLAY){0};
-	set_geometry(table, display.width, display.height);
+	set_geometry(table, display.width, display.height, display.width * 4);
 	return 0;
 }
 
 static int32_t open_workstation(linea *p)
 {
 	if (p->handle) return 0;
-	int16_t input[11] = {1,1,1,1,1,1,1,1,1,1,2}, output[45] = {0}, sizes[12];
-	paratos_vdi_control control = {.code = VDI_OPEN, .nintin = 11};
-	paratos_vdi_pb block = {&control, input, NULL, output, sizes};
-	int32_t result = ptos_native_vdi(&block);
+	uint32_t width, height, stride;
+	int32_t result = ptos_native_vdi_open_linea(&p->handle, &width, &height, &stride);
 	if (result < 0) return result;
-	if (control.handle <= 0) return PTOS_ENOSYS;
-	p->handle = control.handle;
-	if (output[0] >= 0 && output[0] < UINT16_MAX / 4 && output[1] >= 0)
-		set_geometry(p->base + LA_TABLE, output[0] + 1, output[1] + 1);
+	set_geometry(p->base + LA_TABLE, width, height, stride);
 	return 0;
 }
 
@@ -164,15 +160,20 @@ static int32_t draw(linea *p, uint32_t table, uint16_t opcode)
 		index |= (m68k_read_memory_16(table + LA_COLBIT + 2 * i) != 0) << i;
 	int16_t pen = pens[index];
 	int16_t mode = m68k_read_memory_16(table + LA_WMODE) + 1;
+	/* VDI polylines do not expose Line-A's pattern phase or control
+	 * over the final XOR pixel. Only issue calls VDI can reproduce. */
+	if (opcode == 0xa003 &&
+		(m68k_read_memory_16(table + LA_LNMASK) != UINT16_MAX ||
+		 (mode == 3 && !m68k_read_memory_16(table + LA_LSTLIN))))
+		return PTOS_ENOSYS;
 	int16_t enabled = m68k_read_memory_16(table + LA_CLIP) != 0;
 	int32_t result = call(p, VDI_CLIP, 1, enabled ? 2 : 0, &enabled, clip);
 	if (result >= 0) result = call(p, VDI_WRITE_MODE, 1, 0, &mode, NULL);
 	if (result < 0) return result;
 	if (opcode == 0xa003) {
-		int16_t style = 7, pattern = m68k_read_memory_16(table + LA_LNMASK);
+		int16_t style = 1;
 		result = call(p, VDI_LINE_COLOR, 1, 0, &pen, NULL);
 		if (result >= 0) result = call(p, VDI_LINE_TYPE, 1, 0, &style, NULL);
-		if (result >= 0) result = call(p, VDI_LINE_PATTERN, 1, 0, &pattern, NULL);
 		return result < 0 ? result : call(p, VDI_POLYLINE, 0, 2, NULL, points);
 	}
 	if (m68k_read_memory_16(table + LA_MFILL) || m68k_read_memory_32(table + LA_PATPTR))
@@ -223,6 +224,9 @@ void ptos_linea(uint16_t opcode)
 	if (opcode == 0xa000) {
 		result = init_linea(&p);
 		if (!result) {
+			/* Programs may initialize before AES has a rendering target.
+			 * Use its geometry immediately when available and retry on draw. */
+			(void)open_workstation(p);
 			uint32_t table = p->base + LA_TABLE;
 			m68k_set_reg(M68K_REG_D0, table);
 			m68k_set_reg(M68K_REG_A0, table);
