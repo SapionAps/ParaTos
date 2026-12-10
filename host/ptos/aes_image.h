@@ -8,6 +8,8 @@ int32_t ptos_aes_image_load(void);
 void ptos_aes_image_unload(void);
 int ptos_aes_image_access(uint32_t address, uint32_t length, int writing);
 uint32_t ptos_aes_stack_bytes(uint32_t address);
+int32_t ptos_aes_reserve_supervisor(uint32_t sp, uint32_t *reserved);
+void ptos_aes_finish_supervisor(uint32_t reserved, uint32_t owner);
 int ptos_aes_redirect(void);
 int ptos_aes_return(void);
 int ptos_aes_host_pc(void);

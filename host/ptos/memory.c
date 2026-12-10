@@ -71,7 +71,7 @@ void ptos_memory_destroy(void)
 	mapped = 0;
 }
 
-static uint32_t guest_bytes(uint32_t address)
+uint32_t ptos_guest_bytes(uint32_t address)
 {
 	if (address >= PTOS_RAM_START && address < PTOS_GUEST_HEAP_END)
 		return PTOS_GUEST_HEAP_END - address;
@@ -84,7 +84,7 @@ static uint32_t guest_bytes(uint32_t address)
 
 int ptos_guest_range(uint32_t address, uint32_t length)
 {
-	uint32_t bytes = guest_bytes(address);
+	uint32_t bytes = ptos_guest_bytes(address);
 	return bytes && length <= bytes;
 }
 
@@ -100,7 +100,7 @@ const char *ptos_guest_string(uint32_t address, uint32_t limit)
 {
 	if (!limit)
 		ptos_fault(address, "empty string range");
-	uint32_t count = guest_bytes(address);
+	uint32_t count = ptos_guest_bytes(address);
 	if (count > limit)
 		count = limit;
 	const char *s = ptos_guest_buffer(address, count);

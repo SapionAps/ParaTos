@@ -11,12 +11,7 @@
 
 extern const uint8_t paratos_aes_image_start[], paratos_aes_image_end[];
 
-enum {
-	AES_STACK_BYTES = 64 * 1024,
-	/* The guest memory accessors reject the low page of each slot. */
-	AES_STACK_SLOT = AES_IMAGE_PAGE + AES_STACK_BYTES,
-	AES_STACK_MAX = (AES_IMAGE_LIMIT - AES_IMAGE_BASE) / AES_STACK_SLOT
-};
+enum { AES_STACK_MAX = (AES_IMAGE_LIMIT - AES_IMAGE_BASE) / AES_STACK_SLOT };
 
 static uint32_t entry, return_trap, text_end, readonly_end, state_size, mapped_size;
 static uint32_t stack_base, stack_count;
@@ -57,7 +52,7 @@ int32_t ptos_aes_image_load(void)
 		(start & 1) || start >= code_end || code_end > read_end ||
 		(finish & 1) || finish <= start || finish >= code_end ||
 		(read_end & (AES_IMAGE_PAGE - 1)) || read_end > data_end ||
-		data_end > bss || bss > end || end > AES_IMAGE_LIMIT - AES_STACK_SLOT || data_end - begin != bytes)
+		data_end > bss || bss > end || end > AES_IMAGE_END_MAX || data_end - begin != bytes)
 		return PTOS_EPLFMT;
 	uint32_t length = AES_IMAGE_LIMIT - begin;
 	int32_t r = ptos_map(begin,length);
@@ -113,14 +108,65 @@ static uint32_t stack_top(unsigned slot)
 	return stack_base + (slot + 1) * AES_STACK_SLOT;
 }
 
+static struct aes_stack *owned_stack(uint32_t address, uint32_t owner, uint32_t *top)
+{
+	if (address < stack_base) return NULL;
+	unsigned slot = (address - stack_base) / AES_STACK_SLOT;
+	if (slot >= stack_count || !stacks[slot].in_use || stacks[slot].owner != owner)
+		return NULL;
+	*top = stack_top(slot);
+	return address >= *top - AES_STACK_BYTES ? &stacks[slot] : NULL;
+}
+
 uint32_t ptos_aes_stack_bytes(uint32_t address)
 {
-	if (address < stack_base) return 0;
-	unsigned slot = (address - stack_base) / AES_STACK_SLOT;
-	if (slot >= stack_count || !stacks[slot].in_use || stacks[slot].owner != ptos_process)
+	uint32_t top;
+	return owned_stack(address,ptos_process,&top) ? top - address : 0;
+}
+
+static struct aes_stack *find_stack(uint32_t owner, uint32_t *top)
+{
+	unsigned slot = stack_count;
+	for (unsigned i = 0; i < stack_count; i++) {
+		if (stacks[i].in_use) continue;
+		if (stacks[i].owner == owner) {
+			slot = i;
+			break;
+		}
+		if (slot == stack_count || (!stacks[i].owner && stacks[slot].owner))
+			slot = i;
+	}
+	if (slot == stack_count) return NULL;
+	*top = stack_top(slot);
+	return &stacks[slot];
+}
+
+static void assign_stack(struct aes_stack *stack, uint32_t top, uint32_t owner)
+{
+	if (owner && stack->owner != owner)
+		memset((void *)(uintptr_t)(top - AES_STACK_BYTES),0,AES_STACK_BYTES);
+	*stack = (struct aes_stack){.owner = owner, .in_use = 1};
+}
+
+int32_t ptos_aes_reserve_supervisor(uint32_t sp, uint32_t *reserved)
+{
+	uint32_t top;
+	*reserved = 0;
+	if (!(sp && owned_stack(sp-1,ptos_process,&top)) && !owned_stack(sp,ptos_process,&top))
 		return 0;
-	uint32_t top = stack_top(slot);
-	return address >= top - AES_STACK_BYTES ? top - address : 0;
+	/* The interrupted caller can have live data even below its saved SP. */
+	struct aes_stack *stack = find_stack(0,reserved);
+	if (!stack) return PTOS_ENSMEM;
+	assign_stack(stack,*reserved,0);
+	return 0;
+}
+
+void ptos_aes_finish_supervisor(uint32_t reserved, uint32_t owner)
+{
+	if (!reserved) return;
+	struct aes_stack *stack = &stacks[(reserved - stack_base - 1) / AES_STACK_SLOT];
+	if (owner) assign_stack(stack,reserved,owner);
+	else *stack = (struct aes_stack){0};
 }
 
 void ptos_aes_select(uint32_t image)
@@ -137,17 +183,9 @@ void ptos_aes_select(uint32_t image)
 int ptos_aes_redirect(void)
 {
 	if (!entry) return 0;
-	unsigned slot = stack_count;
-	for (unsigned i = 0; i < stack_count; i++) {
-		if (stacks[i].in_use) continue;
-		if (stacks[i].owner == ptos_process) {
-			slot = i;
-			break;
-		}
-		if (slot == stack_count || (!stacks[i].owner && stacks[slot].owner))
-			slot = i;
-	}
-	if (slot == stack_count) {
+	uint32_t top;
+	struct aes_stack *stack = find_stack(ptos_process,&top);
+	if (!stack) {
 		m68k_set_reg(M68K_REG_D0,PTOS_ENSMEM);
 		return 1;
 	}
@@ -162,14 +200,11 @@ int ptos_aes_redirect(void)
 		active->next = states;
 		states = active;
 	}
-	struct aes_stack *stack = &stacks[slot];
-	uint32_t top = stack_top(slot);
 	/* Keep live stacks at distinct addresses when the emulator switches tasks.
 	 * Clear reused storage on image changes, without copying on every trap. */
-	if (stack->owner != ptos_process)
-		memset((void *)(uintptr_t)(top - AES_STACK_BYTES),0,AES_STACK_BYTES);
-	*stack = (struct aes_stack){ptos_process, m68k_get_reg(NULL,M68K_REG_SP),
-		m68k_get_reg(NULL,M68K_REG_PC), 1};
+	assign_stack(stack,top,ptos_process);
+	stack->caller_sp = m68k_get_reg(NULL,M68K_REG_SP);
+	stack->continuation = m68k_get_reg(NULL,M68K_REG_PC);
 	m68k_set_reg(M68K_REG_SP,top);
 	m68k_set_reg(M68K_REG_PC,entry);
 	return 1;
@@ -182,7 +217,7 @@ int ptos_aes_return(void)
 	if (sp <= stack_base) ptos_fault(sp, "invalid AES return stack");
 	unsigned slot = (sp - stack_base - 1) / AES_STACK_SLOT;
 	if (slot >= stack_count || sp != stack_top(slot) ||
-		!stacks[slot].in_use || stacks[slot].owner != ptos_process)
+		!stacks[slot].in_use || stacks[slot].owner != ptos_process || !stacks[slot].continuation)
 		ptos_fault(sp, "invalid AES return stack");
 	struct aes_stack *stack = &stacks[slot];
 	/* The private return trap leaves the AES result in D0. */

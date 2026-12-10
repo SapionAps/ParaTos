@@ -77,9 +77,36 @@ static int run_stack_peer(void)
 }
 #endif
 
+static long supervisor_probe(void)
+{
+	return 42;
+}
+
+static void supervisor_child(void)
+{
+	Pterm(Supexec(supervisor_probe) == 42 ? 0 : 1);
+}
+
+static int run_supervisor_child(void)
+{
+	char tail[128] = {0}, env[] = "AES_SUPERVISOR_CHILD=1\0";
+	long address = Pexec(5,0L,tail,env);
+	if (address <= 0) return 0;
+	BASEPAGE *child = (BASEPAGE *)address;
+	void *environment = child->p_env;
+	child->p_tbase = (void *)supervisor_child;
+	if (!Mshrink(child,4096)) return Pexec(6,0L,child,0L) == 0;
+	Mfree(environment);
+	Mfree(child);
+	return 0;
+}
+
 static short redraw(PARMBLK *parameters)
 {
 	if (!parameters || parameters->pb_parm != 0x1234) return 0;
+	/* Both the staged child and its environment originate inside a
+	 * USERDEF reached from Supexec. The child has its own supervisor stack. */
+	if (!run_supervisor_child() || parameters->pb_parm != 0x1234) return 0;
 #ifdef PTOS_TEST_CLONED_GUESTS
 	/* Keep this invocation live across a CPU handoff to another 68k task. */
 	if (!run_stack_peer() || parameters->pb_parm != 0x1234) return 0;
@@ -104,6 +131,11 @@ static short redraw(PARMBLK *parameters)
 	vpoints[3] = vpoints[1] + 8;
 	if (!gem(115,&vdi_block)) callback_count++;
 	return 0;
+}
+
+static long supervisor_draw(void)
+{
+	return aes_call(42,6,1,1); /* objc_draw */
 }
 
 static int draw(short workstation)
@@ -131,7 +163,7 @@ static int draw(short workstation)
 	object.ob_y = input[3];
 	object.ob_spec.userblk = &user;
 	addresses[0] = &object;
-	if (aes_call(42,6,1,1) != 1 || callback_count != 1) return 25; /* objc_draw */
+	if (Supexec(supervisor_draw) != 1 || callback_count != 1) return 25;
 	vcontrol[0] = 105; /* v_get_pixel through the same active target */
 	vcontrol[1] = 1;
 	if (gem(115,&vdi_block) || vcontrol[4] != 2) return 26;
