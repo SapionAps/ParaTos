@@ -14,7 +14,7 @@ extern const uint8_t paratos_aes_image_start[], paratos_aes_image_end[];
 enum { AES_STACK_MAX = (AES_IMAGE_LIMIT - AES_IMAGE_BASE) / AES_STACK_SLOT };
 
 static uint32_t entry, return_trap, text_end, readonly_end, state_size, mapped_size;
-static uint32_t stack_base, stack_count;
+static uint32_t stack_base, stack_count, stack_owner, live_stacks;
 static struct aes_stack {
 	uint32_t owner, caller_sp, continuation;
 	struct aes_stack *caller;
@@ -95,7 +95,7 @@ void ptos_aes_image_unload(void)
 	mapped_size = 0;
 	entry = 0;
 	return_trap = 0;
-	stack_count = 0;
+	stack_count = live_stacks = stack_owner = 0;
 	instruction_stack = NULL;
 	memset(stacks,0,sizeof(stacks));
 }
@@ -142,15 +142,26 @@ static int contains_sp(const struct aes_stack *stack, uint32_t sp)
 	return sp >= top - AES_STACK_BYTES && sp <= top;
 }
 
+static void release_stack(struct aes_stack *stack)
+{
+	if (stack->owner == stack_owner) live_stacks--;
+	stack->in_use = 0;
+}
+
 void ptos_aes_stack_check(void)
 {
 	struct aes_stack *stack = instruction_stack;
 	if (!stack) return;
+	if (stack->owner != ptos_process) {
+		instruction_stack = NULL;
+		return;
+	}
 	uint32_t sp = m68k_get_reg(NULL,instruction_sp);
 	if (contains_sp(stack,sp)) return;
 
-	/* Psigreturn outside the gate leaves the handler running. Only release
-	 * slots when SP reaches a live caller, keeping that caller resumable. */
+	/* Like classic TOS, USERDEF runs on a private AES stack. A plain
+	 * longjmp cannot leave it. Explicit Psigreturn permits a signal
+	 * unwind once SP reaches a live caller. */
 	if (stack->unwind) {
 		struct aes_stack *outer = stack;
 		while (outer->caller && !contains_sp(outer->caller,sp))
@@ -159,7 +170,7 @@ void ptos_aes_stack_check(void)
 			(outer->caller || (sp >= PTOS_RAM_START && sp <= PTOS_GUEST_HEAP_END))) {
 			struct aes_stack *keep = outer->caller;
 			while (stack != keep) {
-				stack->in_use = 0;
+				release_stack(stack);
 				stack = stack->caller;
 			}
 			instruction_stack = NULL;
@@ -178,6 +189,7 @@ void ptos_aes_instruction_end(void)
 void ptos_aes_instruction(void)
 {
 	ptos_aes_instruction_end();
+	if (!live_stacks) return;
 	uint32_t sp = m68k_get_reg(NULL,M68K_REG_SP);
 	instruction_stack = stack_at_sp(sp);
 	if (instruction_stack) {
@@ -216,6 +228,7 @@ static void assign_stack(struct aes_stack *stack, uint32_t top, uint32_t owner)
 	if (owner && stack->owner != owner)
 		memset((void *)(uintptr_t)(top - AES_STACK_BYTES),0,AES_STACK_BYTES);
 	*stack = (struct aes_stack){.owner = owner, .in_use = 1};
+	if (owner && owner == stack_owner) live_stacks++;
 }
 
 int32_t ptos_aes_reserve_supervisor(uint32_t sp, uint32_t *reserved)
@@ -241,6 +254,13 @@ void ptos_aes_finish_supervisor(uint32_t reserved, uint32_t owner)
 
 void ptos_aes_select(uint32_t image)
 {
+	if (stack_owner != image) {
+		instruction_stack = NULL;
+		stack_owner = image;
+		live_stacks = 0;
+		for (unsigned slot = 0; slot < stack_count; slot++)
+			if (stacks[slot].in_use && stacks[slot].owner == image) live_stacks++;
+	}
 	if (!entry || (active && active->owner == image)) return;
 	if (active) memcpy(active->contents,(void *)(uintptr_t)readonly_end,state_size);
 	active = NULL;
@@ -296,7 +316,7 @@ int ptos_aes_return(void)
 	/* The private return trap leaves the AES result in D0. */
 	m68k_set_reg(M68K_REG_SP,stack->caller_sp);
 	m68k_set_reg(M68K_REG_PC,stack->continuation);
-	stack->in_use = 0;
+	release_stack(stack);
 	return 1;
 }
 
@@ -310,8 +330,10 @@ void ptos_aes_drop(uint32_t image)
 {
 	if (instruction_stack && instruction_stack->owner == image) instruction_stack = NULL;
 	for (unsigned slot = 0; slot < stack_count; slot++)
-		if (stacks[slot].owner == image)
+		if (stacks[slot].owner == image) {
+			if (stacks[slot].in_use) release_stack(&stacks[slot]);
 			stacks[slot] = (struct aes_stack){0};
+		}
 	for (struct aes_state **p = &states; *p; p = &(*p)->next) {
 		struct aes_state *s = *p;
 		if (s->owner != image) continue;

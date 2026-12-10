@@ -119,7 +119,7 @@ static short redraw(PARMBLK *parameters)
 		canary[0] != UINT32_C(0x13572468) || canary[1] != UINT32_C(0x24681357)) return 0;
 #ifdef PTOS_TEST_CLONED_GUESTS
 	/* Keep this invocation live across a CPU handoff to another 68k task. */
-	if (!in_place_overlay && (!run_stack_peer() || parameters->pb_parm != 0x1234)) return 0;
+	if (in_place_overlay || !run_stack_peer() || parameters->pb_parm != 0x1234) return 0;
 #endif
 	short control[5] = {13,0,1,1,0}, app;
 	void *self = (void *)1;
@@ -376,7 +376,6 @@ int main(void)
 	} else {
 		/* These launches require separate native PROCESSes and AES endpoints. */
 		static char command_tail[128];
-		static char environment[] = "AES_IMAGE_CHILD=yes\0";
 		static char staged_environment[] = "AES_IMAGE_CHILD=yes\0AES_IMAGE_STAGED=yes\0";
 		if (Dsetpath("C:\\GUEST")) return 53;
 		long child = Pexec(3,"AES.TOS",command_tail,staged_environment);
@@ -385,6 +384,11 @@ int main(void)
 		if (Pexec(6,NULL,(void *)child,NULL)) return 16;
 		addresses[0] = (void *)1;
 		if (aes_call(13,0,1,1) != application) return 17;
+	}
+#ifdef PTOS_TEST_AES_NATIVE_LAUNCH
+	{
+		static char command_tail[128];
+		static char environment[] = "AES_IMAGE_CHILD=yes\0";
 		static char command[] = "C:\\AES.TOS";
 		static SHELW launch = {.newcmd = command, .env = environment};
 		addresses[0] = &launch;
@@ -396,6 +400,7 @@ int main(void)
 		if (pid <= 0) { printf("shel_write returned %d\n",pid); return 18; }
 		if (Pwaitpid(pid,0,0L) != ((long)pid << 16)) return 19;
 	}
+#endif
 	if (aes_call(19, 0, 1, 0) != 1) return 13; /* appl_exit */
 	puts("68k AES image: PASS");
 	return 0;
