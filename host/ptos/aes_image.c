@@ -17,7 +17,7 @@ static uint32_t entry, return_trap, text_end, readonly_end, state_size, mapped_s
 static uint32_t stack_base, stack_count, stack_owner, live_stacks;
 enum aes_stack_bank { AES_USER_STACK, AES_INTERRUPT_STACK, AES_MASTER_STACK, AES_STACK_BANKS };
 static struct aes_stack {
-	uint32_t owner, caller_sp, continuation;
+	uint32_t owner, caller_sp, continuation, alternate_top;
 	struct aes_stack *caller, *previous;
 	enum aes_stack_bank bank;
 	int unwind;
@@ -152,10 +152,18 @@ static enum aes_stack_bank current_bank(void)
 		(sr & 0x1000) ? AES_MASTER_STACK : AES_INTERRUPT_STACK;
 }
 
+static int on_alternate_stack(const struct aes_stack *stack, uint32_t sp)
+{
+	return stack->alternate_top && sp <= stack->alternate_top &&
+		ptos_stack_allocation_contains(stack->alternate_top,sp);
+}
+
 static struct aes_stack *current_invocation(uint32_t sp, enum aes_stack_bank bank)
 {
 	struct aes_stack *physical = stack_at_sp(sp);
-	return physical ? physical : active ? active->invocation[bank] : NULL;
+	if (physical || !active) return physical;
+	struct aes_stack *invocation = active->invocation[bank];
+	return invocation && on_alternate_stack(invocation,sp) ? invocation : NULL;
 }
 
 static int is_stack_handoff(void)
@@ -171,7 +179,8 @@ static int is_stack_handoff(void)
 
 static int caller_contains_sp(const struct aes_stack *stack, uint32_t sp)
 {
-	if (stack->caller && contains_sp(stack->caller,sp)) return 1;
+	if (stack->caller)
+		return contains_sp(stack->caller,sp) || on_alternate_stack(stack->caller,sp);
 	return ptos_stack_allocation_contains(stack->caller_sp,sp) ||
 		(ptos_super_stack_contains(stack->caller_sp) && ptos_super_stack_contains(sp));
 }
@@ -196,6 +205,14 @@ void ptos_aes_stack_check(void)
 	uint32_t sp = m68k_get_reg(NULL,instruction_sp);
 	if (contains_sp(stack,sp)) return;
 
+	/* An explicit handoff keeps the callback live, even if a signal
+	 * handler returned to the callback with an unwind still pending. */
+	if (is_stack_handoff() && ptos_stack_allocation_contains(sp,sp)) {
+		stack->alternate_top = sp;
+		instruction_stack = NULL;
+		return;
+	}
+
 	/* Like classic TOS, USERDEF runs on a private AES stack. A plain
 	 * longjmp cannot leave it. Explicit Psigreturn permits a signal
 	 * unwind once SP reaches a live caller. */
@@ -213,11 +230,6 @@ void ptos_aes_stack_check(void)
 			return;
 		}
 	}
-	/* A deliberate switch to an ordinary stack keeps the AES frame live. */
-	if (is_stack_handoff() && ptos_stack_allocation_contains(sp,sp)) {
-		instruction_stack = NULL;
-		return;
-	}
 	ptos_fault(sp, "AES stack pointer outside its slot");
 }
 
@@ -234,6 +246,7 @@ void ptos_aes_instruction(void)
 	uint32_t sp = m68k_get_reg(NULL,M68K_REG_SP);
 	instruction_stack = stack_at_sp(sp);
 	if (instruction_stack) {
+		instruction_stack->alternate_top = 0;
 		static const m68k_register_t registers[AES_STACK_BANKS] = {
 			M68K_REG_USP, M68K_REG_ISP, M68K_REG_MSP
 		};
