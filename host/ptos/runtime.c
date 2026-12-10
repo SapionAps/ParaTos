@@ -517,6 +517,7 @@ int32_t ptos_run_program(uint32_t bp)
 	root = &initial;
 	select_task(root);
 	root->env = m68k_read_memory_32(bp + BP_ENV);
+	m68k_write_memory_32(bp + BP_PARENT, PTOS_LAUNCHER_BASEPAGE);
 	m68k_init();
 #ifdef PARATOS_GUEST_AES
 	m68k_set_instr_hook_callback(ptos_aes_instruction);

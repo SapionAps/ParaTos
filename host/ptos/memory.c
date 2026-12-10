@@ -1,5 +1,6 @@
 #include <string.h>
 #include "host.h"
+#include "guest.h"
 #include "memory.h"
 #include "aes_image.h"
 
@@ -16,9 +17,20 @@ static const struct { uint16_t address; uint8_t width; } live[] = {
 void ptos_memory_reset_low(void)
 {
 	memset(low, 0, sizeof(low));
+#ifdef PARATOS_CALAMUS_IOREC
+	/* Empty ring: the zeroed shadow supplies head, tail and all entries. */
+	m68k_write_memory_32(PTOS_IKBD_IOREC, PTOS_IKBD_BUFFER);
+	m68k_write_memory_16(PTOS_IKBD_IOREC + 4, PTOS_IKBD_BUFFER_BYTES);
+#endif
+	uint32_t parent = PTOS_LAUNCHER_BASEPAGE;
+	memset(ptos_guest_buffer(parent, BP_SIZE), 0, BP_SIZE);
+	m68k_write_memory_32(parent + BP_LOW, parent);
+	m68k_write_memory_32(parent + BP_HIGH, parent + BP_SIZE);
+	m68k_write_memory_32(parent + BP_DTA, parent + BP_TAIL);
+	m68k_write_memory_32(parent + BP_ENV, parent + BP_SIZE - 2);
 	/* Guest memory limits and CPU identity must not describe the host. */
 	m68k_write_memory_32(0x42e, PTOS_RAM_END); /* Physical RAM ceiling. */
-	m68k_write_memory_32(0x432, PTOS_ALLOC_START);
+	m68k_write_memory_32(0x432, PTOS_GUEST_HEAP_START);
 	m68k_write_memory_32(0x436, PTOS_GUEST_HEAP_END); /* TPA ceiling below the image. */
 	m68k_write_memory_32(0x5a0, 0x1000);
 	m68k_write_memory_32(0x1000, 0x5f435055); /* _CPU = 68020 */

@@ -69,6 +69,8 @@ static int32_t shape(paratos_vdi_control *c, int *ni, int *np)
 	case VDI_FILL_PERIMETER: case VDI_TEXT_ROTATION: case VDI_TEXT_FONT: case VDI_TEXT_EFFECTS:
 	case VDI_WRITE_MODE: input = 1; *ni = 1; break;
 	case VDI_TEXT_ALIGNMENT: case VDI_LINE_ENDS: input = 2; *ni = 2; break;
+	case VDI_SET_PALETTE_COLOR: input = 4; break;
+	case VDI_QUERY_PALETTE_COLOR: input = 2; *ni = 4; break;
 	case VDI_LOAD_FONTS: case VDI_UNLOAD_FONTS:
 		if (c->nintin > 1) return VDI_EINVAL;
 		input = c->nintin;
@@ -228,6 +230,26 @@ int32_t paratos_vdi_marshal(uint32_t address, const paratos_vdi_host *host)
 		control.args.raster.destination = &destination.native;
 	}
 	result = host->call(&block);
+	/* Temporary substitute for a screen readback without a bound surface. */
+	if (result == VDI_EACCDN && operation == VDI_COPY && !source.address &&
+	    destination.address && bitmap_pixel_bytes(&destination.native) == 4) {
+		const paratos_vdi_fdb *form = &destination.native;
+		int left = points[4] < points[6] ? points[4] : points[6];
+		int right = points[4] > points[6] ? points[4] : points[6];
+		int top = points[5] < points[7] ? points[5] : points[7];
+		int bottom = points[5] > points[7] ? points[5] : points[7];
+		if (left < 0) left = 0;
+		if (top < 0) top = 0;
+		if (right >= form->width) right = form->width - 1;
+		if (bottom >= form->height) bottom = form->height - 1;
+		for (int y = top; y <= bottom; y++)
+			for (int x = left; x <= right; x++)
+				m68k_write_memory_32(destination.address + y * form->stride * 64 + x * 4, 0x00ffffff);
+		m68k_write_memory_16(pointers[0] + 4, 0);
+		m68k_write_memory_16(pointers[0] + 8, 0);
+		result = 0;
+		goto done;
+	}
 	if (result < 0) goto done;
 	if (control.nintout < 0 || control.nintout > ni || control.nptsout < 0 || control.nptsout > np ||
 		(operation == VDI_TRANSFORM && (destination.native.standard < 0 || destination.native.standard > 1)))

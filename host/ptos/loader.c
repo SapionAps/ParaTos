@@ -119,9 +119,9 @@ static int32_t alloc_range(int32_t size, uint32_t start, uint32_t end)
 int32_t ptos_alloc(int32_t size)
 {
 #ifdef PARATOS_GUEST_AES
-	return alloc_range(size, PTOS_ALLOC_START, AES_HEAP_START);
+	return alloc_range(size, PTOS_GUEST_HEAP_START, AES_HEAP_START);
 #else
-	return alloc_range(size, PTOS_ALLOC_START, PTOS_GUEST_HEAP_END);
+	return alloc_range(size, PTOS_GUEST_HEAP_START, PTOS_GUEST_HEAP_END);
 #endif
 }
 

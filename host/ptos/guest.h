@@ -6,6 +6,10 @@ enum { BP_LOW = 0, BP_HIGH = 4, BP_TEXT = 8, BP_TLEN = 12,
 	BP_DATA = 16, BP_DLEN = 20, BP_BSS = 24, BP_BLEN = 28,
 	BP_DTA = 32, BP_PARENT = 36, BP_ENV = 44, BP_TAIL = 128, BP_SIZE = 256 };
 
+/* Keep the launcher basepage above the supervisor stack and below the heap. */
+#define PTOS_LAUNCHER_BASEPAGE PTOS_ALLOC_START
+#define PTOS_GUEST_HEAP_START (PTOS_LAUNCHER_BASEPAGE + BP_SIZE)
+
 extern uint32_t ptos_process;
 void ptos_allocator_init(void);
 void ptos_allocator_destroy(void);
