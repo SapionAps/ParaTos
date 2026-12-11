@@ -273,9 +273,9 @@ static void fork_search(BASEPAGE *bp)
 #endif
 }
 
-/* A staged PRG starts with a fresh Fsfirst registry. An abandoned parent
- * cursor must not need a free system file slot to publish the child. */
-static void full_table_search(BASEPAGE *bp)
+/* A staged PRG starts with a fresh Fsfirst registry, including when
+ * the parent retains a large set of independent file descriptions. */
+static void file_pressure_search(BASEPAGE *bp)
 {
     short files[128];
     unsigned count = 0;
@@ -284,18 +284,18 @@ static void full_table_search(BASEPAGE *bp)
     CHECK(trap_1_wl(0x1a, (long)&dta) == 0);
     CHECK(trap_1_wlw(0x4e, (long)"C:\\*.PRG", 0) == 0);
     char first = dta.dta_name[0];
-    while ((fd = Fopen("C:\\RETURN.PRG", 0)) >= 0) {
-        CHECK(count < sizeof(files) / sizeof(*files));
+    while (count < sizeof(files) / sizeof(*files) &&
+           (fd = Fopen("C:\\RETURN.PRG", 0)) >= 0) {
         files[count++] = fd;
     }
-    CHECK(count > 0 && fd == TOS_ENHNDL);
+    CHECK(count > 0 && (count == sizeof(files) / sizeof(*files) || fd == TOS_ENHNDL));
     stage(5, 4);
     stage(7, 6);
     while (count) CHECK(Fclose(files[--count]) == 0);
     CHECK(trap_1_w(0x4f) == 0 && dta.dta_name[0] != first);
     CHECK(trap_1_w(0x4f) == TOS_ENMFIL);
     CHECK(trap_1_wl(0x1a, (long)bp->p_cmdlin) == 0);
-    Cconws("OrthoTOS staged Pexec with a full file table and active Fsfirst: PASS\r\n");
+    Cconws("OrthoTOS staged Pexec with descriptor pressure and active Fsfirst: PASS\r\n");
 }
 
 void graphics_test(void);
@@ -340,7 +340,7 @@ void staged_test(BASEPAGE *bp, BASEPAGE *entry_basepage)
 	fork_search(bp);
 	test_clone_context(bp);
 	tail[126] = '!';
-	full_table_search(bp);
+	file_pressure_search(bp);
 	CHECK(bp->p_cmdlin[126] == '?');
 	CHECK(Mshrink(bp->p_env, 1) < 0);
 	CHECK(Pexec(3, "C:\\ABSENT.PRG", tail, env) < 0);

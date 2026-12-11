@@ -398,7 +398,8 @@ adapted disk.img remain in host/ptos/m68k-disk-test for inspection.
 
 To use an already built kernel instead, configure the native Paratos build
 with PTOS_KERNEL_DIR and PTOS_GUEST_LIBCMINI_DIR (a m68k pt/libc directory
-containing libc.a and objs/crt0.o). The native boot drivers use
+containing libc.a and objs/crt0.o). Build that archive with the classic
+GEMDOS bindings using PTLIBC_LEGACY_GEMDOS_FDS. The native boot drivers use
 PTOS_ELF_CRT0 and require a kernel with vector-based AUTO startup.
 Then build and run just the boot test:
 

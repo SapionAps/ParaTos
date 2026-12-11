@@ -84,7 +84,8 @@ make -C "$pt_libc" BUILDDIR="$build/guest-pt-libc" CROSSPREFIX="$guest_prefix" m
 if [ -d "$build/guest-pt-libc/objs" ]; then
     make -C "$pt_libc" BUILDDIR="$build/guest-pt-libc" CROSSPREFIX="$guest_prefix" clean
 fi
-make -C "$pt_libc" BUILDDIR="$build/guest-pt-libc" CROSSPREFIX="$guest_prefix" ONLY_68K=y -j4 dirs libs startups
+make -C "$pt_libc" BUILDDIR="$build/guest-pt-libc" CROSSPREFIX="$guest_prefix" ONLY_68K=y \
+    ARCH_CFLAGS="-DPTLIBC_LEGACY_GEMDOS_FDS" -j4 dirs libs startups
 make -C "$guest_source" atari512_defconfig
 # The guest is an Atari PRG, but its filesystem calls run on the native
 # XFS FAT provider. Build the matching stock FAT/VFAT assertions and fixtures.
