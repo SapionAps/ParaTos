@@ -2,6 +2,7 @@
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "aes_classic.h"
 #include "m68k.h"
 #include "host.h"
 #include "native.h"
@@ -60,6 +61,10 @@ static int in_slice;
 static void (*pending_trap)(void);
 
 static void finish(task *t);
+#ifdef PARATOS_NATIVE_AES
+uint32_t ptos_aes_callback_stack_top;
+static uint32_t callback_stack_top(const task *t);
+#endif
 
 static void lock_cpu(task *t)
 {
@@ -80,10 +85,16 @@ static void lock_cpu(task *t)
 			task *departed = active;
 			if (departed) departed->suspended = 1; /* reaping still requires kernel stack release */
 			active = NULL;
+#ifdef PARATOS_NATIVE_AES
+			ptos_aes_callback_stack_top = 0;
+#endif
 			in_slice = 0;
 			pending_trap = NULL;
 			if (departed == root && departed)
 			{
+#ifdef PARATOS_NATIVE_AES
+				ptos_aes_classic_abandon(departed);
+#endif
 				finish(departed);
 				free(departed->cpu);
 				departed->cpu = NULL;
@@ -131,6 +142,9 @@ int ptos_defer_trap(void (*dispatch)(void))
 static void select_task(task *t)
 {
 	active = t;
+#ifdef PARATOS_NATIVE_AES
+	ptos_aes_callback_stack_top = t->callback_depth ? callback_stack_top(t) : 0;
+#endif
 	ptos_process = t->bp;
 	ptos_use_super_state(&t->super, PTOS_SUPER_STACK_END - t->super_slot * SUPER_STACK_BYTES);
 	ptos_filesystem_select(t == root ? NULL : &t->search);
@@ -144,6 +158,9 @@ static void suspend(void)
 	m68k_get_context(active->cpu);
 	active->suspended = 1;
 	active = NULL;
+#ifdef PARATOS_NATIVE_AES
+	ptos_aes_callback_stack_top = 0;
+#endif
 	unlock_cpu();
 }
 
@@ -241,17 +258,38 @@ void ptos_task_aes_check_span(uint32_t address, unsigned width)
 	if (address >= PTOS_ALLOC_START ||
 	    (address < PTOS_SUPER_STACK_END && width <= PTOS_SUPER_STACK_END - address))
 		return;
-	if (active && active->callback_depth) {
-		const uint32_t top = callback_stack_top(active);
-		const uint32_t sp = m68k_get_reg(NULL, M68K_REG_SP);
-		/* A callback can use data on any of its task's live callback stacks.
-		 * Its stack pointer may only use the current stack inside the arena. */
-		if (sp >= PTOS_SUPER_STACK_END && sp < PTOS_ALLOC_START &&
-		    (sp < top - PTOS_AES_CALLBACK_STACK_BYTES || sp > top))
-			ptos_fault(sp, "guest AES callback stack pointer out of bounds");
-	}
 	if (width <= ptos_task_aes_stack_bytes(active, address)) return;
 	ptos_fault(address, "guest access outside its AES callback stack");
+}
+
+static int on_callback_stack(uint32_t sp)
+{
+	return sp >= ptos_aes_callback_stack_top - PTOS_AES_CALLBACK_STACK_BYTES &&
+	       sp <= ptos_aes_callback_stack_top;
+}
+
+void ptos_task_aes_check_sp(void)
+{
+	const uint32_t sp = m68k_get_reg(NULL, M68K_REG_SP);
+	/* Instruction fetches also reach this check, including the fetch
+	 * after an instruction that changed A7 without accessing data. */
+	const ptos_stack_range alternate = active->super.callback_stack;
+	if (!on_callback_stack(sp) &&
+	    !(alternate.bottom && sp >= alternate.bottom && sp <= alternate.top))
+		ptos_fault(sp, "guest AES callback stack pointer out of bounds");
+}
+
+void ptos_task_aes_super_stack(uint32_t sp)
+{
+	if (!ptos_aes_callback_stack_top || on_callback_stack(sp)) return;
+	/* Only the supervisor traps may authorize an alternate stack. Its
+	 * lower bound is the task's supervisor slot or the guest allocation. */
+	const uint32_t supervisor = PTOS_SUPER_STACK_END - active->super_slot * SUPER_STACK_BYTES;
+	const uint32_t bottom = sp > supervisor - SUPER_STACK_BYTES && sp <= supervisor ?
+	                        supervisor - SUPER_STACK_BYTES : ptos_stack_allocation_base(sp - 4);
+	if (!bottom || sp < bottom + 4)
+		ptos_fault(sp, "invalid guest AES callback supervisor stack");
+	active->super.callback_stack = (ptos_stack_range){bottom, sp};
 }
 
 _Noreturn void ptos_task_aes_terminate(uint16_t status)
@@ -296,7 +334,9 @@ static int16_t run_aes_userdef(task *owner, uint32_t code, const void *parmblock
 	jmp_buf *const previous_fault = owner->callback_fault;
 	jmp_buf fault;
 	++owner->callback_depth;
-	const uint32_t frame = callback_stack_top(owner) - CALL_FRAME;
+	ptos_aes_callback_stack_top = callback_stack_top(owner);
+	owner->super.callback_stack = (ptos_stack_range){0};
+	const uint32_t frame = ptos_aes_callback_stack_top - CALL_FRAME;
 	owner->callback_fault = &fault;
 	owner->callback_return_pc = frame + TRAP_OFFSET;
 	owner->callback_returned = 0;
@@ -328,6 +368,7 @@ static int16_t run_aes_userdef(task *owner, uint32_t code, const void *parmblock
 	in_slice = 0;
 	pending_trap = NULL;
 	--owner->callback_depth;
+	ptos_aes_callback_stack_top = owner->callback_depth ? callback_stack_top(owner) : 0;
 	owner->callback_fault = previous_fault;
 	owner->callback_return_pc = previous_return_pc;
 	owner->callback_returned = 0;
@@ -338,7 +379,7 @@ static int16_t run_aes_userdef(task *owner, uint32_t code, const void *parmblock
 }
 
 int16_t ptos_task_aes_userdef(void *context, uint32_t image, uint32_t code,
-                             const void *parmblock, int16_t state)
+                             const void *parmblock, int16_t state, int16_t *interrupted)
 {
 	task *owner = context;
 	if (!owner || ptos_guest_bytes_for(owner, code) < 2 ||
@@ -348,6 +389,7 @@ int16_t ptos_task_aes_userdef(void *context, uint32_t image, uint32_t code,
 	if (suspended) resume(owner);
 	if (active == owner && ptos_process == image)
 		state = run_aes_userdef(owner, code, parmblock, state);
+	*interrupted = owner->callback_failed || owner->callback_terminating;
 	if (suspended) suspend();
 	return state;
 }
@@ -459,6 +501,9 @@ static void reap_finished(void)
 			if (r == 0)
 			{
 				t->stack = 0;
+#ifdef PARATOS_NATIVE_AES
+				ptos_aes_classic_abandon(t);
+#endif
 				if (!t->done)
 				{
 					/* The kernel closed the suspended PROCESS's resources.

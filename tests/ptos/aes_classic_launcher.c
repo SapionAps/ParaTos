@@ -17,6 +17,12 @@ int main(void)
 		printf("pTOS Paratos USERDEF exit: FAIL (status %ld)\n", status);
 		return 1;
 	}
+	char *const desktop_argv[] = {argv[0], "desktop-exit", NULL};
+	status = Pexecve(0, desktop_argv[0], desktop_argv, envp);
+	if (status != 42) {
+		printf("pTOS Paratos desktop USERDEF exit: FAIL (status %ld)\n", status);
+		return 1;
+	}
 	puts("pTOS Paratos kernel integration: PASS");
 	return 0;
 }

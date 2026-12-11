@@ -218,6 +218,9 @@ int32_t ptos_super(uint32_t stack)
 	if (!(sr & 0x2000))
 	{
 		if (stack) ptos_guest_buffer(stack - 4, 4);
+#ifdef PARATOS_NATIVE_AES
+		if (stack) ptos_task_aes_super_stack(stack);
+#endif
 		m68k_set_reg(M68K_REG_SR, sr | 0x2000);
 		m68k_set_reg(M68K_REG_SP, stack ? stack : sp);
 	}
@@ -237,13 +240,19 @@ int32_t ptos_supexec(uint32_t function)
 	super->frames[super->depth].pc = m68k_get_reg(NULL, M68K_REG_PC);
 	super->frames[super->depth].sr = m68k_get_reg(NULL, M68K_REG_SR);
 	super->frames[super->depth].sp = m68k_get_reg(NULL, M68K_REG_SP);
+#ifdef PARATOS_NATIVE_AES
+	super->frames[super->depth].callback_stack = super->callback_stack;
+#endif
 	super->depth++;
 	m68k_write_memory_16(SUPER_RETURN, 0x4e4e); /* TRAP #14: private return gate */
 	m68k_set_reg(M68K_REG_SR, m68k_get_reg(NULL, M68K_REG_SR) | 0x2000);
 	uint32_t sp = m68k_get_reg(NULL, M68K_REG_SP);
 	if (sp < 4) ptos_fault(sp, "invalid guest supervisor stack");
-	m68k_write_memory_32(sp - 4, SUPER_RETURN);
+#ifdef PARATOS_NATIVE_AES
+	ptos_task_aes_super_stack(sp);
+#endif
 	m68k_set_reg(M68K_REG_SP, sp - 4);
+	m68k_write_memory_32(sp - 4, SUPER_RETURN);
 	m68k_set_reg(M68K_REG_PC, function);
 	return 0;
 }
@@ -252,6 +261,9 @@ int ptos_super_return(void)
 {
 	if (m68k_get_reg(NULL, M68K_REG_PC) != SUPER_RETURN + 2 || super->depth == super->floor) return 0;
 	super->depth--;
+#ifdef PARATOS_NATIVE_AES
+	super->callback_stack = super->frames[super->depth].callback_stack;
+#endif
 	m68k_set_reg(M68K_REG_SR, super->frames[super->depth].sr);
 	m68k_set_reg(M68K_REG_SP, super->frames[super->depth].sp);
 	m68k_set_reg(M68K_REG_PC, super->frames[super->depth].pc);

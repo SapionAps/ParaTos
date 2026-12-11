@@ -98,6 +98,28 @@ void ptos_aes_classic_drop(uint32_t image)
 	}
 }
 
+void ptos_aes_classic_abandon(void *owner)
+{
+	classic_client **link = &clients;
+	while (*link) {
+		classic_client *client = *link;
+		if (client->owner != owner) {
+			link = &client->next;
+			continue;
+		}
+		client->owner = NULL;
+		client->image = 0;
+		client->waiting = 0;
+		if (!mt_appl_abandon_68k(&client->global)) {
+			link = &client->next;
+			continue;
+		}
+		*link = client->next;
+		free_resources(client, 0);
+		free(client);
+	}
+}
+
 static classic_client *find_client(void)
 {
 	for (classic_client *client = clients; client; client = client->next)
@@ -296,10 +318,11 @@ static void publish_global(const classic_client *client, uint32_t guest_global)
 	m68k_write_memory_32(guest_global + 26, 0);
 }
 
-static int16_t run_userdef(void *context, uint32_t code, const void *parmblock, int16_t state)
+static int16_t run_userdef(void *context, uint32_t code, const void *parmblock,
+                          int16_t state, int16_t *interrupted)
 {
 	classic_client *client = context;
-	return ptos_task_aes_userdef(client->owner, client->image, code, parmblock, state);
+	return ptos_task_aes_userdef(client->owner, client->image, code, parmblock, state, interrupted);
 }
 
 static int16_t init_client(uint32_t global, classic_client *client)

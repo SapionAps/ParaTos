@@ -168,6 +168,7 @@ int32_t ptos_low_write(uint32_t address, unsigned int width, uint32_t value)
 static uint32_t read_value(uint32_t address, unsigned int width)
 {
 #ifdef PARATOS_NATIVE_AES
+	if (ptos_aes_callback_stack_top) ptos_task_aes_check_sp();
 	if (address < PTOS_ALLOC_START && address >= PTOS_SUPER_STACK_END - 7)
 		ptos_task_aes_check_span(address, width);
 #endif
@@ -205,6 +206,7 @@ static uint32_t read_value(uint32_t address, unsigned int width)
 static void write_value(uint32_t address, unsigned int width, uint32_t value)
 {
 #ifdef PARATOS_NATIVE_AES
+	if (ptos_aes_callback_stack_top) ptos_task_aes_check_sp();
 	if (address < PTOS_ALLOC_START && address >= PTOS_SUPER_STACK_END - 7)
 		ptos_task_aes_check_span(address, width);
 #endif

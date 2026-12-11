@@ -22,8 +22,22 @@ typedef struct ptos_directories {
 	char cwd[32][129];
 } ptos_directories;
 
+#ifdef PARATOS_NATIVE_AES
+typedef struct ptos_stack_range {
+	uint32_t bottom, top;
+} ptos_stack_range;
+#endif
+
 typedef struct ptos_super_state {
-	struct { uint32_t pc, sr, sp; } frames[16];
+	struct {
+		uint32_t pc, sr, sp;
+#ifdef PARATOS_NATIVE_AES
+		ptos_stack_range callback_stack;
+#endif
+	} frames[16];
+#ifdef PARATOS_NATIVE_AES
+	ptos_stack_range callback_stack;
+#endif
 	unsigned int depth, floor;
 } ptos_super_state;
 
@@ -41,10 +55,13 @@ int ptos_in_overlay(void);
 void ptos_task_aes_wait(void (*operation)(void *), void *argument);
 void *ptos_task_aes_owner(void);
 int16_t ptos_task_aes_userdef(void *owner, uint32_t image, uint32_t code,
-                             const void *parmblock, int16_t state);
+                             const void *parmblock, int16_t state, int16_t *interrupted);
 int ptos_task_aes_callback_return(void);
 int ptos_task_aes_in_callback(void);
 void ptos_task_aes_check_span(uint32_t address, unsigned width);
+extern uint32_t ptos_aes_callback_stack_top;
+void ptos_task_aes_check_sp(void);
+void ptos_task_aes_super_stack(uint32_t sp);
 uint32_t ptos_task_aes_stack_bytes(const void *owner, uint32_t address);
 int ptos_task_aes_finish_callback(void);
 _Noreturn void ptos_task_aes_terminate(uint16_t status);

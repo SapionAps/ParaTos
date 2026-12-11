@@ -357,9 +357,15 @@ static OBJECT *expected_callback_tree;
 static int callback_seen, nested_seen;
 static int16_t callback_workstation;
 
+static long callback_supervisor(void)
+{
+	return Super(1L);
+}
+
 static WORD nested_userdef(PARMBLK *block)
 {
-	if (block->pb_obj == ROOT && block->pb_parm == 0x2468L) {
+	if (block->pb_obj == ROOT && block->pb_parm == 0x2468L &&
+	    Supexec(callback_supervisor) == -1 && Super(1L) == 0) {
 		block->pb_tree[ROOT].ob_state = CHECKED;
 		nested_seen++;
 	}
@@ -724,11 +730,22 @@ static WORD exit_userdef(PARMBLK *block)
 	return 0;
 }
 
-static int exit_from_callback(void)
+static int exit_from_callback(int desktop)
 {
 	USERBLK callback = {exit_userdef,0};
 	OBJECT object = {NIL,NIL,NIL,G_USERDEF,LASTOB,NORMAL,{.userblk = &callback},20,20,40,20};
 	if (aes_call(APPL_INIT, 0, 1, 0) <= 0) return 187;
+	if (desktop) {
+		int16_t message[8];
+		const uint32_t address = (uintptr_t)&object;
+		input[1] = WF_NEWDESK;
+		input[2] = address >> 16;
+		input[3] = address;
+		if (aes_call(WIND_SET, 6, 1, 0) != 1) return 188;
+		addresses[0] = message;
+		aes_call(EVNT_MESAG, 0, 1, 1);
+		return 189;
+	}
 	input[7] = 100;
 	input[8] = 100;
 	if (aes_call(FORM_DIAL, 9, 1, 0) != 1) return 188;
@@ -739,9 +756,49 @@ static int exit_from_callback(void)
 	return 189;
 }
 
+static volatile int waiting_client;
+
+static void wait_for_message(void)
+{
+	int16_t child_global[15] = {0}, out[1], message[8];
+	int16_t control[5] = {APPL_INIT,0,1,0,0};
+	void *in[] = {message};
+	void *pb[] = {control,child_global,NULL,out,in,NULL};
+	if (gem(200, pb) || out[0] <= 0) Pterm(1);
+	control[0] = EVNT_MESAG;
+	control[3] = 1;
+	waiting_client = 1;
+	gem(200, pb);
+	Pterm(2);
+}
+
+static int check_cancelled_wait(int client)
+{
+	char tail[128] = {0};
+	waiting_client = 0;
+	long address = Pexec(5, 0L, tail, 0L);
+	if (address <= 0) return 190;
+	BASEPAGE *child = (BASEPAGE *)address;
+	child->p_tbase = (void *)wait_for_message;
+	long pid = Mshrink(child, 4096);
+	if (!pid) pid = Pexec(106, 0L, child, 0L);
+	if (pid <= 0) {
+		Mfree(child->p_env);
+		Mfree(child);
+		return 191;
+	}
+	for (unsigned int turn = 0; turn < 128 && !waiting_client; turn++) Syield();
+	Syield();
+	if (Pkill((short)pid, 9) || Pwaitpid((short)pid, 0, 0L) != ((pid << 16) | (9L << 8)) ||
+	    !waiting_client) return 192;
+	addresses[0] = (void *)1;
+	return aes_call(APPL_FIND, 0, 1, 1) == client ? 0 : 193;
+}
+
 int main(int argc, char **argv)
 {
-	if (argc > 1 && !strcmp(argv[1], "callback-exit")) return exit_from_callback();
+	if (argc > 1 && !strcmp(argv[1], "callback-exit")) return exit_from_callback(0);
+	if (argc > 1 && !strcmp(argv[1], "desktop-exit")) return exit_from_callback(1);
 	int client = aes_call(APPL_INIT, 0, 1, 0);
 	if (client <= 0 || global[0] != 0x0400 || global[2] != client ||
 	    aes_call(APPL_INIT, 0, 1, 0) != client)
@@ -776,6 +833,8 @@ int main(int argc, char **argv)
 		status = check_native_desktop_and_menu(character_height);
 	if (!status)
 		status = check_window_edit_and_reset();
+	if (!status)
+		status = check_cancelled_wait(client);
 	if (status) {
 		printf("68k image-free AES failed: %d\n", status);
 		return status;

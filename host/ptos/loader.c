@@ -35,6 +35,14 @@ uint64_t ptos_allocation_id(uint32_t address, uint32_t length)
 			return b->allocation_id;
 	return 0;
 }
+
+uint32_t ptos_stack_allocation_base(uint32_t address)
+{
+	for (const block *b = blocks; b; b = b->next)
+		if (address >= b->start && address - b->start < b->size)
+			return b->start;
+	return 0;
+}
 #endif
 
 
