@@ -23,6 +23,7 @@
 #include "tasks.h"
 #include "signals.h"
 #include "guest_memory.h"
+#include "../../guest_cpu.h"
 #include "../../guest_exec.h"
 
 #ifdef PARATOS_IO_TEST
@@ -430,7 +431,7 @@ static int run_guest(emuptr32_t basepage)
 			exit_status = 255;
 			break;
 		}
-		m68k_execute(10000);
+		m68k_execute(PARATOS_GUEST_SLICE);
 		if (!finished) PosixSignalDeliver();
 		if (!finished && PosixGuestMemoryShared())
 		{

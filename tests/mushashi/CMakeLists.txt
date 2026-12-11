@@ -1,0 +1,7 @@
+find_package(Threads REQUIRED)
+add_executable(mushashi_execution execution.c)
+target_include_directories(mushashi_execution PRIVATE ${PROJECT_SOURCE_DIR}/mushashi)
+target_compile_options(mushashi_execution PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_link_libraries(mushashi_execution PRIVATE mushashi Threads::Threads)
+add_test(NAME mushashi_execution COMMAND mushashi_execution)
+set_tests_properties(mushashi_execution PROPERTIES TIMEOUT 5)

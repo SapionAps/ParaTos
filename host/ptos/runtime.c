@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "aes_classic.h"
-#include "m68k.h"
+#include "../../guest_cpu.h"
 #include "host.h"
 #include "native.h"
 #include "memory.h"
@@ -385,7 +385,7 @@ static int16_t run_aes_userdef(task *owner, uint32_t code, const void *parmblock
 		m68k_set_reg(M68K_REG_PC, code);
 		while (!owner->callback_returned && !ptos_finished) {
 			in_slice = 1;
-			m68k_execute(10000);
+			m68k_execute(PARATOS_GUEST_SLICE);
 			in_slice = 0;
 			if (pending_trap) {
 				void (*dispatch)(void) = pending_trap;
@@ -595,7 +595,7 @@ static void run(task *t)
 		while (!ptos_finished)
 		{
 			in_slice = 1;
-			m68k_execute(10000);
+			m68k_execute(PARATOS_GUEST_SLICE);
 			in_slice = 0;
 			if (pending_trap)
 			{
