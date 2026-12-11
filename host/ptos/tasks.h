@@ -39,6 +39,11 @@ int ptos_in_overlay(void);
 
 #ifdef PARATOS_NATIVE_AES
 void ptos_task_aes_wait(void (*operation)(void *), void *argument);
+void *ptos_task_aes_owner(void);
+int16_t ptos_task_aes_userdef(void *owner, uint32_t image, uint32_t code,
+                             const void *parmblock, int16_t state);
+int ptos_task_aes_callback_return(void);
+int ptos_task_aes_in_callback(void);
 #endif
 int ptos_defer_trap(void (*dispatch)(void));
 int32_t ptos_task_go(uint32_t bp, int take_ownership, int asynchronous);
@@ -51,7 +56,4 @@ int32_t ptos_task_io(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, void *buff
 int32_t ptos_task_socket_io(uint16_t fn, intptr_t a, intptr_t b, intptr_t c,
 	intptr_t d, intptr_t e, intptr_t f, void *buffer);
 int32_t ptos_task_io4(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d, void *buffer);
-#ifdef PARATOS_GUEST_AES
-int32_t ptos_task_cuis(unsigned op, const uint64_t args[6]);
-#endif
 int32_t ptos_task_bios_io(uint16_t fn, uint16_t device, uint16_t value);

@@ -4,9 +4,6 @@
 #include "memory.h"
 #include "tasks.h"
 #include "filesystem.h"
-#ifdef PARATOS_GUEST_AES
-#include "aes_host.h"
-#endif
 
 enum { FILE_LIMIT = 256, STANDARD_FILES = 6 };
 /* The in-place GO path is only used on legacy kernels. Its overlays share
@@ -91,9 +88,6 @@ void ptos_files_drop(uint32_t bp)
 static int private_handle(int16_t handle)
 {
 	if (ptos_filesystem_private_fd(handle)) return 1;
-#ifdef PARATOS_GUEST_AES
-	if (ptos_aes_host_private_fd(handle)) return 1;
-#endif
 	for (loaded_streams *s = loaded; s; s = s->next)
 	{
 		if (s->owner != ptos_process) continue;

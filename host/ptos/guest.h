@@ -17,9 +17,6 @@ void ptos_take_image(uint32_t basepage);
 uint64_t ptos_allocation_id(uint32_t address, uint32_t length);
 #endif
 int ptos_image_valid(uint32_t basepage);
-#ifdef PARATOS_GUEST_AES
-int ptos_stack_allocation_contains(uint32_t sp);
-#endif
 int ptos_image_startable(uint32_t basepage, int take_ownership);
 void ptos_free_owned(uint32_t owner);
 int32_t ptos_load(const char *path, const char *tail, const char *environment);

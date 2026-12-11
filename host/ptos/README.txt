@@ -97,85 +97,45 @@ https://github.com/kelihlodversson/pTOS/issues/944
 
 Classic GEM applications
 ------------------------
-Set PARATOS_GUEST_AES=ON with the pTOS shared VDI build options
-(PTOS_KERNEL_DIR, PTOS_VDI_LIBRARY and PTOS_SHARED_LIBC). Build the
-matching ARM or x32 kernel with CONF_WITH_LIBAES and CONF_WITH_CDIS_SURFACES.
-Use the pTOS m68k SDK or m68k-atari-mintelf-gcc on PATH, or set
-PARATOS_M68K_CC explicitly. Use a fresh build directory when switching
-guest compilers.
-The ParaTOS native CI pins the tested pTOS revision in the build workflow.
-Enable the binfmt rule above to start an ordinary 601A GEM PRG from pTOS.
+Set PTOS_AES_LIBRARY to the matching pTOS libaes.so and stage it as
+LIBAES.SO beside LIBVDI.SO in GEMSYS/LIB/ARM or GEMSYS/LIB/X32. Use the
+pTOS shared VDI build options PTOS_KERNEL_DIR, PTOS_VDI_LIBRARY and
+PTOS_SHARED_LIBC with a kernel that enables CONF_WITH_LIBAES and
+CONF_WITH_CDIS_SURFACES. The binfmt rule starts ordinary classic 601A PRGs.
+Headless builds can omit the shared graphics libraries.
 
-For development of the native AES port, set PTOS_AES_LIBRARY to the
-matching pTOS libaes.so and stage that library as LIBAES.SO beside LIBVDI.SO
-in GEMSYS/LIB/ARM or GEMSYS/LIB/X32. This enables native tree operations,
-form_center and rsrc_obfix for classic OBJECTs. The guest AES image handles
-the remaining calls.
-
-PARATOS_NATIVE_AES=ON with PARATOS_GUEST_AES=OFF builds the experimental
-image-free runtime. It uses the same PTOS_AES_LIBRARY and LIBAES.SO staging
-and creates one native AES context per guest image. The real-kernel AES
-fixture exercises classic lifecycle, resource relocation and lookup, boxes
-and text rendering, object operations and native events in this mode.
+Each guest application has a native AES context. Classic trap #2 arguments
+and returned GEM data use the 68k byte order and pointer layout. USERDEF
+routines execute as guest code on dedicated callback stacks and share the
+client's native VDI context. Callback stacks protect the application's A7
+and its temporary data. The emulator saves and restores the guest register
+state across the callback.
 
 Guest Mxalloc() accepts the MiNT global selector and ignores reserved bit
 3. The allocation belongs to the guest arena and is accessible to tasks
 sharing that arena. Preferred TT-RAM requests fall back to ordinary guest
 RAM.
 
-The build makes host/ptos/guest-aes/libaes.img in the CMake build directory.
-ParaTOS embeds it in para.tos, so all runtime files follow the ordinary
-native VDI installation. A standalone libaes.img on the boot disk is
-unnecessary. The guest uses the classic stack-based m68000 ABI. TRAP #2
-selector 200 saves the guest A7 and continuation in the emulator, then runs
-the linker-recorded entry on a dedicated stack. The image returns through an
-internal trap that restores A7 and the continuation. Each live invocation,
-including nested AES from USERDEF, has its own stack across task switches.
-A USERDEF callback may temporarily use an application stack and must restore
-its AES stack before returning. MiNT Psigreturn handles signal frames only.
-The AESPB, objects, resource relocation and callbacks
-all execute on the emulated CPU. Selector 115 still uses the shared VDI
-marshaller and can open a workstation on the current application's
-native CDIS redraw context.
+Run the classic AES boot test against a configured build with:
 
-With the image enabled, membot stays at 0x00020000 and memtop is
-0x00e00000. The image is placed at memtop, with a separate read-only
-TEXT/RODATA mapping and writable space for DATA/BSS and the stack pool. Its
-mappings are non-executable on the native CPU. AES stacks are outside the
-guest heap. The emulator checks their bounds, keeps them in place while
-switching tasks and releases them on return or image teardown. It saves
-writable image data by guest basepage on task switches and frees transient
-VDI and CUIS resources when a guest leaves. Nested staged launches running as
-separate native PROCESSes receive independent CUIS endpoints. A legacy
-in-place overlay shares the native PROCESS and cannot open a second
-GUI endpoint while the parent's default endpoint is active. Private CDIS
-backing descriptors are closed on fork and exec. CUIS converts marked AES
-messages to big-endian words when queuing them for a classic endpoint.
-Application byte streams retain their contents across short reads.
+  ctest --test-dir build/ptos/native -R '^ptos_kernel_aes_classic$' --output-on-failure
 
-Run the classic AES boot fixture against a configured native build with:
-
-  ctest --test-dir build/ptos/native -R '^ptos_kernel_aes_image$' --output-on-failure
-
-The test covers the guest allocation ceiling, RSC and TEDINFO relocation,
-preservation of live data below A7, an embedded USERDEF callback with nested
-AES and VDI traps, a concurrent guest AES call on Pclone-enabled builds,
-timers, workstation drawing, partial appl_read, shell and window settings storage,
-a staged child with a separate endpoint, and a native Pexecve launch
-initiated by shel_write with a classic environment.
-Headless and POSIX builds can omit the image.
+The fixture exercises classic lifecycle and event waits, resources, object
+operations, editable text, USERDEF with nested AES and VDI, menu setup and
+window-zero desktop references.
 
 Guest memory and privileges
 ---------------------------
   00000000..0000ffff  private emulated low-memory shadow, not host address 0
   00010000..00ffffff  private identity-mapped guest RAM with no native execution
-                      (with libaes.img, guest RAM stops at 0x00e00000)
   41000000 upward    native emulator image (native heap/stack follow host ABI)
 
 The first 64 KiB of mapped guest RAM (00010000..0001ffff) is reserved for
-the emulated supervisor stack. The guest heap starts at 00020000, also
-reported by membot. This lets Supexec callbacks pass their stack buffers
-to native file/console calls while preserving the low-memory shadow rules.
+the emulated supervisor stack. Native AES reserves 512 KiB after this
+range for USERDEF callback stacks. The guest heap starts after those
+reserved regions, as reported by membot. The reserved memory is
+identity-mapped so syscall buffers on the guest stacks are directly
+accessible.
 
 Unavailable guest ranges fault rather than falling through into native
 image/heap/stack memory. A fatal guest fault ends the emulation run with

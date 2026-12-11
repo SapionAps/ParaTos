@@ -171,9 +171,9 @@ def run(args):
     machine = "MACHINE_VIRT_ARM" if args.arch == "arm" else "MACHINE_PC_X86_64"
     if not enabled(machine) or (args.arch == "arm" and not enabled("CONF_WITH_USER_ASPACE")):
         raise ValueError("The prepared kernel does not match the selected architecture/address spaces")
-    preview = args.aes_image and not args.image_free_aes and enabled("CONF_WITH_AES_OPAQUE_MOVES")
-    if args.require_opaque_drag and not args.aes_image:
-        raise ValueError("--require-opaque-drag requires --aes-image")
+    preview = args.classic_aes and enabled("CONF_WITH_AES_OPAQUE_MOVES")
+    if args.require_opaque_drag and not args.classic_aes:
+        raise ValueError("--require-opaque-drag requires --classic-aes")
     if preview and args.arch == "arm":
         missing = [driver for driver in ("CONF_WITH_VIRTIO_INPUT", "CONF_WITH_VIRTIO_GPU")
                    if not enabled(driver)]
@@ -228,13 +228,13 @@ def run(args):
                                                 "::RUNTESTS.TOS"])
             if original[:2] != b"\x60\x1a":
                 raise ValueError("The disk's RUNTESTS.TOS must be a 68k TOS PRG, not a native ELF")
-        elif args.aes_image:
-            shutil.copyfile(args.fixtures / "aes_image.tos", stage / "AES.TOS")
+        elif args.classic_aes:
+            shutil.copyfile(args.fixtures / "aes_classic.tos", stage / "AES.TOS")
             if preview:
                 (stage / "MOVE.CHK").touch()
             guest = stage / "GUEST"
             guest.mkdir()
-            shutil.copyfile(args.fixtures / "aes_image.tos", guest / "AES.TOS")
+            shutil.copyfile(args.fixtures / "aes_classic.tos", guest / "AES.TOS")
             (guest / "AES.FND").write_bytes(b"resource directory marker")
         elif args.pclone:
             prg = args.fixtures / "pclone_guest.tos"
@@ -331,11 +331,10 @@ def run(args):
                             if args.test_disk and ("All tests passed." not in body or
                                                   not re.search(r"Summary: [1-9][0-9]* passed, 0 failed", body)):
                                 raise RuntimeError("The 68k runner did not report a successful test summary")
-                            aes_marker = ("68k image-free native AES: PASS" if args.image_free_aes
-                                          else "68k AES image: PASS")
-                            if args.aes_image and aes_marker not in body:
+                            aes_marker = "68k native AES: PASS"
+                            if args.classic_aes and aes_marker not in body:
                                 raise RuntimeError("The AES fixture did not report success")
-                            if args.aes_image and args.aes_library and "68k native AES object operations: PASS" not in body:
+                            if args.classic_aes and args.aes_library and "68k native AES object operations: PASS" not in body:
                                 raise RuntimeError("The native classic OBJECT fixture did not report success")
                             if args.pclone and any(marker not in body for marker in
                                                    ("Pclone guest modes: PASS", "Pclone shutdown: PASS")):
@@ -360,8 +359,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arch", required=True, choices=("arm", "x32"))
     parser.add_argument("--pclone", action="store_true")
-    parser.add_argument("--aes-image", action="store_true")
-    parser.add_argument("--image-free-aes", action="store_true")
+    parser.add_argument("--classic-aes", action="store_true")
     parser.add_argument("--aes-library", type=Path)
     parser.add_argument("--require-opaque-drag", action="store_true")
     for name in ("kernel-dir", "paratos", "launcher", "native-child", "filesystem-native", "fixtures", "output"):

@@ -67,10 +67,10 @@ if(PTOS_AES_LIBRARY)
 endif()
 
 set(PTOS_FIXTURES cli semantics overlay fault interpreter filesystem fs_overlay vdi vdi_overlay)
-if(PARATOS_GUEST_AES OR PARATOS_NATIVE_AES)
-	list(APPEND PTOS_FIXTURES aes_image)
-	add_executable(ptos_aes_image_launcher ${PROJECT_SOURCE_DIR}/tests/ptos/aes_image_launcher.c)
-	ptos_executable(ptos_aes_image_launcher 0x00400000)
+if(PARATOS_NATIVE_AES)
+	list(APPEND PTOS_FIXTURES aes_classic)
+	add_executable(ptos_aes_classic_launcher ${PROJECT_SOURCE_DIR}/tests/ptos/aes_classic_launcher.c)
+	ptos_executable(ptos_aes_classic_launcher 0x00400000)
 endif()
 if(PTOS_CLONED_GUESTS)
 	list(APPEND PTOS_FIXTURES pclone_guest)
@@ -85,26 +85,13 @@ foreach(fixture IN LISTS PTOS_FIXTURES)
 	if(PTOS_EXEC_REPLACEMENT AND (fixture STREQUAL "semantics" OR fixture STREQUAL "cli"))
 		list(APPEND fixture_definitions -DPTOS_TEST_EXEC_REPLACEMENT=1)
 	elseif(PTOS_CLONED_GUESTS AND (fixture STREQUAL "filesystem" OR fixture STREQUAL "fs_overlay"
-		OR fixture STREQUAL "vdi" OR fixture STREQUAL "aes_image"))
+		OR fixture STREQUAL "vdi" OR fixture STREQUAL "aes_classic"))
 		set(fixture_definitions -DPTOS_TEST_CLONED_GUESTS=1)
 	endif()
 	if(PTOS_MINT_CALLS AND (fixture STREQUAL "semantics" OR fixture STREQUAL "pclone_guest" OR fixture STREQUAL "vdi"))
 		list(APPEND fixture_definitions -DPTOS_TEST_MINT_CALLS=1)
 	endif()
-	if(PARATOS_GUEST_AES)
-		list(APPEND fixture_definitions -DPTOS_TEST_GUEST_AES=1)
-	endif()
-	if(fixture STREQUAL "aes_image")
-		if(PARATOS_NATIVE_AES)
-			list(APPEND fixture_definitions -DPTOS_TEST_IMAGE_FREE=1)
-		endif()
-		if(PTOS_AES_LIBRARY)
-			list(APPEND fixture_definitions -DPTOS_TEST_NATIVE_AES_TREE=1)
-		endif()
-		if("#define CONF_WITH_PEXECVE 1" IN_LIST PTOS_KERNEL_OPTIONS
-			AND "#define CONF_WITH_FPOLL_TIME64 1" IN_LIST PTOS_KERNEL_OPTIONS)
-			list(APPEND fixture_definitions -DPTOS_TEST_AES_NATIVE_LAUNCH=1)
-		endif()
+	if(fixture STREQUAL "aes_classic")
 		list(APPEND fixture_definitions "-iquote${PTOS_KERNEL_DIR}/include")
 	endif()
 	set(output ${PTOS_FIXTURES_DIR}/${fixture}.tos)
@@ -134,25 +121,22 @@ add_test(NAME ptos_kernel
 		--output ${CMAKE_CURRENT_BINARY_DIR}/kernel-test)
 set_tests_properties(ptos_kernel PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
 
-if(PTOS_REQUIRE_OPAQUE_DRAG AND NOT TARGET ptos_aes_image_launcher)
-	message(FATAL_ERROR "PTOS_REQUIRE_OPAQUE_DRAG requires PARATOS_GUEST_AES")
+if(PTOS_REQUIRE_OPAQUE_DRAG AND NOT TARGET ptos_aes_classic_launcher)
+	message(FATAL_ERROR "PTOS_REQUIRE_OPAQUE_DRAG requires PTOS_AES_LIBRARY")
 endif()
-if(TARGET ptos_aes_image_launcher)
+if(TARGET ptos_aes_classic_launcher)
 	set(PTOS_DRAG_TEST_OPTIONS)
 	if(PTOS_REQUIRE_OPAQUE_DRAG)
 		list(APPEND PTOS_DRAG_TEST_OPTIONS --require-opaque-drag)
 	endif()
-	if(PARATOS_NATIVE_AES)
-		list(APPEND PTOS_DRAG_TEST_OPTIONS --image-free-aes)
-	endif()
-	add_test(NAME ptos_kernel_aes_image
+	add_test(NAME ptos_kernel_aes_classic
 		COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/ptos/run_kernel.py
-			--arch ${PTOS_TEST_ARCH} --kernel-dir ${PTOS_KERNEL_DIR} ${PTOS_AES_TEST_OPTIONS} --aes-image ${PTOS_DRAG_TEST_OPTIONS}
-			--paratos $<TARGET_FILE:paratos> --launcher $<TARGET_FILE:ptos_aes_image_launcher>
+			--arch ${PTOS_TEST_ARCH} --kernel-dir ${PTOS_KERNEL_DIR} ${PTOS_AES_TEST_OPTIONS} --classic-aes ${PTOS_DRAG_TEST_OPTIONS}
+			--paratos $<TARGET_FILE:paratos> --launcher $<TARGET_FILE:ptos_aes_classic_launcher>
 			--native-child $<TARGET_FILE:ptos_native_child> --filesystem-native $<TARGET_FILE:ptos_fs_native>
 			--fixtures ${PTOS_FIXTURES_DIR} --qemu ${PTOS_TEST_QEMU} --ovmf ${PTOS_OVMF_DIR}
-			--qemu-data "${PTOS_QEMU_DATA_DIR}" --output ${CMAKE_CURRENT_BINARY_DIR}/kernel-aes-image-test)
-	set_tests_properties(ptos_kernel_aes_image PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+			--qemu-data "${PTOS_QEMU_DATA_DIR}" --output ${CMAKE_CURRENT_BINARY_DIR}/kernel-aes-classic-test)
+	set_tests_properties(ptos_kernel_aes_classic PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
 endif()
 
 if(TARGET ptos_pclone_launcher)
@@ -170,7 +154,7 @@ if(PTOS_VDI_LIBRARY)
 	# Exercise the optional no-client build too, using the same VDI-enabled
 	# kernel. Repeat the vector launch to check the fallback path.
 	get_target_property(PTOS_NO_VDI_SOURCES paratos SOURCES)
-	list(FILTER PTOS_NO_VDI_SOURCES EXCLUDE REGEX "(^|/)(aes_image|aes_host|aes_classic|aes_vdi|aes_embed|vdi_binding|linea)\\.(c|S)$")
+	list(FILTER PTOS_NO_VDI_SOURCES EXCLUDE REGEX "(^|/)(aes_classic|linea)\\.(c|S)$")
 	add_executable(ptos_no_vdi ${PTOS_NO_VDI_SOURCES})
 	target_include_directories(ptos_no_vdi PRIVATE ${PROJECT_SOURCE_DIR}/mushashi)
 	target_link_libraries(ptos_no_vdi PRIVATE mushashi)

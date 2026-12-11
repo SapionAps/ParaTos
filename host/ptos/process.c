@@ -3,7 +3,6 @@
 #include <string.h>
 #include "m68k.h"
 #include "host.h"
-#include "aes_image.h"
 #include "aes_classic.h"
 #include "memory.h"
 #include "guest.h"
@@ -35,7 +34,7 @@ static loaded_context *loaded;
 #define SUPER_RETURN 0x8000u
 static ptos_super_state root_super;
 static ptos_super_state *super = &root_super;
-static uint32_t super_stack = PTOS_ALLOC_START;
+static uint32_t super_stack = PTOS_SUPER_STACK_END;
 
 void ptos_use_super_state(ptos_super_state *state, uint32_t stack)
 {
@@ -102,9 +101,7 @@ int32_t ptos_capture_process(uint32_t bp)
 
 void ptos_drop_process(uint32_t bp)
 {
-#ifdef PARATOS_GUEST_AES
-	ptos_aes_drop(bp);
-#elif defined(PARATOS_NATIVE_AES)
+#ifdef PARATOS_NATIVE_AES
 	ptos_aes_classic_drop(bp);
 #endif
 	ptos_vdi_drop(bp);
@@ -136,9 +133,6 @@ void ptos_process_cleanup(void)
 
 static void start_cpu(uint32_t bp, uint32_t supervisor)
 {
-#ifdef PARATOS_GUEST_AES
-	ptos_aes_select(bp);
-#endif
 	guest_cpu_start(bp, m68k_read_memory_32(bp + BP_TEXT),
 		m68k_read_memory_32(bp + BP_HIGH), supervisor);
 }
@@ -162,31 +156,18 @@ int32_t ptos_go(uint32_t bp, int take_ownership)
 	/* An ordinary overlay can inherit the unused supervisor stack space.
 	 * When the parent is on a private AES slot, reserve a slot for the child. */
 	uint32_t supervisor = m68k_get_reg(NULL, M68K_REG_ISP);
-#ifdef PARATOS_GUEST_AES
-	uint32_t reserved = 0;
-	if (result >= 0) result = ptos_aes_reserve_supervisor(supervisor,&reserved);
-#endif
 	if (result < 0) { free(p->cpu); free(p); return result; }
 	for (loaded_context *child = loaded; child; child = child->next)
 		if (child->bp == bp) { result = ptos_restore_directories(&child->directory); break; }
 	if (result >= 0) result = ptos_files_push(bp);
 	if (result < 0)
 	{
-#ifdef PARATOS_GUEST_AES
-		ptos_aes_finish_supervisor(reserved,0);
-#endif
 		int32_t restored = ptos_restore_directories(&p->directory);
 		free(p->cpu); free(p);
 		if (restored < 0) ptos_fault(ptos_process, "cannot restore overlay parent directory");
 		return result;
 	}
 	ptos_drop_process(bp);
-#ifdef PARATOS_GUEST_AES
-	if (reserved) {
-		ptos_aes_finish_supervisor(reserved,bp);
-		supervisor = reserved;
-	}
-#endif
 	m68k_get_context(p->cpu);
 	p->bp = ptos_process; p->super_depth = super->depth;
 	p->super_floor = super->floor;
@@ -203,9 +184,7 @@ void ptos_terminate(uint16_t status)
 {
 	if (parents)
 	{
-#ifdef PARATOS_GUEST_AES
-		ptos_aes_drop(ptos_process);
-#elif defined(PARATOS_NATIVE_AES)
+#ifdef PARATOS_NATIVE_AES
 		ptos_aes_classic_drop(ptos_process);
 #endif
 		ptos_vdi_drop(ptos_process);
@@ -213,9 +192,6 @@ void ptos_terminate(uint16_t status)
 		ptos_free_owned(ptos_process);
 		parent *p = parents;
 		ptos_process = p->bp;
-#ifdef PARATOS_GUEST_AES
-		ptos_aes_select(ptos_process);
-#endif
 		super->depth = p->super_depth;
 		super->floor = p->super_floor;
 		m68k_set_context(p->cpu);

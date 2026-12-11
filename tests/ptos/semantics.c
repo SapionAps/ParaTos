@@ -166,12 +166,7 @@ int main(void)
 	Super(old);
 	if (mode != -1 || Super(1L) != 0) return 3;
 	if (*(volatile unsigned long *)0x42e != 0x01000000UL) return 4;
-#ifdef PTOS_TEST_GUEST_AES
-	if (*(volatile unsigned long *)0x436 != 0x00e00000UL ||
-	    *(volatile unsigned long *)0x00e00000UL != 0x41455349UL) return 4;
-#else
 	if (*(volatile unsigned long *)0x436 != 0x01000000UL) return 4;
-#endif
 	long cpu = -1;
 	if (Ssystem(S_GETCOOKIE, 0x5f435055L, &cpu) || cpu != 20) return 5;
 	long capacity = -1, tag = -1;

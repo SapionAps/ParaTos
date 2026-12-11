@@ -11,18 +11,11 @@
 
 #include "aes_classic.h"
 
-#ifdef PARATOS_GUEST_AES
-#include "aes_host.h"
-#endif
 
 /* The launcher delegates a CDIS descriptor to the emulator. Each guest's
  * virtual workstation retains that mapping independently. */
 static int32_t open_guest(VDIPB *pb, CDIS_LAYOUT *layout)
 {
-#ifdef PARATOS_GUEST_AES
-	int32_t result = ptos_aes_vdi_open_guest(pb);
-	if (result != PTOS_ENOSYS) return result;
-#endif
 #ifdef PARATOS_NATIVE_AES
 	int16_t workstation = ptos_aes_classic_workstation();
 	if (workstation > 0 && pb->control[6] == workstation)
