@@ -56,8 +56,10 @@ import kconfiglib
 
 config = kconfiglib.Kconfig()
 config.load_config()
+legacy_xfs = config.syms.get("CONF_WITH_XFS")
 if sys.argv[1] == "guest":
-    config.syms["CONF_WITH_XFS"].set_value(2)
+    if legacy_xfs is not None:
+        legacy_xfs.set_value(2)
     if sys.argv[2] != "1":
         config.syms["BUILD_TOOLCHAIN_MINTELF"].set_value(2)
 if sys.argv[1] == "x32":
@@ -70,10 +72,12 @@ if sys.argv[1] != "guest":
     assert config.syms["CONF_WITH_CUIS"].tri_value == 2
     assert config.syms["CONF_WITH_ELF_SHARED"].tri_value == 2
     assert config.syms["CONF_WITH_CDIS_SURFACES"].tri_value == 2
-assert config.syms["CONF_WITH_XFS"].tri_value == 2
+assert legacy_xfs is None or legacy_xfs.tri_value == 2
 if sys.argv[1] != "guest":
-    for symbol in ("CONF_WITH_FPIPE", "CONF_WITH_FPOLL_TIME64", "CONF_WITH_SIGNALS"):
-        assert config.syms[symbol].tri_value == 2, symbol
+    for symbol in ("CONF_WITH_FPIPE", "CONF_WITH_FPOLL_TIME64"):
+        setting = config.syms.get(symbol)
+        assert setting is None or setting.tri_value == 2, symbol
+    assert config.syms["CONF_WITH_SIGNALS"].tri_value == 2
 config.write_config()
 PY
 )

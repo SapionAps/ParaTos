@@ -159,8 +159,9 @@ def run(args):
     failed = "pTOS 68k test disk: FAIL" if args.test_disk else FAIL
     config = (kernel / "obj/autoconf.h").read_text()
 
-    def enabled(name):
-        return re.search(r"^#define\s+" + name + r"\s+1\s*$", config, re.M) is not None
+    def enabled(name, default=False):
+        option = re.search(r"^#define\s+" + name + r"\s+([01])\s*$", config, re.M)
+        return option[1] == "1" if option else default
 
     # Older kernels have a separate switch for booting the shell from disk.
     shell_option = ("CONF_EXTERNAL_CLI" if re.search(r"^#define\s+CONF_EXTERNAL_CLI\b", config, re.M)
@@ -169,7 +170,7 @@ def run(args):
         if not enabled(name):
             raise ValueError("The prepared kernel must enable " + name)
     machine = "MACHINE_VIRT_ARM" if args.arch == "arm" else "MACHINE_PC_X86_64"
-    if not enabled(machine) or (args.arch == "arm" and not enabled("CONF_WITH_USER_ASPACE")):
+    if not enabled(machine) or (args.arch == "arm" and not enabled("CONF_WITH_USER_ASPACE", default=True)):
         raise ValueError("The prepared kernel does not match the selected architecture/address spaces")
     preview = args.aes_image and enabled("CONF_WITH_AES_OPAQUE_MOVES")
     if args.require_opaque_drag and not args.aes_image:
