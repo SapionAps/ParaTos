@@ -40,6 +40,7 @@ void __wrap_free(void *pointer)
 	__real_free(pointer);
 }
 static uint16_t last_function;
+static int capture_pseudo_handles;
 static intptr_t arguments[4];
 static char first_path[1024], second_path[1024];
 
@@ -147,6 +148,13 @@ int filesystem_test_native(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intp
 	case GEMDOS_OP_FREADLINK:
 	case GEMDOS_OP_FSYNC:
 	case GEMDOS_OP_SSYNC: break;
+	case GEMDOS_OP_FCLOSE:
+	case GEMDOS_OP_FREAD:
+	case GEMDOS_OP_FWRITE:
+	case GEMDOS_OP_FSEEK:
+	case GEMDOS_OP_FDATIME:
+		if (!capture_pseudo_handles) return 0;
+		break;
 	default: return 0;
 	}
 	last_function = fn;
@@ -208,6 +216,30 @@ static int32_t invoke(uint32_t sp, uint16_t function)
 	return (int32_t)m68k_get_reg(NULL, M68K_REG_D0);
 }
 
+static void test_pseudo_handle_traps(uint32_t sp, uint32_t buffer)
+{
+	capture_pseudo_handles = 1;
+	for (int16_t handle = -1; handle >= -3; handle--) {
+		m68k_write_memory_16(sp + 2, (uint16_t)handle);
+		m68k_write_memory_32(sp + 4, 0);
+		m68k_write_memory_32(sp + 8, buffer);
+		assert(invoke(sp, GEMDOS_OP_FREAD) == 0 && arguments[0] == handle);
+		assert(invoke(sp, GEMDOS_OP_FWRITE) == 0 && arguments[0] == handle);
+		assert(invoke(sp, GEMDOS_OP_FCLOSE) == 0 && arguments[0] == handle);
+
+		m68k_write_memory_32(sp + 2, 0);
+		m68k_write_memory_16(sp + 6, (uint16_t)handle);
+		m68k_write_memory_16(sp + 8, 0);
+		assert(invoke(sp, GEMDOS_OP_FSEEK) == 0 && arguments[1] == handle);
+
+		m68k_write_memory_32(buffer, 0x12345678);
+		m68k_write_memory_32(sp + 2, buffer);
+		m68k_write_memory_16(sp + 8, 1);
+		assert(invoke(sp, GEMDOS_OP_FDATIME) == 0 && arguments[1] == handle);
+	}
+	capture_pseudo_handles = 0;
+}
+
 void test_filesystem(void)
 {
 	uint32_t previous = ptos_process;
@@ -217,6 +249,7 @@ void test_filesystem(void)
 	ptos_process = bp;
 	strcpy(ptos_guest_buffer(name, 32), "C:/SEARCH/*.TXT");
 	strcpy(ptos_guest_buffer(link, 32), "C:/TARGET");
+	test_pseudo_handle_traps(sp, out);
 	m68k_write_memory_32(bp + BP_DTA, out);
 	m68k_write_memory_32(other + BP_DTA, out); /* same address, different guest */
 	const int32_t errors[] = {-36, PTOS_ENOSYS, -46};
