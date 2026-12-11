@@ -366,6 +366,8 @@ static int check_native_dialog(void)
 	input[1] = 0;
 	input[2] = 0;
 	input[3] = EDINIT;
+	/* Editing and keyboard handling leave unrelated payloads untouched. */
+	tree[2].ob_spec.userblk = NULL;
 	if (aes_call(OBJC_EDIT, 4, 2, 1) != 1 || output[1]) return 132;
 	input[1] = 'Q';
 	input[3] = EDCHAR;
@@ -379,6 +381,12 @@ static int check_native_dialog(void)
 	input[2] = 0;
 	if (aes_call(FORM_KEYBD, 3, 3, 1) != 0 || output[1] != 3 ||
 	    !(tree[3].ob_state & SELECTED)) return 136;
+	tree[3].ob_flags |= TOUCHEXIT;
+	input[0] = 3;
+	input[1] = 2;
+	tree[3].ob_flags &= ~SELECTABLE;
+	if (aes_call(FORM_BUTTON, 2, 2, 1) != 0 || (uint16_t)output[1] != 0x8003)
+		return 150;
 	memset(input, 0, sizeof(input));
 	input[0] = 3;
 	input[7] = 320;
@@ -431,6 +439,14 @@ static int check_native_desktop_and_menu(int16_t character_height)
 	if (aes_call(MENU_TEXT, 1, 1, 2) != 1 || strcmp(entry, "New")) return 141;
 	input[1] = 1;
 	if (aes_call(MENU_ICHECK, 2, 1, 1) != 1 || !(menu[6].ob_state & CHECKED)) return 142;
+	input[1] = 0;
+	if (aes_call(MENU_IENABLE, 2, 1, 1) != 1 || !(menu[6].ob_state & DISABLED))
+		return 151;
+	menu[3].ob_state |= SELECTED;
+	input[0] = 3;
+	input[1] = 1;
+	if (aes_call(MENU_TNORMAL, 2, 1, 1) != 1 || (menu[3].ob_state & SELECTED))
+		return 152;
 	input[0] = 0;
 	addresses[0] = NULL;
 	return aes_call(MENU_BAR, 1, 1, 1) == 1 ? 0 : 143;
