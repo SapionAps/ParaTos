@@ -244,7 +244,8 @@ int32_t ptos_call(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d)
 		return 1;
 	case GEMDOS_OP_FSELECT:
 		if (!legacy_fd_test) return PTOS_ENOSYS;
-		assert(a == 1 && b && b == c && !d && *(uint32_t *)b == 1);
+		assert(a == 1 && b && b == c && !d && *(uint32_t *)b == 3);
+		*(uint32_t *)b = 2;
 		return 2;
 	case GEMDOS_OP_PCLONE: return fake_clone((const void *)a, b);
 	case GEMDOS_OP_MALLOC: {
@@ -493,9 +494,9 @@ static void test_legacy_fd_translation(void)
 	assert(m68k_read_memory_16(poll + 6) == 4);
 	assert(m68k_read_memory_16(poll + 14) == 0x20);
 
-	m68k_write_memory_32(mask, 1);
+	m68k_write_memory_32(mask, 3);
 	assert(ptos_file_select(1, mask, mask, 0) == 2);
-	assert(m68k_read_memory_32(mask) == 1);
+	assert(m68k_read_memory_32(mask) == 2);
 	legacy_fd_test = 0;
 }
 
