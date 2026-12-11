@@ -108,10 +108,10 @@ def check_drag(qmp_path, screenshot, deadline):
 
         receive(deadline)  # QMP greeting.
         command("qmp_capabilities")
-        while True:
-            foreground, left_backdrop, *destination_backdrops = sample()
-            if foreground == b"\xff\x00\x00":
-                break
+        original_backdrop, left_backdrop, *destination_backdrops = sample()
+        command("send-key", keys=[{"type": "qcode", "data": "spc"}])
+        foreground = b"\xff\x00\x00"
+        while sample()[0] != foreground:
             pause(0.05)
 
         # Clamp the relative pointer to the upper-left corner.
@@ -134,7 +134,7 @@ def check_drag(qmp_path, screenshot, deadline):
                 # The final frame clears x=220 and covers both sides of the
                 # destination work area. A frame at the first stop cannot pass.
                 old, left_pixel, *moved = sample()
-                if old != foreground and left_pixel == left_backdrop and moved == expected:
+                if old == original_backdrop and left_pixel == left_backdrop and moved == expected:
                     break
                 pause(0.05)
         except BaseException:
@@ -262,7 +262,7 @@ def run(args):
             if shared:
                 qemu += ["-device", "virtio-gpu-device"]
             if preview:
-                qemu += ["-device", "virtio-mouse-device"]
+                qemu += ["-device", "virtio-mouse-device", "-device", "virtio-keyboard-device"]
         else:
             boot = stage / "EFI/BOOT"
             boot.mkdir(parents=True)
@@ -314,7 +314,7 @@ def run(args):
                         body = text.split(begin, 1)[1]
                         if failed in body or "process fault:" in body:
                             raise RuntimeError("native launch, guest semantics or containment failed")
-                        if preview and not checked_drag and "68k AES drag: READY" in body:
+                        if preview and not checked_drag and "68k AES drag: BACKDROP" in body:
                             check_drag(qmp_path, output / "drag.ppm", min(deadline, time.monotonic() + 10))
                             checked_drag = True
                         if passed in body:

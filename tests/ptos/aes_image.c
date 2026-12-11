@@ -214,6 +214,19 @@ static int check_drag(void)
 	if (check < 0) return 0;
 	Fclose(check);
 
+	/* Give keyboard focus to a window outside the scanout probes. The
+	 * runner captures the exposed backdrop before opening the test window. */
+	input[0] = NAME;
+	input[1] = 24; input[2] = 160; input[3] = 160; input[4] = 48;
+	short anchor = aes_call(100,5,1,0);
+	if (anchor <= 0) return 65;
+	input[0] = anchor;
+	if (aes_call(101,5,1,0) != 1) return 66;
+	puts("68k AES drag: BACKDROP");
+	if (aes_call(20,0,1,0) <= 0) return 67; /* evnt_keybd */
+	input[0] = anchor;
+	if (aes_call(102,1,1,0) != 1 || aes_call(103,1,1,0) != 1) return 68;
+
 	input[0] = NAME | MOVER;
 	input[1] = 24; input[2] = 32; input[3] = 160; input[4] = 96;
 	short window = aes_call(100,5,1,0);
@@ -246,7 +259,6 @@ static int check_drag(void)
 		if (aes_call(42,6,1,1) != 1) return 62;
 		input[0] = END_UPDATE;
 		if (aes_call(107,1,1,0) != 1) return 63;
-		puts("68k AES drag: READY");
 	}
 	input[0] = window;
 	if (aes_call(102,1,1,0) != 1 || aes_call(103,1,1,0) != 1) return 64;
