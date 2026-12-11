@@ -358,7 +358,7 @@ static int check_native_dialog(void)
 	input[8] = 200;
 	if (aes_call(FORM_DIAL, 9, 1, 0) != 1) return 130;
 	addresses[0] = tree;
-	input[1] = 1;
+	input[1] = 10; /* Classic callers may request the full subtree. */
 	input[4] = 320;
 	input[5] = 200;
 	if (aes_call(OBJC_DRAW, 6, 1, 1) != 1 || callback_seen != 1 || nested_seen != 1) return 131;
@@ -509,11 +509,11 @@ int main(void)
 	if (!status)
 		status = check_stream_and_storage(client);
 	if (!status)
+		status = check_drag();
+	if (!status)
 		status = check_native_dialog();
 	if (!status)
 		status = check_native_desktop_and_menu(character_height);
-	if (!status)
-		status = check_drag();
 	if (status) {
 		printf("68k image-free AES failed: %d\n", status);
 		return status;
