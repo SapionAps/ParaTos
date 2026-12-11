@@ -347,6 +347,9 @@ static int32_t guest_cuis(unsigned op, uint64_t a[6])
 		return r;
 	}
 	case CUIS_WINDOW_CONFIGURE:
+#ifdef CUIS_WINDOW_MOVE_PREVIEW
+	case CUIS_WINDOW_MOVE_PREVIEW:
+#endif
 	case CUIS_WINDOW_DESTROY: case CUIS_WINDOW_SHOW: case CUIS_WINDOW_HIDE:
 	case CUIS_WINDOW_RAISE: case CUIS_WINDOW_LOWER: case CUIS_FOCUS_QUERY:
 	case CUIS_DISPLAY_LOCK: case CUIS_INPUT_INTERVAL: case CUIS_MOUSE_LOCK:

@@ -75,7 +75,7 @@ jobs:
       - run: ctest --test-dir build --output-on-failure
 
   ptos:
-    name: pTOS kernel (${{ matrix.arch }})
+    name: pTOS kernel (${{ matrix.arch }}${{ matrix.opaque_drag && ' opaque drag' || '' }})
     strategy:
       fail-fast: false
       matrix:
@@ -84,6 +84,11 @@ jobs:
             packages: qemu-system-arm
           - arch: x32
             packages: qemu-system-x86 ovmf
+          - arch: arm
+            packages: qemu-system-arm
+            # pTOS #1154 supplies the preview ABI. Keep the compatibility jobs above.
+            kernel_ref: 1d19a8299aa178bd0e356604f0f41612ea5c08d1
+            opaque_drag: true
     # Keep the kernel toolchain packages on a fixed Ubuntu release.
     runs-on: ubuntu-24.04
     steps:
@@ -93,7 +98,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: 43a7dbbff481faba4e32bfa0073b3134b13a19e7
+          ref: ${{ matrix.kernel_ref || '43a7dbbff481faba4e32bfa0073b3134b13a19e7' }}
           submodules: recursive
       - name: Check out the classic PRG regression disk sources (last-non-mmu)
         uses: actions/checkout@v4
@@ -116,6 +121,7 @@ jobs:
       - name: Build and boot the kernel and emulator
         env:
           PTOS_USE_SDK: '1'
+          PTOS_REQUIRE_OPAQUE_DRAG: ${{ matrix.opaque_drag && 'ON' || 'OFF' }}
           PTOS_GUEST_SOURCE: ${{ github.workspace }}/classic-guest
         run: sh paratos/tests/ptos/build_kernel_test.sh '${{ matrix.arch }}' "$GITHUB_WORKSPACE"
       # The POSIX fixtures depend on MiNTLib's headers and startup code.
@@ -135,10 +141,11 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ptos-${{ matrix.arch }}
+          name: ptos-${{ matrix.arch }}${{ matrix.opaque_drag && '-opaque-drag' || '' }}
           path: |
             paratos/build/ptos/kernel-*/native/host/ptos/kernel*-test/*.log
             paratos/build/ptos/kernel-*/native/host/ptos/kernel*-test/kernel.json
+            paratos/build/ptos/kernel-*/native/host/ptos/kernel-aes-image-test/drag.ppm
             paratos/build/ptos/kernel-*/native/host/ptos/m68k-disk-test/*.log
             paratos/build/ptos/kernel-*/native/host/ptos/m68k-disk-test/kernel.json
             paratos/build/ptos/kernel-*/native/Testing/Temporary/LastTest.log

@@ -5,10 +5,12 @@ The kernel checkout is read only during this test. Logs, the FAT disk and EFI
 variables are kept in --output; no injected syscall implementation is used.
 """
 import argparse
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -44,6 +46,110 @@ def verify_image(path, arch):
     return True
 
 
+def check_drag(qmp_path, screenshot, deadline):
+    def remaining(limit):
+        seconds = limit - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError("AES drag exceeded its QEMU monitor deadline")
+        return seconds
+
+    def pause(seconds):
+        time.sleep(min(seconds, remaining(deadline)))
+
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.settimeout(remaining(deadline))
+        connection.connect(str(qmp_path))
+        pending = bytearray()
+        sequence = 0
+
+        def receive(limit):
+            while b"\n" not in pending:
+                connection.settimeout(remaining(limit))
+                data = connection.recv(4096)
+                if not data:
+                    raise RuntimeError("QEMU closed the monitor connection")
+                pending.extend(data)
+            end = pending.index(b"\n")
+            response = json.loads(pending[:end])
+            del pending[:end + 1]
+            return response
+
+        def command(name, limit=deadline, **arguments):
+            nonlocal sequence
+            sequence += 1
+            request = {"execute": name, "arguments": arguments, "id": sequence}
+            connection.settimeout(remaining(limit))
+            connection.sendall(json.dumps(request).encode() + b"\n")
+            while True:
+                remaining(limit)
+                response = receive(limit)
+                if response.get("id") != sequence:
+                    continue
+                if "error" in response:
+                    raise RuntimeError(f"QMP {name}: {response['error']}")
+                return response["return"]
+
+        def sample():
+            command("screendump", filename=str(screenshot))
+            magic, size, maximum, pixels = screenshot.read_bytes().split(b"\n", 3)
+            width, height = map(int, size.split())
+            probes = (60, 220, 240, 370, 480)
+            if magic != b"P6" or maximum != b"255" or width <= probes[-1] or height <= 76:
+                raise RuntimeError("Unexpected QEMU scanout format for AES drag")
+            return tuple(pixels[3 * (76 * width + x):3 * (76 * width + x + 1)] for x in probes)
+
+        def send(*events):
+            command("input-send-event", events=list(events))
+            pause(0.06)
+
+        def motion(x, y):
+            send(*({"type": "rel", "data": {"axis": axis, "value": delta}}
+                   for axis, delta in (("x", x), ("y", y)) if delta))
+
+        receive(deadline)  # QMP greeting.
+        command("qmp_capabilities")
+        while True:
+            original_backdrop, left_backdrop, *destination_backdrops, marker = sample()
+            if marker == b"\x00\xff\x00":
+                break
+            pause(0.05)
+        command("send-key", keys=[{"type": "qcode", "data": "spc"}])
+        foreground = b"\xff\x00\x00"
+        while sample()[0] != foreground:
+            pause(0.05)
+
+        # Clamp the relative pointer to the upper-left corner.
+        for _ in range(16):
+            motion(-120, -120)
+        motion(100, 40)
+        left = {"type": "btn", "data": {"button": "left", "down": True}}
+
+        def release():
+            left["data"]["down"] = False
+            command("input-send-event", time.monotonic() + 1, events=[left])
+
+        try:
+            send(left)
+            motion(100, 0)
+            motion(100, 0)
+            expected = [bytes((7 * fg + 3 * bg + 5) // 10 for fg, bg in zip(foreground, backdrop))
+                        for backdrop in destination_backdrops]
+            while True:
+                # The final frame clears x=220 and covers both sides of the
+                # destination work area. A frame at the first stop cannot pass.
+                old, left_pixel, *moved, _ = sample()
+                if old == original_backdrop and left_pixel == left_backdrop and moved == expected:
+                    break
+                pause(0.05)
+        except BaseException:
+            try:
+                release()
+            except Exception:
+                pass  # Preserve the original test failure.
+            raise
+        release()
+
+
 def run(args):
     kernel = args.kernel_dir.resolve()
     output = args.output.resolve()
@@ -65,6 +171,20 @@ def run(args):
     machine = "MACHINE_VIRT_ARM" if args.arch == "arm" else "MACHINE_PC_X86_64"
     if not enabled(machine) or (args.arch == "arm" and not enabled("CONF_WITH_USER_ASPACE")):
         raise ValueError("The prepared kernel does not match the selected architecture/address spaces")
+    preview = args.aes_image and enabled("CONF_WITH_AES_OPAQUE_MOVES")
+    if args.require_opaque_drag and not args.aes_image:
+        raise ValueError("--require-opaque-drag requires --aes-image")
+    if preview and args.arch == "arm":
+        missing = [driver for driver in ("CONF_WITH_VIRTIO_INPUT", "CONF_WITH_VIRTIO_GPU")
+                   if not enabled(driver)]
+        if missing:
+            reason = "The ARM AES drag check requires " + " and ".join(missing)
+            if args.require_opaque_drag:
+                raise ValueError(reason)
+            print("Skipping AES drag check. " + reason)
+            preview = False
+    if args.require_opaque_drag and not preview:
+        raise ValueError("This CI job requires the opaque AES drag check")
     shared = verify_image(args.paratos, args.arch)
     for name in ("cli", "semantics", "overlay", "fault", "interpreter", "filesystem", "fs_overlay", "vdi", "vdi_overlay"):
         if (args.fixtures / (name + ".tos")).read_bytes()[:2] != b"\x60\x1a":
@@ -84,7 +204,8 @@ def run(args):
                                                  indent=2) + "\n")
     log = output / "serial.log"
     log.write_text("")
-    with tempfile.TemporaryDirectory(prefix="staging-", dir=output) as temporary:
+    qmp_directory = tempfile.TemporaryDirectory(prefix="paratos-qmp-") if preview else nullcontext()
+    with tempfile.TemporaryDirectory(prefix="staging-", dir=output) as temporary, qmp_directory as qmp:
         stage = Path(temporary)
         (stage / "BIN").mkdir()
         if shared:
@@ -107,6 +228,8 @@ def run(args):
                 raise ValueError("The disk's RUNTESTS.TOS must be a 68k TOS PRG, not a native ELF")
         elif args.aes_image:
             shutil.copyfile(args.fixtures / "aes_image.tos", stage / "AES.TOS")
+            if preview:
+                (stage / "MOVE.CHK").touch()
             guest = stage / "GUEST"
             guest.mkdir()
             shutil.copyfile(args.fixtures / "aes_image.tos", guest / "AES.TOS")
@@ -142,6 +265,8 @@ def run(args):
                      "-device", "virtio-blk-device,drive=disk"]
             if shared:
                 qemu += ["-device", "virtio-gpu-device"]
+            if preview:
+                qemu += ["-device", "virtio-mouse-device", "-device", "virtio-keyboard-device"]
         else:
             boot = stage / "EFI/BOOT"
             boot.mkdir(parents=True)
@@ -179,17 +304,26 @@ def run(args):
             if preserved != original:
                 raise RuntimeError("The original 68k test runner was not preserved byte for byte")
         qemu += ["-nic", "none", "-display", "none", "-monitor", "none", "-serial", "file:" + str(log)]
+        if preview:
+            qmp_path = Path(qmp) / "socket"
+            qemu += ["-qmp", "unix:" + str(qmp_path) + ",server=on,wait=off"]
         with (output / "qemu.log").open("w") as stream:
             process = subprocess.Popen(qemu, stdout=stream, stderr=subprocess.STDOUT)
             try:
                 deadline = time.monotonic() + args.timeout
+                checked_drag = False
                 while time.monotonic() < deadline:
                     text = log.read_text(errors="replace")
                     if begin in text:
                         body = text.split(begin, 1)[1]
                         if failed in body or "process fault:" in body:
                             raise RuntimeError("native launch, guest semantics or containment failed")
+                        if preview and not checked_drag and "68k AES drag: BACKDROP" in body:
+                            check_drag(qmp_path, output / "drag.ppm", min(deadline, time.monotonic() + 10))
+                            checked_drag = True
                         if passed in body:
+                            if preview and (not checked_drag or "68k AES drag: PASS" not in body):
+                                raise RuntimeError("The AES drag fixture did not complete")
                             if args.arch == "x32" and text.count("EFI entry reached") != 1:
                                 raise RuntimeError("EFI reset/re-entry detected")
                             if args.test_disk and ("All tests passed." not in body or
@@ -221,6 +355,7 @@ def main():
     parser.add_argument("--arch", required=True, choices=("arm", "x32"))
     parser.add_argument("--pclone", action="store_true")
     parser.add_argument("--aes-image", action="store_true")
+    parser.add_argument("--require-opaque-drag", action="store_true")
     for name in ("kernel-dir", "paratos", "launcher", "native-child", "filesystem-native", "fixtures", "output"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--qemu", required=True)

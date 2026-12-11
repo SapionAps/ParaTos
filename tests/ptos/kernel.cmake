@@ -123,10 +123,17 @@ add_test(NAME ptos_kernel
 		--output ${CMAKE_CURRENT_BINARY_DIR}/kernel-test)
 set_tests_properties(ptos_kernel PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
 
+if(PTOS_REQUIRE_OPAQUE_DRAG AND NOT TARGET ptos_aes_image_launcher)
+	message(FATAL_ERROR "PTOS_REQUIRE_OPAQUE_DRAG requires PARATOS_GUEST_AES")
+endif()
 if(TARGET ptos_aes_image_launcher)
+	set(PTOS_DRAG_TEST_OPTIONS)
+	if(PTOS_REQUIRE_OPAQUE_DRAG)
+		list(APPEND PTOS_DRAG_TEST_OPTIONS --require-opaque-drag)
+	endif()
 	add_test(NAME ptos_kernel_aes_image
 		COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/ptos/run_kernel.py
-			--arch ${PTOS_TEST_ARCH} --kernel-dir ${PTOS_KERNEL_DIR} --aes-image
+			--arch ${PTOS_TEST_ARCH} --kernel-dir ${PTOS_KERNEL_DIR} --aes-image ${PTOS_DRAG_TEST_OPTIONS}
 			--paratos $<TARGET_FILE:paratos> --launcher $<TARGET_FILE:ptos_aes_image_launcher>
 			--native-child $<TARGET_FILE:ptos_native_child> --filesystem-native $<TARGET_FILE:ptos_fs_native>
 			--fixtures ${PTOS_FIXTURES_DIR} --qemu ${PTOS_TEST_QEMU} --ovmf ${PTOS_OVMF_DIR}
