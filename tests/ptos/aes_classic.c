@@ -564,13 +564,30 @@ static int check_window_edit_and_reset(void)
 	if (aes_call(OBJC_EDIT, 4, 2, 1) != 1) return 181;
 	tree[1].ob_type = G_BOX;
 	tree[1].ob_spec.index = 0x1170;
-	tree[1].ob_state = SELECTED;
+	tree[1].ob_state = NORMAL;
+	if (paint_drag_work(window,0x1170)) return 198;
 	addresses[0] = tree;
 	input[0] = 0;
 	input[1] = 1;
-	input[2] = input[3] = NORMAL;
+	input[2] = input[3] = OUTLINED;
 	aes_call(GRAF_WATCHBOX, 4, 1, 1);
-	if (tree[1].ob_state != NORMAL) return 198;
+	if (tree[1].ob_state != OUTLINED) return 198;
+	input[0] = BEG_UPDATE;
+	if (aes_call(WIND_UPDATE, 1, 1, 0) != 1) return 199;
+	input[0] = window;
+	input[1] = WF_FIRSTXYWH;
+	if (aes_call(WIND_GET, 2, 5, 0) != 1 || output[3] <= 0 || output[4] <= 0) return 199;
+	int16_t sample[] = {tree[0].ob_x + tree[1].ob_x - 3, tree[0].ob_y + tree[1].ob_y + 5};
+	int16_t color[2], pixel_control[15] = {105,1,0,0,0,0,callback_workstation};
+	VDIPB pixel = {(VDICONTROL *)pixel_control,NULL,sample,color,NULL};
+	if (gem(115,&pixel) || pixel_control[4] != 2) return 199;
+	if (color[1] != 1 && color[1] != 255) {
+		printf("Watchbox outline at %d,%d returned palette index %d, pen %d\n",
+		       sample[0], sample[1], color[0], color[1]);
+		return 200;
+	}
+	input[0] = END_UPDATE;
+	if (aes_call(WIND_UPDATE, 1, 1, 0) != 1) return 199;
 	int16_t control[5] = {WIND_NEW, 0, 0, 0, 0};
 	void *block[6] = {control, global, NULL, NULL, NULL, NULL};
 	if (gem(200, block) != 0) return 170;
