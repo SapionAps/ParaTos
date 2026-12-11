@@ -62,7 +62,6 @@ typedef struct classic_client {
 	uint32_t screen_buffer, screen_bytes;
 	uint64_t screen_allocation;
 	AESGLOBAL global;
-	int16_t workstation;
 	int waiting;
 	void *owner;
 	classic_resource *resources;
@@ -110,7 +109,7 @@ static classic_client *find_client(void)
 int16_t ptos_aes_classic_workstation(void)
 {
 	classic_client *client = find_client();
-	return client ? client->workstation : 0;
+	return client ? mt_graf_surface_handle(&client->global) : 0;
 }
 
 typedef struct {
@@ -1110,7 +1109,6 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	case GRAF_HANDLE:
 		output[0] = mt_graf_handle(output + 1, output + 2,
 		                           output + 3, output + 4, &client->global);
-		client->workstation = output[0];
 		goto publish;
 	}
 	uint32_t tree = m68k_read_memory_32(addrin);

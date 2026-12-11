@@ -44,7 +44,7 @@ int16_t ptos_task_aes_userdef(void *owner, uint32_t image, uint32_t code,
                              const void *parmblock, int16_t state);
 int ptos_task_aes_callback_return(void);
 int ptos_task_aes_in_callback(void);
-void ptos_task_aes_check_span(uint32_t address, unsigned width, int writing);
+void ptos_task_aes_check_span(uint32_t address, unsigned width);
 void ptos_task_aes_finish_callback(void);
 #endif
 int ptos_defer_trap(void (*dispatch)(void));

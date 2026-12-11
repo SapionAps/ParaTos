@@ -358,8 +358,10 @@ static int16_t callback_workstation;
 
 static WORD nested_userdef(PARMBLK *block)
 {
-	if (block->pb_obj == ROOT && block->pb_parm == 0x2468L)
+	if (block->pb_obj == ROOT && block->pb_parm == 0x2468L) {
+		block->pb_tree[ROOT].ob_state = CHECKED;
 		nested_seen++;
+	}
 	return block->pb_currstate;
 }
 
@@ -380,7 +382,7 @@ static WORD native_userdef(PARMBLK *block)
 	int16_t args[] = {ROOT,0,30,30,40,20}, result = 0;
 	void *trees[] = {&nested};
 	void *block_pb[] = {aes_control,global,args,&result,trees,NULL};
-	if (gem(200, block_pb) != 0 || !result) nested_seen = -1;
+	if (gem(200, block_pb) != 0 || !result || nested.ob_state != CHECKED) nested_seen = -1;
 	return block->pb_currstate;
 }
 
@@ -499,6 +501,23 @@ static int check_window_reset(void)
 	input[0] = window;
 	input[1] = WF_CURRXYWH;
 	return aes_call(WIND_GET, 2, 5, 0) == 0 ? 0 : 171;
+}
+
+static int check_linea_before_graf_handle(void)
+{
+	memset(input, 0, sizeof(input));
+	input[7] = input[8] = 100;
+	if (aes_call(FORM_DIAL, 9, 1, 0) != 1) return 172;
+	register long result __asm__("d0");
+	register uint16_t *table __asm__("a0");
+	__asm__ volatile (".word 0xa000" : "=d"(result), "=a"(table) : : "a1", "a2", "cc", "memory");
+	if (result <= 0 || !table) return 173;
+	uint16_t **arrays = (uint16_t **)(table + 2);
+	arrays[2][0] = arrays[2][1] = 30;
+	__asm__ volatile (".word 0xa002" : "=d"(result) : : "cc", "memory");
+	if (result < 0) return 174;
+	input[0] = 3;
+	return aes_call(FORM_DIAL, 9, 1, 0) == 1 ? 0 : 175;
 }
 
 static volatile int desktop_seen;
@@ -659,11 +678,13 @@ int main(void)
 	addresses[0] = (void *)1;
 	if (aes_call(APPL_FIND, 0, 1, 1) != client)
 		return 147;
+	int status = check_linea_before_graf_handle();
+	if (status) return status;
 	if (aes_call(GRAF_HANDLE, 0, 5, 0) <= 0 || output[1] <= 0 || output[2] <= 0)
 		return 112;
 	callback_workstation = output[0];
 	const int16_t character_height = output[2];
-	int status = check_native_object_ops();
+	status = check_native_object_ops();
 	if (!status)
 		status = check_native_resource();
 	if (!status)

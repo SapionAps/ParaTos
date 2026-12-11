@@ -219,25 +219,30 @@ int ptos_task_aes_callback_return(void)
 
 static uint32_t callback_stack_top(const task *t)
 {
-	return PTOS_AES_CALLBACK_STACK_START +
+	return PTOS_SUPER_STACK_END +
 	       (t->super_slot * PTOS_AES_CALLBACK_NESTING + t->callback_depth) *
-	       PTOS_AES_CALLBACK_STACK_BYTES;
+	       PTOS_AES_CALLBACK_SLOT_BYTES;
 }
 
-void ptos_task_aes_check_span(uint32_t address, unsigned width, int writing)
+void ptos_task_aes_check_span(uint32_t address, unsigned width)
 {
 	if (address >= PTOS_ALLOC_START ||
 	    (address < PTOS_SUPER_STACK_END && width <= PTOS_SUPER_STACK_END - address))
 		return;
 	if (active && active->callback_depth) {
 		const uint32_t top = callback_stack_top(active);
-		const unsigned slots = writing ? 1 : active->callback_depth;
-		const uint32_t bottom = top - slots * PTOS_AES_CALLBACK_STACK_BYTES;
-		/* Reads may refer to a still-live enclosing callback's data.
-		 * Writes and individual accesses are always bounded to one slot. */
-		if (address >= bottom && address < top &&
-		    width <= PTOS_AES_CALLBACK_STACK_BYTES - ((address - bottom) % PTOS_AES_CALLBACK_STACK_BYTES))
-			return;
+		const uint32_t sp = m68k_get_reg(NULL, M68K_REG_SP);
+		const uint32_t first = top - active->callback_depth * PTOS_AES_CALLBACK_SLOT_BYTES;
+		/* A callback can use data on any of its task's live callback stacks.
+		 * Its stack pointer may only use the current stack inside the arena. */
+		if (sp >= PTOS_SUPER_STACK_END && sp < PTOS_ALLOC_START &&
+		    (sp < top - PTOS_AES_CALLBACK_STACK_BYTES || sp > top))
+			ptos_fault(sp, "guest AES callback stack pointer out of bounds");
+		if (address >= first && address < top) {
+			const uint32_t offset = (address - first) % PTOS_AES_CALLBACK_SLOT_BYTES;
+			if (offset >= PTOS_AES_CALLBACK_GUARD_BYTES && width <= PTOS_AES_CALLBACK_SLOT_BYTES - offset)
+				return;
+		}
 	}
 	ptos_fault(address, "guest access outside its AES callback stack");
 }
@@ -257,7 +262,7 @@ void ptos_task_aes_finish_callback(void)
 static int16_t run_aes_userdef(task *owner, uint32_t code, const void *parmblock, volatile int16_t state)
 {
 	enum { CALL_FRAME = 40, PARMBLK_BYTES = 30, TRAP_OFFSET = 38 };
-	_Static_assert((1u + SUPER_SLOTS * PTOS_AES_CALLBACK_NESTING) * PTOS_AES_CALLBACK_STACK_BYTES ==
+	_Static_assert(SUPER_SLOTS * PTOS_AES_CALLBACK_NESTING * PTOS_AES_CALLBACK_SLOT_BYTES ==
 	               PTOS_AES_CALLBACK_ARENA_BYTES, "AES callback stacks must match task slots");
 	if (owner->callback_failed || owner->callback_depth == PTOS_AES_CALLBACK_NESTING) return state;
 	void *cpu = malloc(m68k_context_size());
@@ -274,11 +279,11 @@ static int16_t run_aes_userdef(task *owner, uint32_t code, const void *parmblock
 	owner->callback_returned = 0;
 	int16_t result = state;
 	if (!setjmp(fault)) {
+		m68k_set_reg(M68K_REG_SP, frame);
 		m68k_write_memory_32(frame, owner->callback_return_pc);
 		m68k_write_memory_32(frame + 4, frame + 8);
 		memcpy((void *)(uintptr_t)(frame + 8), parmblock, PARMBLK_BYTES);
 		m68k_write_memory_16(owner->callback_return_pc, 0x4e42); /* TRAP #2 */
-		m68k_set_reg(M68K_REG_SP, frame);
 		m68k_set_reg(M68K_REG_PC, code);
 		while (!owner->callback_returned && !ptos_finished) {
 			in_slice = 1;
@@ -289,7 +294,10 @@ static int16_t run_aes_userdef(task *owner, uint32_t code, const void *parmblock
 				pending_trap = NULL;
 				dispatch();
 			}
-			if (!owner->callback_returned && !ptos_finished) ptos_signal_deliver();
+			if (!owner->callback_returned && !ptos_finished) {
+				ptos_signal_deliver();
+				if (!ptos_finished && have_peer()) ptos_task_yield();
+			}
 		}
 		if (owner->callback_returned)
 			result = (int16_t)m68k_get_reg(NULL, M68K_REG_D0);
