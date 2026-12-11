@@ -959,7 +959,7 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	}
 	case APPL_FIND: {
 		const uint32_t name = m68k_read_memory_32(addrin);
-		const char *value = !name || (name >> 16) >= 0xfffe
+		const char *value = !(name >> 16) || (name >> 16) >= 0xfffe
 		                   ? (const char *)(uintptr_t)name : guest_text(name, 256);
 		output[0] = !value && name ? -1 : mt_appl_find(value, &client->global);
 		goto publish;

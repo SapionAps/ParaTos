@@ -495,6 +495,9 @@ int main(void)
 	if (client <= 0 || global[0] != 0x0400 || global[2] != client ||
 	    aes_call(APPL_INIT, 0, 1, 0) != client)
 		return 111;
+	addresses[0] = (void *)1;
+	if (aes_call(APPL_FIND, 0, 1, 1) != client)
+		return 147;
 	if (aes_call(GRAF_HANDLE, 0, 5, 0) <= 0 || output[1] <= 0 || output[2] <= 0)
 		return 112;
 	callback_workstation = output[0];
