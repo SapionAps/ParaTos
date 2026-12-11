@@ -90,13 +90,13 @@ def check_drag(qmp_path, screenshot, deadline):
                 return response["return"]
 
         def sample():
-            command("screendump", filename=str(screenshot), format="ppm")
+            command("screendump", filename=str(screenshot))
             magic, size, maximum, pixels = screenshot.read_bytes().split(b"\n", 3)
             width, height = map(int, size.split())
-            if magic != b"P6" or maximum != b"255" or width <= 320 or height <= 76:
+            probes = (60, 220, 240, 370)
+            if magic != b"P6" or maximum != b"255" or width <= probes[-1] or height <= 76:
                 raise RuntimeError("Unexpected QEMU scanout format for AES drag")
-            # x=320 only enters the preview after the second motion.
-            return tuple(pixels[3 * (76 * width + x):3 * (76 * width + x + 1)] for x in (60, 320))
+            return tuple(pixels[3 * (76 * width + x):3 * (76 * width + x + 1)] for x in probes)
 
         def send(*events):
             command("input-send-event", events=list(events))
@@ -109,7 +109,7 @@ def check_drag(qmp_path, screenshot, deadline):
         receive(deadline)  # QMP greeting.
         command("qmp_capabilities")
         while True:
-            foreground, backdrop = sample()
+            foreground, left_backdrop, *destination_backdrops = sample()
             if foreground == b"\xff\x00\x00":
                 break
             pause(0.05)
@@ -128,10 +128,13 @@ def check_drag(qmp_path, screenshot, deadline):
             send(left)
             motion(100, 0)
             motion(100, 0)
-            expected = bytes((7 * fg + 3 * bg + 5) // 10 for fg, bg in zip(foreground, backdrop))
+            expected = [bytes((7 * fg + 3 * bg + 5) // 10 for fg, bg in zip(foreground, backdrop))
+                        for backdrop in destination_backdrops]
             while True:
-                old, moved = sample()
-                if old != foreground and moved == expected:
+                # The final frame clears x=220 and covers both sides of the
+                # destination work area. A frame at the first stop cannot pass.
+                old, left_pixel, *moved = sample()
+                if old != foreground and left_pixel == left_backdrop and moved == expected:
                     break
                 pause(0.05)
         except BaseException:

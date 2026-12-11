@@ -87,7 +87,7 @@ jobs:
           - arch: arm
             packages: qemu-system-arm
             # pTOS #1154 supplies the preview ABI. Keep the compatibility jobs above.
-            kernel_ref: 06e7241cedcfe30663ef54367b8b58a428b693ca
+            kernel_ref: 1d19a8299aa178bd0e356604f0f41612ea5c08d1
             opaque_drag: true
     # Keep the kernel toolchain packages on a fixed Ubuntu release.
     runs-on: ubuntu-24.04
