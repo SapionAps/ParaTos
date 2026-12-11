@@ -171,7 +171,7 @@ def run(args):
     machine = "MACHINE_VIRT_ARM" if args.arch == "arm" else "MACHINE_PC_X86_64"
     if not enabled(machine) or (args.arch == "arm" and not enabled("CONF_WITH_USER_ASPACE")):
         raise ValueError("The prepared kernel does not match the selected architecture/address spaces")
-    preview = args.aes_image and enabled("CONF_WITH_AES_OPAQUE_MOVES")
+    preview = args.aes_image and not args.image_free_aes and enabled("CONF_WITH_AES_OPAQUE_MOVES")
     if args.require_opaque_drag and not args.aes_image:
         raise ValueError("--require-opaque-drag requires --aes-image")
     if preview and args.arch == "arm":
@@ -331,8 +331,10 @@ def run(args):
                             if args.test_disk and ("All tests passed." not in body or
                                                   not re.search(r"Summary: [1-9][0-9]* passed, 0 failed", body)):
                                 raise RuntimeError("The 68k runner did not report a successful test summary")
-                            if args.aes_image and "68k AES image: PASS" not in body:
-                                raise RuntimeError("The fixed AES image fixture did not report success")
+                            aes_marker = ("68k image-free native AES: PASS" if args.image_free_aes
+                                          else "68k AES image: PASS")
+                            if args.aes_image and aes_marker not in body:
+                                raise RuntimeError("The AES fixture did not report success")
                             if args.aes_image and args.aes_library and "68k native AES object operations: PASS" not in body:
                                 raise RuntimeError("The native classic OBJECT fixture did not report success")
                             if args.pclone and any(marker not in body for marker in
@@ -359,6 +361,7 @@ def main():
     parser.add_argument("--arch", required=True, choices=("arm", "x32"))
     parser.add_argument("--pclone", action="store_true")
     parser.add_argument("--aes-image", action="store_true")
+    parser.add_argument("--image-free-aes", action="store_true")
     parser.add_argument("--aes-library", type=Path)
     parser.add_argument("--require-opaque-drag", action="store_true")
     for name in ("kernel-dir", "paratos", "launcher", "native-child", "filesystem-native", "fixtures", "output"):

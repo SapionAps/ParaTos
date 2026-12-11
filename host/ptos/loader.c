@@ -12,7 +12,10 @@ typedef struct block {
 	struct block *next;
 	uint32_t start, size, owner, prefix;
 	int image;
-#ifdef PARATOS_GUEST_AES
+#ifdef PARATOS_NATIVE_AES
+	uint64_t allocation_id;
+#endif
+#if defined(PARATOS_GUEST_AES) || defined(PARATOS_NATIVE_AES)
 	char *command;
 	uint32_t environment_bytes, accessory;
 #endif
@@ -21,9 +24,23 @@ typedef struct block {
 static block *blocks;
 uint32_t ptos_process;
 
+#ifdef PARATOS_NATIVE_AES
+static uint64_t next_allocation;
+
+uint64_t ptos_allocation_id(uint32_t address, uint32_t length)
+{
+	for (const block *b = blocks; b; b = b->next)
+		if (b->owner == ptos_process && address >= b->start &&
+		    address - b->start < b->size && length <= b->size - (address - b->start))
+			return b->allocation_id;
+	return 0;
+}
+#endif
+
+
 static void release_block(block *b)
 {
-#ifdef PARATOS_GUEST_AES
+#if defined(PARATOS_GUEST_AES) || defined(PARATOS_NATIVE_AES)
 	free(b->command);
 #endif
 	free(b);
@@ -40,6 +57,9 @@ int ptos_stack_allocation_contains(uint32_t sp)
 	return 0;
 }
 
+#endif
+
+#if defined(PARATOS_GUEST_AES) || defined(PARATOS_NATIVE_AES)
 const char *ptos_aes_launch_command(uint32_t image, uint32_t *environment_bytes, uint32_t *accessory)
 {
 	for (const block *b = blocks; b; b = b->next) {
@@ -104,6 +124,9 @@ int32_t ptos_alloc(int32_t size)
 	if (!b) return PTOS_ENSMEM;
 	b->start = found; b->size = need; b->owner = ptos_process;
 	b->image = 0;
+#ifdef PARATOS_NATIVE_AES
+	b->allocation_id = ++next_allocation;
+#endif
 	b->next = *at; *at = b;
 	memset(ptos_guest_buffer(found, need), 0, need);
 	return found;
@@ -232,7 +255,7 @@ int32_t ptos_basepage(const char *tail, const char *environment)
 		b->size = size;
 		b->prefix = prefix;
 		b->image = 1;
-#ifdef PARATOS_GUEST_AES
+#if defined(PARATOS_GUEST_AES) || defined(PARATOS_NATIVE_AES)
 		b->environment_bytes = env_size;
 #endif
 		break;
@@ -300,7 +323,7 @@ int32_t ptos_load(const char *path, const char *tail, const char *environment)
 			base, handle, read_exact);
 		if (result < 0) goto done;
 	}
-#ifdef PARATOS_GUEST_AES
+#if defined(PARATOS_GUEST_AES) || defined(PARATOS_NATIVE_AES)
 	for (block *b = blocks; b; b = b->next) {
 		if (b->start != (uint32_t)bp) continue;
 		char absolute[PTOS_PATH_MAX];

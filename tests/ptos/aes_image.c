@@ -45,6 +45,8 @@ static int aes_call(int16_t op, int16_t inputs, int16_t outputs, int16_t addr_in
 	return status < 0 ? status : output[0];
 }
 
+#ifndef PTOS_TEST_IMAGE_FREE
+
 /* Reserve space for the complete classic control array. */
 static short vcontrol[15], vout[45], voutpoints[12];
 static short vin[11] = {1,1,1,1,1,1,1,1,1,1,2};
@@ -419,6 +421,8 @@ static int check_stream_and_storage(short application)
 	return Fclose(fd) || count != 4 || memcmp(buffer,"AES1",4) ? 50 : 0;
 }
 
+#endif
+
 #ifdef PTOS_TEST_NATIVE_AES_TREE
 static int check_native_object_ops(void)
 {
@@ -470,6 +474,91 @@ static int check_native_object_ops(void)
 }
 #endif
 
+#ifdef PTOS_TEST_IMAGE_FREE
+static int check_native_resource(void)
+{
+	struct {
+		uint16_t header[18];
+		OBJECT object;
+		uint32_t tree;
+	} rsc = {
+		{ [1] = 36, [9] = 60, [10] = 1, [11] = 1, [17] = 64 },
+		{ -1, -1, -1, G_BOX, LASTOB, 0, { 0 }, 3, 5, 6, 8 },
+		36,
+	};
+	long fd = Fcreate("NATIVE.RSC", 0);
+	if (fd < 0 || Fwrite(fd, sizeof(rsc), &rsc) != sizeof(rsc) || Fclose(fd))
+		return 121;
+	addresses[0] = "NATIVE.RSC";
+	if (aes_call(RSRC_LOAD, 0, 1, 1) != 1)
+		return 122;
+	input[0] = R_TREE;
+	input[1] = 0;
+	if (aes_call(RSRC_GADDR, 2, 1, 0) != 1 || !result_address ||
+	    ((OBJECT *)result_address)->ob_flags != LASTOB)
+		return 123;
+	OBJECT *root = result_address;
+	input[0] = R_OBSPEC;
+	addresses[0] = NULL;
+	if (aes_call(RSRC_SADDR, 2, 1, 1) != 1)
+		return 124;
+	addresses[0] = root;
+	input[0] = 0; /* FMD_START */
+	input[1] = input[2] = input[5] = input[6] = 0;
+	input[3] = input[7] = 320;
+	input[4] = input[8] = 200;
+	if (aes_call(FORM_DIAL, 9, 1, 0) != 1)
+		return 128;
+	input[0] = input[1] = input[2] = input[3] = 0;
+	input[4] = 320;
+	input[5] = 200;
+	int drawn = aes_call(OBJC_DRAW, 6, 1, 1);
+	input[0] = 3; /* FMD_FINISH */
+	input[5] = 0;
+	if (aes_call(FORM_DIAL, 9, 1, 0) != 1 || drawn != 1)
+		return 129;
+	if (aes_call(RSRC_FREE, 0, 1, 0) != 1 || aes_call(RSRC_FREE, 0, 1, 0) != 0)
+		return 125;
+	addresses[0] = &rsc;
+	if (aes_call(115, 0, 1, 1) != 1)
+		return 126;
+	input[0] = R_TREE;
+	if (aes_call(RSRC_GADDR, 2, 1, 0) != 1 || result_address != &rsc.object)
+		return 127;
+	return 0;
+}
+
+int main(void)
+{
+	int client = aes_call(APPL_INIT, 0, 1, 0);
+	if (client <= 0 || global[0] != 0x0400 || global[2] != client ||
+	    aes_call(APPL_INIT, 0, 1, 0) != client)
+		return 111;
+	if (aes_call(GRAF_HANDLE, 0, 5, 0) <= 0 || output[1] <= 0 || output[2] <= 0)
+		return 112;
+	int status = check_native_object_ops();
+	if (!status)
+		status = check_native_resource();
+	if (status) {
+		printf("68k image-free AES failed: %d\n", status);
+		return status;
+	}
+	memset(input, 0, sizeof(input));
+	input[0] = MU_TIMER;
+	input[14] = 5;
+	addresses[0] = NULL;
+	int events = aes_call(EVNT_MULTI, 16, 7, 1);
+	if (events <= 0 || !(events & MU_TIMER))
+		return 114;
+	input[0] = 5;
+	if (aes_call(EVNT_TIMER, 2, 1, 0) != 1)
+		return 115;
+	if (aes_call(APPL_EXIT, 0, 1, 0) != 1 || global[2] != -1)
+		return 113;
+	puts("68k image-free native AES: PASS");
+	return 0;
+}
+#else
 int main(void)
 {
 	int staged = getenv("AES_IMAGE_STAGED") != NULL;
@@ -552,3 +641,5 @@ int main(void)
 	puts("68k AES image: PASS");
 	return 0;
 }
+
+#endif

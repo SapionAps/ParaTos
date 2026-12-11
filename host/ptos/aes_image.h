@@ -19,9 +19,12 @@ int ptos_aes_host_pc(void);
 void ptos_aes_host_trap(void);
 void ptos_aes_drop(uint32_t image);
 void ptos_aes_select(uint32_t image);
-const char *ptos_aes_launch_command(uint32_t image, uint32_t *environment_bytes, uint32_t *accessory);
-void ptos_aes_set_launch_role(uint32_t image, uint32_t accessory);
 #define PTOS_GUEST_HEAP_END AES_IMAGE_BASE
 #else
 #define PTOS_GUEST_HEAP_END PTOS_RAM_END
+#endif
+
+#if defined(PARATOS_GUEST_AES) || defined(PARATOS_NATIVE_AES)
+const char *ptos_aes_launch_command(uint32_t image, uint32_t *environment_bytes, uint32_t *accessory);
+void ptos_aes_set_launch_role(uint32_t image, uint32_t accessory);
 #endif

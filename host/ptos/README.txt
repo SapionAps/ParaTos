@@ -112,6 +112,12 @@ in GEMSYS/LIB/ARM or GEMSYS/LIB/X32. This enables native tree operations,
 form_center and rsrc_obfix for classic OBJECTs. The guest AES image handles
 the remaining calls.
 
+PARATOS_NATIVE_AES=ON with PARATOS_GUEST_AES=OFF builds the experimental
+image-free runtime. It uses the same PTOS_AES_LIBRARY and LIBAES.SO staging
+and creates one native AES context per guest image. The real-kernel AES
+fixture exercises classic lifecycle, resource relocation and lookup, boxes
+and text rendering, object operations and native events in this mode.
+
 Guest Mxalloc() accepts the MiNT global selector and ignores reserved bit
 3. The allocation belongs to the guest arena and is accessible to tasks
 sharing that arena. Preferred TT-RAM requests fall back to ordinary guest

@@ -3,6 +3,7 @@
 #include "guest.h"
 #include "vdi.h"
 #include "memory.h"
+#include "aes_classic.h"
 #ifdef PARATOS_GUEST_AES
 #include "aes_host.h"
 #endif
@@ -90,6 +91,11 @@ static int32_t invoke(paratos_vdi_pb *block)
 		}
 		return result;
 	}
+#ifdef PARATOS_NATIVE_AES
+	if (c->handle > 0 && c->handle == ptos_aes_classic_workstation() &&
+	    c->code != 2 && c->code != VDI_CLOSE)
+		return ptos_native_vdi(block);
+#endif
 	return PTOS_EIHNDL;
 }
 

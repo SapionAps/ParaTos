@@ -184,6 +184,15 @@ static void end_io(task *t)
 	t->io_buffer = NULL;
 }
 
+#ifdef PARATOS_NATIVE_AES
+void ptos_task_aes_wait(void (*operation)(void *), void *argument)
+{
+	task *t = begin_io(NULL);
+	operation(argument);
+	end_io(t);
+}
+#endif
+
 int32_t ptos_task_io(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, void *buffer)
 {
 	return ptos_task_io4(fn, a, b, c, 0, buffer);

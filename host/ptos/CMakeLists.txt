@@ -15,6 +15,7 @@ set(PTOS_KERNEL_DIR "" CACHE PATH "Built pTOS checkout for the graphics ABI and 
 set(PTOS_VDI_LIBRARY "" CACHE FILEPATH "Optional pTOS libvdi.so")
 set(PTOS_SHARED_LIBC "" CACHE FILEPATH "pTOS libc.so matching libvdi.so")
 set(PTOS_AES_LIBRARY "" CACHE FILEPATH "Optional native libaes.so for classic OBJECT tree operations")
+option(PARATOS_NATIVE_AES "Use the experimental image-free native AES runtime" OFF)
 option(PARATOS_GUEST_AES "Embed the fixed-address m68000 libaes image" OFF)
 function(ptos_executable target image_base)
 	target_compile_features(${target} PRIVATE c_std_11)
@@ -104,14 +105,21 @@ if(PARATOS_GUEST_AES)
 	target_compile_definitions(mushashi PRIVATE PARATOS_GUEST_AES=1)
 endif()
 
+if(PARATOS_NATIVE_AES AND (PARATOS_GUEST_AES OR NOT PTOS_AES_LIBRARY))
+	message(FATAL_ERROR "PARATOS_NATIVE_AES requires PTOS_AES_LIBRARY and PARATOS_GUEST_AES=OFF")
+endif()
 if(PTOS_AES_LIBRARY)
-	if(NOT PARATOS_GUEST_AES OR NOT EXISTS "${PTOS_AES_LIBRARY}" OR
+	if((NOT PARATOS_GUEST_AES AND NOT PARATOS_NATIVE_AES) OR
+	   NOT PTOS_VDI_LIBRARY OR NOT EXISTS "${PTOS_AES_LIBRARY}" OR
 	   NOT EXISTS "${PTOS_KERNEL_DIR}/include/libaes_classic.h")
-		message(FATAL_ERROR "Native classic OBJECT operations require the guest AES fallback and a matching pTOS libaes.so")
+		message(FATAL_ERROR "Native classic AES requires matching pTOS libaes.so and libvdi.so")
 	endif()
 	target_sources(paratos PRIVATE aes_classic.c)
 	target_link_libraries(paratos PRIVATE "${PTOS_AES_LIBRARY}")
 	target_compile_definitions(paratos PRIVATE PARATOS_NATIVE_AES_TREE=1)
+	if(PARATOS_NATIVE_AES)
+		target_compile_definitions(paratos PRIVATE PARATOS_NATIVE_AES=1)
+	endif()
 endif()
 
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm")

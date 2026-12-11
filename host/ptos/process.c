@@ -4,6 +4,7 @@
 #include "m68k.h"
 #include "host.h"
 #include "aes_image.h"
+#include "aes_classic.h"
 #include "memory.h"
 #include "guest.h"
 #include "filesystem.h"
@@ -103,6 +104,8 @@ void ptos_drop_process(uint32_t bp)
 {
 #ifdef PARATOS_GUEST_AES
 	ptos_aes_drop(bp);
+#elif defined(PARATOS_NATIVE_AES)
+	ptos_aes_classic_drop(bp);
 #endif
 	ptos_vdi_drop(bp);
 	ptos_files_drop(bp);
@@ -202,6 +205,8 @@ void ptos_terminate(uint16_t status)
 	{
 #ifdef PARATOS_GUEST_AES
 		ptos_aes_drop(ptos_process);
+#elif defined(PARATOS_NATIVE_AES)
+		ptos_aes_classic_drop(ptos_process);
 #endif
 		ptos_vdi_drop(ptos_process);
 		ptos_filesystem_drop(ptos_process);

@@ -9,6 +9,8 @@
 #include "libvdi_driver.h"
 #include "libvdi_surface.h"
 
+#include "aes_classic.h"
+
 #ifdef PARATOS_GUEST_AES
 #include "aes_host.h"
 #endif
@@ -20,6 +22,11 @@ static int32_t open_guest(VDIPB *pb, CDIS_LAYOUT *layout)
 #ifdef PARATOS_GUEST_AES
 	int32_t result = ptos_aes_vdi_open_guest(pb);
 	if (result != PTOS_ENOSYS) return result;
+#endif
+#ifdef PARATOS_NATIVE_AES
+	int16_t workstation = ptos_aes_classic_workstation();
+	if (workstation > 0 && pb->control[6] == workstation)
+		return vdi_call(pb);
 #endif
 	const char *descriptor = getenv("PTOS_VDI_SURFACE");
 	if (!descriptor || !*descriptor) return PTOS_ENOSYS;

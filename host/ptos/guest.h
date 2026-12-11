@@ -13,6 +13,9 @@ int32_t ptos_alloc(int32_t size);
 int32_t ptos_free(uint32_t address);
 int32_t ptos_shrink(uint32_t address, int32_t size);
 void ptos_take_image(uint32_t basepage);
+#ifdef PARATOS_NATIVE_AES
+uint64_t ptos_allocation_id(uint32_t address, uint32_t length);
+#endif
 int ptos_image_valid(uint32_t basepage);
 #ifdef PARATOS_GUEST_AES
 int ptos_stack_allocation_contains(uint32_t sp);

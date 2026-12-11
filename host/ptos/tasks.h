@@ -37,6 +37,9 @@ int32_t ptos_task_directories(uint32_t bp, ptos_directories *dirs);
 void ptos_use_super_state(ptos_super_state *state, uint32_t stack);
 int ptos_in_overlay(void);
 
+#ifdef PARATOS_NATIVE_AES
+void ptos_task_aes_wait(void (*operation)(void *), void *argument);
+#endif
 int ptos_defer_trap(void (*dispatch)(void));
 int32_t ptos_task_go(uint32_t bp, int take_ownership, int asynchronous);
 int ptos_task_active_image(uint32_t bp);
