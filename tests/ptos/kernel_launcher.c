@@ -71,9 +71,11 @@ static int check_high_inheritance(void)
 	if (fd < 0) return 0;
 	if (Fwrite(fd, 1, "H") == 1 && Fseek(0, fd, 0) == 0 &&
 	    trap_1_wll(GEMDOS_FFORCE32, high, fd) == 0) {
+		/* Exercise the native descriptor even with legacy libc bindings. */
 		ok = Pexecve(0, "C:\\CLI.TOS", cli_args, env) == 37 &&
-			Fread(high, 1, &byte) == 1 && byte == 'H';
-		Fclose(high);
+			trap_1_wlll(GEMDOS_FREAD32, high, 1, (long)&byte) == 1 &&
+			byte == 'H';
+		ok = trap_1_wl(GEMDOS_FCLOSE32, high) == 0 && ok;
 	}
 	Fclose(fd);
 	Fdelete("HIGHFD.TMP");
