@@ -22,8 +22,22 @@ typedef struct ptos_directories {
 	char cwd[32][129];
 } ptos_directories;
 
+#ifdef PARATOS_NATIVE_AES
+typedef struct ptos_stack_range {
+	uint32_t bottom, top;
+} ptos_stack_range;
+#endif
+
 typedef struct ptos_super_state {
-	struct { uint32_t pc, sr, sp; } frames[16];
+	struct {
+		uint32_t pc, sr, sp;
+#ifdef PARATOS_NATIVE_AES
+		ptos_stack_range callback_stack;
+#endif
+	} frames[16];
+#ifdef PARATOS_NATIVE_AES
+	ptos_stack_range callback_stack;
+#endif
 	unsigned int depth, floor;
 } ptos_super_state;
 
@@ -37,6 +51,21 @@ int32_t ptos_task_directories(uint32_t bp, ptos_directories *dirs);
 void ptos_use_super_state(ptos_super_state *state, uint32_t stack);
 int ptos_in_overlay(void);
 
+#ifdef PARATOS_NATIVE_AES
+void ptos_task_aes_wait(void (*operation)(void *), void *argument);
+void *ptos_task_aes_owner(void);
+int16_t ptos_task_aes_userdef(void *owner, uint32_t image, uint32_t code,
+                             const void *parmblock, int16_t state, int16_t *interrupted);
+int ptos_task_aes_callback_return(void);
+int ptos_task_aes_in_callback(void);
+void ptos_task_aes_check_span(uint32_t address, unsigned width);
+extern uint32_t ptos_aes_callback_stack_top;
+void ptos_task_aes_check_sp(void);
+void ptos_task_aes_super_stack(uint32_t sp);
+uint32_t ptos_task_aes_stack_bytes(const void *owner, uint32_t address);
+int ptos_task_aes_finish_callback(void);
+_Noreturn void ptos_task_aes_terminate(uint16_t status);
+#endif
 int ptos_defer_trap(void (*dispatch)(void));
 int32_t ptos_task_go(uint32_t bp, int take_ownership, int asynchronous);
 int ptos_task_active_image(uint32_t bp);
@@ -48,7 +77,4 @@ int32_t ptos_task_io(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, void *buff
 int32_t ptos_task_socket_io(uint16_t fn, intptr_t a, intptr_t b, intptr_t c,
 	intptr_t d, intptr_t e, intptr_t f, void *buffer);
 int32_t ptos_task_io4(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d, void *buffer);
-#ifdef PARATOS_GUEST_AES
-int32_t ptos_task_cuis(unsigned op, const uint64_t args[6]);
-#endif
 int32_t ptos_task_bios_io(uint16_t fn, uint16_t device, uint16_t value);

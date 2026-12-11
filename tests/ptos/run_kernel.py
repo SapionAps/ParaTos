@@ -46,11 +46,11 @@ def verify_image(path, arch):
     return True
 
 
-def check_drag(qmp_path, screenshot, deadline):
+def check_drag_and_slide(qmp_path, screenshot, log, deadline):
     def remaining(limit):
         seconds = limit - time.monotonic()
         if seconds <= 0:
-            raise TimeoutError("AES drag exceeded its QEMU monitor deadline")
+            raise TimeoutError("AES pointer tracking exceeded its QEMU monitor deadline")
         return seconds
 
     def pause(seconds):
@@ -149,6 +149,17 @@ def check_drag(qmp_path, screenshot, deadline):
             raise
         release()
 
+        while "68k AES slidebox: READY" not in log.read_text(errors="replace"):
+            pause(0.05)
+        left["data"]["down"] = True
+        try:
+            send(left)
+            while "68k AES slidebox: PRESSED" not in log.read_text(errors="replace"):
+                pause(0.05)
+            motion(40, 0)
+        finally:
+            release()
+
 
 def run(args):
     kernel = args.kernel_dir.resolve()
@@ -174,9 +185,9 @@ def run(args):
     machine = "MACHINE_VIRT_ARM" if args.arch == "arm" else "MACHINE_PC_X86_64"
     if not enabled(machine) or (args.arch == "arm" and not enabled("CONF_WITH_USER_ASPACE", default=True)):
         raise ValueError("The prepared kernel does not match the selected architecture/address spaces")
-    preview = args.aes_image and enabled("CONF_WITH_AES_OPAQUE_MOVES")
-    if args.require_opaque_drag and not args.aes_image:
-        raise ValueError("--require-opaque-drag requires --aes-image")
+    preview = args.classic_aes and enabled("CONF_WITH_AES_OPAQUE_MOVES")
+    if args.require_opaque_drag and not args.classic_aes:
+        raise ValueError("--require-opaque-drag requires --classic-aes")
     if preview and args.arch == "arm":
         missing = [driver for driver in ("CONF_WITH_VIRTIO_INPUT", "CONF_WITH_VIRTIO_GPU")
                    if not enabled(driver)]
@@ -216,6 +227,8 @@ def run(args):
             (stage / runtime).mkdir(parents=True)
             for name in ("LD.SO", "LIBC.SO", "LIBCMPT.SO", "LIBVDI.SO", "LIBFT2.SO"):
                 shutil.copyfile(kernel / "obj/ldso/runtime" / runtime / name, stage / runtime / name)
+            if args.aes_library:
+                shutil.copyfile(args.aes_library, stage / runtime / "LIBAES.SO")
         shutil.copyfile(args.paratos, stage / "BIN/para.tos")
         shutil.copyfile(args.launcher, stage / "EMUCON.TOS")
         # Root-relative interpreter paths resolve on the boot drive. Exercise
@@ -229,13 +242,13 @@ def run(args):
                                                 "::RUNTESTS.TOS"])
             if original[:2] != b"\x60\x1a":
                 raise ValueError("The disk's RUNTESTS.TOS must be a 68k TOS PRG, not a native ELF")
-        elif args.aes_image:
-            shutil.copyfile(args.fixtures / "aes_image.tos", stage / "AES.TOS")
+        elif args.classic_aes:
+            shutil.copyfile(args.fixtures / "aes_classic.tos", stage / "AES.TOS")
             if preview:
                 (stage / "MOVE.CHK").touch()
             guest = stage / "GUEST"
             guest.mkdir()
-            shutil.copyfile(args.fixtures / "aes_image.tos", guest / "AES.TOS")
+            shutil.copyfile(args.fixtures / "aes_classic.tos", guest / "AES.TOS")
             (guest / "AES.FND").write_bytes(b"resource directory marker")
         elif args.pclone:
             prg = args.fixtures / "pclone_guest.tos"
@@ -314,26 +327,31 @@ def run(args):
             process = subprocess.Popen(qemu, stdout=stream, stderr=subprocess.STDOUT)
             try:
                 deadline = time.monotonic() + args.timeout
-                checked_drag = False
+                checked_pointer = False
                 while time.monotonic() < deadline:
                     text = log.read_text(errors="replace")
                     if begin in text:
                         body = text.split(begin, 1)[1]
                         if failed in body or "process fault:" in body:
                             raise RuntimeError("native launch, guest semantics or containment failed")
-                        if preview and not checked_drag and "68k AES drag: BACKDROP" in body:
-                            check_drag(qmp_path, output / "drag.ppm", min(deadline, time.monotonic() + 10))
-                            checked_drag = True
+                        if preview and not checked_pointer and "68k AES drag: BACKDROP" in body:
+                            check_drag_and_slide(qmp_path, output / "drag.ppm", log,
+                                                 min(deadline, time.monotonic() + 10))
+                            checked_pointer = True
                         if passed in body:
-                            if preview and (not checked_drag or "68k AES drag: PASS" not in body):
-                                raise RuntimeError("The AES drag fixture did not complete")
+                            if preview and (not checked_pointer or any(marker not in body for marker in
+                                            ("68k AES drag: PASS", "68k AES slidebox: PASS"))):
+                                raise RuntimeError("The AES pointer tracking fixtures did not complete")
                             if args.arch == "x32" and text.count("EFI entry reached") != 1:
                                 raise RuntimeError("EFI reset/re-entry detected")
                             if args.test_disk and ("All tests passed." not in body or
                                                   not re.search(r"Summary: [1-9][0-9]* passed, 0 failed", body)):
                                 raise RuntimeError("The 68k runner did not report a successful test summary")
-                            if args.aes_image and "68k AES image: PASS" not in body:
-                                raise RuntimeError("The fixed AES image fixture did not report success")
+                            aes_marker = "68k native AES: PASS"
+                            if args.classic_aes and aes_marker not in body:
+                                raise RuntimeError("The AES fixture did not report success")
+                            if args.classic_aes and args.aes_library and "68k native AES object operations: PASS" not in body:
+                                raise RuntimeError("The native classic OBJECT fixture did not report success")
                             if args.pclone and any(marker not in body for marker in
                                                    ("Pclone guest modes: PASS", "Pclone shutdown: PASS")):
                                 raise RuntimeError("The 68k Pclone guest or its shutdown child did not report success")
@@ -357,7 +375,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arch", required=True, choices=("arm", "x32"))
     parser.add_argument("--pclone", action="store_true")
-    parser.add_argument("--aes-image", action="store_true")
+    parser.add_argument("--classic-aes", action="store_true")
+    parser.add_argument("--aes-library", type=Path)
     parser.add_argument("--require-opaque-drag", action="store_true")
     for name in ("kernel-dir", "paratos", "launcher", "native-child", "filesystem-native", "fixtures", "output"):
         parser.add_argument("--" + name, required=True, type=Path)

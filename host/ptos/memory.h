@@ -19,6 +19,9 @@ int32_t ptos_memory_init(void);
 void ptos_memory_destroy(void);
 void ptos_memory_reset_low(void);
 uint32_t ptos_guest_bytes(uint32_t address);
+#ifdef PARATOS_NATIVE_AES
+uint32_t ptos_guest_bytes_for(const void *owner, uint32_t address);
+#endif
 void *ptos_guest_buffer(uint32_t address, uint32_t length);
 int ptos_guest_range(uint32_t address, uint32_t length);
 const char *ptos_guest_string(uint32_t address, uint32_t limit);

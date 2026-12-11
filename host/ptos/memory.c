@@ -1,8 +1,8 @@
 #include <string.h>
 #include "host.h"
 #include "memory.h"
+#include "tasks.h"
 #include "m68k.h"
-#include "aes_image.h"
 
 #define IKBD_ACIA_STATUS UINT32_C(0xfffffc00)
 #define IKBD_ACIA_DATA UINT32_C(0xfffffc02)
@@ -23,7 +23,7 @@ void ptos_memory_reset_low(void)
 	/* Guest memory limits and CPU identity must not describe the host. */
 	m68k_write_memory_32(0x42e, PTOS_RAM_END); /* Physical RAM ceiling. */
 	m68k_write_memory_32(0x432, PTOS_ALLOC_START);
-	m68k_write_memory_32(0x436, PTOS_GUEST_HEAP_END); /* TPA ceiling below the image. */
+	m68k_write_memory_32(0x436, PTOS_RAM_END); /* TPA ceiling below the image. */
 	m68k_write_memory_32(0x5a0, 0x1000);
 	m68k_write_memory_32(0x1000, 0x5f435055); /* _CPU = 68020 */
 	m68k_write_memory_32(0x1004, 20);
@@ -44,7 +44,7 @@ int32_t ptos_memory_init(void)
 		int32_t result = ptos_call(GEMDOS_OP_SSYSTEM, SSYSTEM_OP_INQUIRE, mode, 0, 0);
 		if (result < 0) return result;
 	}
-	uint32_t size = PTOS_GUEST_HEAP_END - PTOS_RAM_START;
+	uint32_t size = PTOS_RAM_END - PTOS_RAM_START;
 	int32_t result = ptos_map(PTOS_RAM_START, size);
 	if (result < 0)
 		return result;
@@ -53,13 +53,6 @@ int32_t ptos_memory_init(void)
 		ptos_unmap((uint32_t)result, size);
 		return PTOS_EIMBA;
 	}
-#ifdef PARATOS_GUEST_AES
-	result = ptos_aes_image_load();
-	if (result < 0) {
-		ptos_unmap(PTOS_RAM_START,size);
-		return result;
-	}
-#endif
 	mapped = 1;
 	ptos_memory_reset_low();
 	return 0;
@@ -68,22 +61,26 @@ int32_t ptos_memory_init(void)
 void ptos_memory_destroy(void)
 {
 	if (mapped)
-		ptos_unmap(PTOS_RAM_START, PTOS_GUEST_HEAP_END - PTOS_RAM_START);
-#ifdef PARATOS_GUEST_AES
-	ptos_aes_image_unload();
-#endif
+		ptos_unmap(PTOS_RAM_START, PTOS_RAM_END - PTOS_RAM_START);
 	mapped = 0;
 }
 
 uint32_t ptos_guest_bytes(uint32_t address)
 {
-	if (address >= PTOS_RAM_START && address < PTOS_GUEST_HEAP_END)
-		return PTOS_GUEST_HEAP_END - address;
-#ifdef PARATOS_GUEST_AES
-	return ptos_aes_stack_bytes(address);
-#else
-	return 0;
+#ifdef PARATOS_NATIVE_AES
+	return ptos_guest_bytes_for(ptos_task_aes_owner(), address);
+}
+
+uint32_t ptos_guest_bytes_for(const void *owner, uint32_t address)
+{
+	if (address >= PTOS_RAM_START && address < PTOS_SUPER_STACK_END)
+		return PTOS_SUPER_STACK_END - address;
+	if (address >= PTOS_SUPER_STACK_END && address < PTOS_ALLOC_START)
+		return ptos_task_aes_stack_bytes(owner, address);
 #endif
+	if (address >= PTOS_RAM_START && address < PTOS_RAM_END)
+		return PTOS_RAM_END - address;
+	return 0;
 }
 
 int ptos_guest_range(uint32_t address, uint32_t length)
@@ -170,6 +167,11 @@ int32_t ptos_low_write(uint32_t address, unsigned int width, uint32_t value)
 
 static uint32_t read_value(uint32_t address, unsigned int width)
 {
+#ifdef PARATOS_NATIVE_AES
+	if (ptos_aes_callback_stack_top) ptos_task_aes_check_sp();
+	if (address < PTOS_ALLOC_START && address >= PTOS_SUPER_STACK_END - 7)
+		ptos_task_aes_check_span(address, width);
+#endif
 	/* GEMBench drains the receive register and polls for transmitter ready.
 	 * Present an idle IKBD. Normal input remains on the host's AES/BIOS path. */
 	if (width == 1 && (address == IKBD_ACIA_STATUS || address == IKBD_ACIA_DATA) &&
@@ -195,11 +197,6 @@ static uint32_t read_value(uint32_t address, unsigned int width)
 				ptos_fault(a, "unsupported low-memory read");
 		}
 		else
-#ifdef PARATOS_GUEST_AES
-		if (ptos_aes_image_access(a,1,0))
-			byte = *(const uint8_t *)(uintptr_t)a;
-		else
-#endif
 			byte = *(uint8_t *)ptos_guest_buffer(a, 1);
 		result = (result << 8) | byte;
 	}
@@ -208,9 +205,10 @@ static uint32_t read_value(uint32_t address, unsigned int width)
 
 static void write_value(uint32_t address, unsigned int width, uint32_t value)
 {
-#ifdef PARATOS_GUEST_AES
-	/* Catch instructions that update A7 and write before the next hook. */
-	ptos_aes_stack_check();
+#ifdef PARATOS_NATIVE_AES
+	if (ptos_aes_callback_stack_top) ptos_task_aes_check_sp();
+	if (address < PTOS_ALLOC_START && address >= PTOS_SUPER_STACK_END - 7)
+		ptos_task_aes_check_span(address, width);
 #endif
 	if (width == 1 && address == IKBD_ACIA_DATA &&
 		(m68k_get_reg(NULL, M68K_REG_SR) & 0x2000))
@@ -233,11 +231,6 @@ static void write_value(uint32_t address, unsigned int width, uint32_t value)
 		return;
 	}
 	uint8_t *p;
-#ifdef PARATOS_GUEST_AES
-	if (ptos_aes_image_access(address,width,1))
-		p = (uint8_t *)(uintptr_t)address;
-	else
-#endif
 	p = ptos_guest_buffer(address, width);
 	for (unsigned int i = 0; i < width; i++)
 		p[i] = value >> ((width - i - 1) * 8);

@@ -3,9 +3,7 @@
 #include "guest.h"
 #include "vdi.h"
 #include "memory.h"
-#ifdef PARATOS_GUEST_AES
-#include "aes_host.h"
-#endif
+#include "aes_classic.h"
 
 typedef struct workstation {
 	struct workstation *next;
@@ -14,14 +12,19 @@ typedef struct workstation {
 } workstation;
 static workstation *workstations;
 
+#ifdef PARATOS_NATIVE_AES
+int ptos_vdi_owns(int16_t handle)
+{
+	for (const workstation *p = workstations; p; p = p->next)
+		if (p->owner == ptos_process && p->handle == handle) return 1;
+	return 0;
+}
+#endif
+
 static int guest_range(uint32_t address, uint32_t bytes, int writing)
 {
-#ifdef PARATOS_GUEST_AES
-	return ptos_aes_span(address, bytes, writing) != NULL;
-#else
 	(void)writing;
 	return ptos_guest_range(address, bytes);
-#endif
 }
 
 static int32_t close_workstation(int16_t handle, int16_t code)
@@ -32,28 +35,6 @@ static int32_t close_workstation(int16_t handle, int16_t code)
 	return result == PTOS_EIHNDL ? 0 : result; /* Already closed natively. */
 }
 
-#ifdef PARATOS_GUEST_AES
-int ptos_vdi_owns(int16_t handle, int16_t close_code)
-{
-	for (workstation *p = workstations; p; p = p->next)
-		if (p->owner == ptos_process && p->handle == handle)
-			return !close_code || p->close_code == close_code;
-	return 0;
-}
-
-int32_t ptos_vdi_adopt(int16_t handle, int16_t close_code)
-{
-	if (handle <= 0) return PTOS_ENSMEM;
-	workstation *p = malloc(sizeof(*p));
-	if (!p) {
-		close_workstation(handle, close_code);
-		return PTOS_ENSMEM;
-	}
-	*p = (workstation){workstations, ptos_process, handle, close_code};
-	workstations = p;
-	return handle;
-}
-#endif
 
 static int32_t invoke(paratos_vdi_pb *block)
 {
@@ -90,6 +71,11 @@ static int32_t invoke(paratos_vdi_pb *block)
 		}
 		return result;
 	}
+#ifdef PARATOS_NATIVE_AES
+	if (c->handle > 0 && c->handle == ptos_aes_classic_workstation() &&
+	    c->code != 2 && c->code != VDI_CLOSE)
+		return ptos_native_vdi(block);
+#endif
 	return PTOS_EIHNDL;
 }
 

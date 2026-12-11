@@ -8,9 +8,6 @@
 #include "memory.h"
 #include "vdi.h"
 
-#ifdef PARATOS_GUEST_AES
-#include "aes_host.h"
-#endif
 
 /* Classic Line-A layouts are 68k big-endian and contain guest pointers. */
 enum {
@@ -32,12 +29,8 @@ static linea *instances;
 
 static int guest_range(uint32_t address, uint32_t bytes, int writing)
 {
-#ifdef PARATOS_GUEST_AES
-	return ptos_aes_span(address, bytes, writing) != NULL;
-#else
 	(void)writing;
 	return ptos_guest_range(address, bytes);
-#endif
 }
 
 static linea *find_instance(void)

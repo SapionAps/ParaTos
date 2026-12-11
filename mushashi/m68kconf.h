@@ -134,11 +134,7 @@
 /* If ON, CPU will call the instruction hook callback before every
  * instruction.
  */
-#ifdef PARATOS_GUEST_AES
-#define M68K_INSTRUCTION_HOOK       OPT_ON
-#else
 #define M68K_INSTRUCTION_HOOK       OPT_OFF
-#endif
 #define M68K_INSTRUCTION_CALLBACK() your_instruction_hook_function()
 
 

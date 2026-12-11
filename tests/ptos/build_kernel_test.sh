@@ -116,10 +116,10 @@ make -C "$pt_libc" BUILDDIR="$build/pt-libc" CROSSPREFIX="$kernel_prefix" \
     ARCH_CFLAGS="$native_flags" -j4 dirs libs startups
 cmake -S "$top" -B "$build/native" \
     -DCMAKE_C_COMPILER="${prefix}gcc" -DCMAKE_ASM_COMPILER="${prefix}gcc" \
-    -DPTOS_M68K_CC="$guest_cc" -DPARATOS_M68K_CC="$guest_cc" \
+    -DPTOS_M68K_CC="$guest_cc" \
     -DCMAKE_TOOLCHAIN_FILE="$top/cmake/$toolchain" -DCMAKE_BUILD_TYPE=Release \
     -DPTOS_LIBCMINI_ROOT="$pt_libc" -DPTOS_LIBCMINI_ARCHIVE="$build/pt-libc/libc.a" \
-    -DPTOS_KERNEL_DIR="$kernel" -DPARATOS_GUEST_AES=ON -DPTOS_REQUIRE_OPAQUE_DRAG="${PTOS_REQUIRE_OPAQUE_DRAG:-OFF}" \
+    -DPTOS_KERNEL_DIR="$kernel" -DPTOS_AES_LIBRARY="$kernel/obj/libaes/libaes.so" -DPTOS_REQUIRE_OPAQUE_DRAG="${PTOS_REQUIRE_OPAQUE_DRAG:-OFF}" \
     -DPTOS_ELF_CRT0="$build/pt-libc/objs/elfcrt0.o" \
     -DPTOS_GUEST_LIBCMINI_DIR="$build/guest-pt-libc" \
     -DPTOS_M68K_TEST_DISK="$build/m68k-test-hd.img" \
@@ -129,7 +129,7 @@ cmake -S "$top" -B "$build/native" \
     -DPTOS_QEMU_DATA_DIR="${QEMU_DATA_DIR:-}"
 cmake --build "$build/native" -j4
 if [ "${PTOS_REQUIRE_OPAQUE_DRAG:-OFF}" = ON ]; then
-    ctest --test-dir "$build/native" --output-on-failure --no-tests=error -R '^ptos_kernel_aes_image$'
+    ctest --test-dir "$build/native" --output-on-failure --no-tests=error -R '^ptos_kernel_aes_classic$'
 else
     ctest --test-dir "$build/native" --output-on-failure
 fi

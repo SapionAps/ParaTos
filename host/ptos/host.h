@@ -24,7 +24,19 @@ int32_t ptos_is_prg(const char *path);
 /* C callbacks may pass supervisor-stack buffers to native syscalls. Keep
  * that stack in identity-mapped RAM, reserved below the guest heap. */
 #define PTOS_SUPER_STACK_BYTES 0x00010000u
-#define PTOS_ALLOC_START (PTOS_RAM_START + PTOS_SUPER_STACK_BYTES)
+#define PTOS_SUPER_STACK_END (PTOS_RAM_START + PTOS_SUPER_STACK_BYTES)
+#ifdef PARATOS_NATIVE_AES
+/* Classic callbacks use a separate guest stack, preserving live data below
+ * the caller's A7. The task slot tracks the native supervisor stack slot. */
+#define PTOS_AES_CALLBACK_STACK_BYTES 8192u
+#define PTOS_AES_CALLBACK_GUARD_BYTES PTOS_PAGE_BYTES
+#define PTOS_AES_CALLBACK_SLOT_BYTES (PTOS_AES_CALLBACK_GUARD_BYTES + PTOS_AES_CALLBACK_STACK_BYTES)
+#define PTOS_AES_CALLBACK_NESTING 4u
+#define PTOS_AES_CALLBACK_ARENA_BYTES (16u * PTOS_AES_CALLBACK_NESTING * PTOS_AES_CALLBACK_SLOT_BYTES)
+#else
+#define PTOS_AES_CALLBACK_ARENA_BYTES 0u
+#endif
+#define PTOS_ALLOC_START (PTOS_SUPER_STACK_END + PTOS_AES_CALLBACK_ARENA_BYTES)
 
 #define PTOS_ENOSYS (-32)
 #define PTOS_EINVAL (-25)

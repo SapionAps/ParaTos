@@ -1,7 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "host.h"
-#include "aes_image.h"
+#include "aes_classic.h"
 #include "memory.h"
 #include "guest.h"
 #include "tasks.h"
@@ -12,7 +12,10 @@ typedef struct block {
 	struct block *next;
 	uint32_t start, size, owner, prefix;
 	int image;
-#ifdef PARATOS_GUEST_AES
+#ifdef PARATOS_NATIVE_AES
+	uint64_t allocation_id;
+#endif
+#ifdef PARATOS_NATIVE_AES
 	char *command;
 	uint32_t environment_bytes, accessory;
 #endif
@@ -21,25 +24,39 @@ typedef struct block {
 static block *blocks;
 uint32_t ptos_process;
 
+#ifdef PARATOS_NATIVE_AES
+static uint64_t next_allocation;
+
+uint64_t ptos_allocation_id(uint32_t address, uint32_t length)
+{
+	for (const block *b = blocks; b; b = b->next)
+		if (address >= b->start &&
+		    address - b->start < b->size && length <= b->size - (address - b->start))
+			return b->allocation_id;
+	return 0;
+}
+
+uint32_t ptos_stack_allocation_base(uint32_t sp)
+{
+	for (const block *b = blocks; b; b = b->next)
+		if ((b->owner == ptos_process || (b->image && b->start == ptos_process)) &&
+		    sp > b->start && sp - b->start <= b->size)
+			return b->start;
+	return 0;
+}
+#endif
+
+
 static void release_block(block *b)
 {
-#ifdef PARATOS_GUEST_AES
+#ifdef PARATOS_NATIVE_AES
 	free(b->command);
 #endif
 	free(b);
 }
 
-#ifdef PARATOS_GUEST_AES
-int ptos_stack_allocation_contains(uint32_t sp)
-{
-	/* A stack pointer can equal the top of its allocation. */
-	for (const block *b = blocks; b; b = b->next)
-		if ((b->owner == ptos_process || (b->image && b->start == ptos_process)) &&
-			sp > b->start && sp <= b->start + b->size)
-			return 1;
-	return 0;
-}
 
+#ifdef PARATOS_NATIVE_AES
 const char *ptos_aes_launch_command(uint32_t image, uint32_t *environment_bytes, uint32_t *accessory)
 {
 	for (const block *b = blocks; b; b = b->next) {
@@ -86,7 +103,7 @@ static uint32_t gap(uint32_t start, uint32_t end, uint32_t need, uint32_t *large
 
 int32_t ptos_alloc(int32_t size)
 {
-	if (size != -1 && (size <= 0 || (uint32_t)size > PTOS_GUEST_HEAP_END - PTOS_ALLOC_START))
+	if (size != -1 && (size <= 0 || (uint32_t)size > PTOS_RAM_END - PTOS_ALLOC_START))
 		return PTOS_ENSMEM;
 	uint32_t need = size == -1 ? 0 : ((uint32_t)size + 3) & ~3u;
 	uint32_t start = PTOS_ALLOC_START, largest = 0, found = 0;
@@ -97,13 +114,16 @@ int32_t ptos_alloc(int32_t size)
 		start = (*at)->start + (*at)->size;
 		at = &(*at)->next;
 	}
-	if (!found) found = gap(start, PTOS_GUEST_HEAP_END, need, &largest);
+	if (!found) found = gap(start, PTOS_RAM_END, need, &largest);
 	if (size == -1) return largest;
 	if (!found) return PTOS_ENSMEM;
 	block *b = calloc(1,sizeof(*b));
 	if (!b) return PTOS_ENSMEM;
 	b->start = found; b->size = need; b->owner = ptos_process;
 	b->image = 0;
+#ifdef PARATOS_NATIVE_AES
+	b->allocation_id = ++next_allocation;
+#endif
 	b->next = *at; *at = b;
 	memset(ptos_guest_buffer(found, need), 0, need);
 	return found;
@@ -140,7 +160,7 @@ int32_t ptos_shrink(uint32_t address, int32_t size)
 {
 	if (size == 0) return ptos_free(address);
 	if (ptos_task_active_environment(address)) return PTOS_EIMBA;
-	if (size < 0 || (uint32_t)size > PTOS_GUEST_HEAP_END) return PTOS_EINVAL;
+	if (size < 0 || (uint32_t)size > PTOS_RAM_END) return PTOS_EINVAL;
 	uint32_t need = ((uint32_t)size + 3) & ~3u;
 	for (block *b = blocks; b; b = b->next)
 	{
@@ -178,7 +198,7 @@ int ptos_image_startable(uint32_t bp, int take_ownership)
 	uint32_t high = m68k_read_memory_32(bp + BP_HIGH);
 	uint32_t entry = m68k_read_memory_32(bp + BP_TEXT);
 	if (high < bp + BP_SIZE + 8 || entry < PTOS_RAM_START ||
-		entry > PTOS_GUEST_HEAP_END - 2 || (entry & 1)) return 0;
+		entry > PTOS_RAM_END - 2 || (entry & 1)) return 0;
 	uint32_t env = m68k_read_memory_32(bp + BP_ENV);
 	int owned = 0, owns_env = !take_ownership;
 	for (block *b = blocks; b; b = b->next)
@@ -232,7 +252,7 @@ int32_t ptos_basepage(const char *tail, const char *environment)
 		b->size = size;
 		b->prefix = prefix;
 		b->image = 1;
-#ifdef PARATOS_GUEST_AES
+#ifdef PARATOS_NATIVE_AES
 		b->environment_bytes = env_size;
 #endif
 		break;
@@ -281,7 +301,7 @@ int32_t ptos_load(const char *path, const char *tail, const char *environment)
 	result = PTOS_EPLFMT;
 	if (prg_decode(hdr, &image) < 0) goto done;
 	uint32_t text = image.text, data = image.data, bss = image.bss;
-	if (text + data + bss > PTOS_GUEST_HEAP_END) goto done;
+	if (text + data + bss > PTOS_RAM_END) goto done;
 	bp = ptos_basepage(tail, environment);
 	if (bp < 0) { result = bp; bp = 0; goto done; }
 	uint32_t base = bp + BP_SIZE, high = m68k_read_memory_32(bp + BP_HIGH);
@@ -300,7 +320,7 @@ int32_t ptos_load(const char *path, const char *tail, const char *environment)
 			base, handle, read_exact);
 		if (result < 0) goto done;
 	}
-#ifdef PARATOS_GUEST_AES
+#ifdef PARATOS_NATIVE_AES
 	for (block *b = blocks; b; b = b->next) {
 		if (b->start != (uint32_t)bp) continue;
 		char absolute[PTOS_PATH_MAX];

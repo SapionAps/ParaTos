@@ -1,7 +1,7 @@
-#include "aes_image.h"
+#include "aes_classic.h"
 #include <stdlib.h>
 #include <string.h>
-#ifdef PARATOS_TRACE
+#if defined(PARATOS_TRACE) || defined(PARATOS_TRACE_AES)
 #include <stdio.h>
 #endif
 #include "m68k.h"
@@ -92,11 +92,18 @@ static int blocking_io(uint16_t fn)
 
 void dispatch_gemdos_trap(void)
 {
-#ifdef PARATOS_GUEST_AES
-	ptos_aes_instruction_end();
-#endif
 	uint32_t sp = m68k_get_reg(NULL, M68K_REG_SP);
 	uint16_t fn = word(sp, 0);
+#ifdef PARATOS_NATIVE_AES
+	if (ptos_task_aes_in_callback()) {
+		if (fn == GEMDOS_OP_PTERM || fn == GEMDOS_OP_PTERM0)
+			ptos_task_aes_terminate(fn == GEMDOS_OP_PTERM ? word(sp, 2) : 0);
+		if (fn == GEMDOS_OP_PEXEC) {
+			m68k_set_reg(M68K_REG_D0, PTOS_ENOSYS);
+			return;
+		}
+	}
+#endif
 	/* These handlers can join or suspend the native thread. Finish the
 	 * Musashi timeslice first so peers cannot overwrite its scratch state. */
 	if (((fn >= GEMDOS_OP_FSOCKET && fn <= GEMDOS_OP_FSHUTDOWN) || blocking_io(fn) || fn == GEMDOS_OP_PEXEC || fn == GEMDOS_OP_SYIELD || fn == GEMDOS_OP_PWAIT ||
@@ -339,7 +346,7 @@ void dispatch_gemdos_trap(void)
 	case GEMDOS_OP_SYSCONF: {
 		int16_t query = word(sp, 2);
 		/* Report guest RAM, not the host machine's physical page counts. */
-		if (query == SYSCONF_QUERY_PHYS_PAGES) r = (PTOS_GUEST_HEAP_END - PTOS_RAM_START) / PTOS_PAGE_BYTES;
+		if (query == SYSCONF_QUERY_PHYS_PAGES) r = (PTOS_RAM_END - PTOS_RAM_START) / PTOS_PAGE_BYTES;
 		else if (query == SYSCONF_QUERY_AVPHYS_PAGES) r = PTOS_ENOSYS;
 		else r = ptos_call(fn, query, 0, 0, 0);
 		break;
@@ -355,9 +362,6 @@ void dispatch_gemdos_trap(void)
 
 void dispatch_xbios_trap(void)
 {
-#ifdef PARATOS_GUEST_AES
-	ptos_aes_instruction_end();
-#endif
 	if (ptos_super_return()) return;
 	uint32_t sp = m68k_get_reg(NULL, M68K_REG_SP);
 	uint16_t fn = word(sp, 0);
@@ -377,9 +381,6 @@ void dispatch_xbios_trap(void)
 
 void dispatch_bios_trap(void)
 {
-#ifdef PARATOS_GUEST_AES
-	ptos_aes_instruction_end();
-#endif
 	uint32_t sp = m68k_get_reg(NULL, M68K_REG_SP);
 	uint16_t fn = word(sp, 0), device = word(sp, 2);
 	int32_t r = PTOS_ENOSYS;
@@ -408,19 +409,30 @@ void dispatch_bios_trap(void)
 }
 void dispatch_gem_trap(void)
 {
-#ifdef PARATOS_GUEST_AES
-	ptos_aes_instruction_end();
+#ifdef PARATOS_NATIVE_AES
+	if (ptos_task_aes_callback_return()) return;
 #endif
 	int32_t result = PTOS_ENOSYS;
 	uint32_t selector = m68k_get_reg(NULL, M68K_REG_D0);
-#ifdef PARATOS_GUEST_AES
-	if (ptos_aes_return()) return;
-	if ((uint16_t)selector == AES_TRAP && ptos_aes_redirect()) return;
-	if (selector == AES_HOST_TRAP && ptos_aes_host_pc()) {
+#ifdef PARATOS_TRACE_AES
+	if ((uint16_t)selector == AES_TRAP) {
+		uint32_t pb = m68k_get_reg(NULL, M68K_REG_D1);
+		if (!(pb & 1) && ptos_guest_range(pb, 4)) {
+			uint32_t control = m68k_read_memory_32(pb);
+			if (!(control & 1) && ptos_guest_range(control, 2))
+				fprintf(stderr, "AES opcode %u\n", m68k_read_memory_16(control));
+		}
+	}
+#endif
+#ifdef PARATOS_NATIVE_AES
+	if ((uint16_t)selector == AES_TRAP) {
 		if (ptos_defer_trap(dispatch_gem_trap)) return;
-		ptos_aes_host_trap();
-		ptos_signal_trap_complete();
-		return;
+		if (ptos_aes_classic_dispatch(m68k_get_reg(NULL, M68K_REG_D1), &result)) {
+			if (ptos_task_aes_finish_callback()) return;
+			m68k_set_reg(M68K_REG_D0, (uint32_t)result);
+			ptos_signal_trap_complete();
+			return;
+		}
 	}
 #endif
 	if ((uint16_t)selector == VDI_TRAP)
@@ -431,9 +443,6 @@ void dispatch_gem_trap(void)
 void dispatch_line_a(void)
 {
 #ifdef PARATOS_PTOS_VDI
-#ifdef PARATOS_GUEST_AES
-	ptos_aes_instruction_end();
-#endif
 	if (ptos_defer_trap(dispatch_line_a)) return;
 	ptos_linea(m68k_get_reg(NULL, M68K_REG_IR));
 	ptos_signal_trap_complete();
