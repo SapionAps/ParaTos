@@ -519,7 +519,7 @@ static int32_t guest_gemdos(unsigned op, const uint64_t a[6])
 	case GEMDOS_OP_DGETPATH:
 		buffer = ptos_aes_span(a[0],128,1);
 		return buffer ? ptos_call(op,(uintptr_t)buffer,(int16_t)a[1],0,0) : PTOS_EIMBA;
-	case GEMDOS_OP_MALLOC: return ptos_alloc((int32_t)a[0]);
+	case GEMDOS_OP_MALLOC: return ptos_aes_alloc((int32_t)a[0]);
 	case GEMDOS_OP_MFREE: return a[0] <= UINT32_MAX ? ptos_free(a[0]) : PTOS_EIMBA;
 	case GEMDOS_OP_FOPEN:
 	case GEMDOS_OP_FCREATE:

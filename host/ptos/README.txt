@@ -130,7 +130,8 @@ With the image enabled, membot stays at 0x00020000 and memtop is
 0x00e00000. The image is placed at memtop, with a separate read-only
 TEXT/RODATA mapping and writable space for DATA/BSS and the stack pool. Its
 mappings are non-executable on the native CPU. AES stacks are outside the
-guest heap. The emulator checks their bounds, keeps them in place while
+guest heap. The top 64 KiB below memtop is reserved for allocations from
+the embedded AES image when the ordinary guest heap is exhausted. The emulator checks their bounds, keeps them in place while
 switching tasks and releases them on return or image teardown. It saves
 writable image data by guest basepage on task switches and frees transient
 VDI and CUIS resources when a guest leaves. Nested staged launches running as
