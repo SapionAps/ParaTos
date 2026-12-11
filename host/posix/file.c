@@ -21,6 +21,7 @@
 #include "common.h"
 #include "path.h"
 #include "host.h"
+#include "signals.h"
 #include "tasks.h"
 #include "gemdos.h"
 #include "guest_memory.h"
@@ -836,12 +837,17 @@ int32_t Fopen ( emuptr32_t filename, int16_t mode )
 		flags |= O_NONBLOCK;
 	}
 
-	/* FIFO opens may wait for another guest to open the opposite end. */
-	PosixPause();
-	int opened = open(path, flags, 0777);
-	int open_error = errno;
-	PosixResume();
-	errno = open_error;
+	/* FIFO opens may wait for another guest to open the opposite end.
+	 * A host-only child notification can interrupt that wait. */
+	int opened, open_error;
+	do
+	{
+		PosixPause();
+		opened = open(path, flags, 0777);
+		open_error = errno;
+		PosixResume();
+		errno = open_error;
+	} while (opened < 0 && open_error == EINTR && !PosixSignalPending());
 	retval = PosixAdoptFd(opened);
 	if (retval < 1)
 		retval = MapErrno();
