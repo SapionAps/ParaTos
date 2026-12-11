@@ -43,6 +43,7 @@ static uint16_t last_function;
 static int capture_pseudo_handles;
 static intptr_t arguments[4];
 static char first_path[1024], second_path[1024];
+static int32_t wide_search_fd;
 
 typedef struct {
 	ptos_search_record base;
@@ -89,7 +90,7 @@ int32_t ptos_search_read(ptos_search_record *record, ptos_native_dta *value,
 		return error;
 	}
 	if (first) {
-		record->fd = 80 + open_cursors;
+		record->fd = wide_search_fd ? wide_search_fd : (int32_t)(80 + open_cursors);
 		record->active = 1;
 		open_cursors++;
 	}
@@ -155,6 +156,18 @@ int filesystem_test_native(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intp
 	case GEMDOS_OP_FDATIME:
 		if (!capture_pseudo_handles) return 0;
 		break;
+	case GEMDOS_OP_FPOLL_TIME64: {
+		struct { int32_t fd; uint16_t events, revents; } entries[2];
+		if (!wide_search_fd) return 0;
+		assert(a && b == 2 && !c && !d);
+		memcpy(entries, (const void *)a, sizeof(entries));
+		assert(entries[0].fd == 6 && entries[1].fd == -1);
+		entries[0].revents = entries[0].events;
+		memcpy((void *)a, entries, sizeof(entries));
+		last_function = fn;
+		*result = 1;
+		return 1;
+	}
 	default: return 0;
 	}
 	last_function = fn;
@@ -315,6 +328,21 @@ void test_filesystem(void)
 	ptos_filesystem_drop(bp);
 	assert(open_cursors == 0);
 	assert(invoke(sp, GEMDOS_OP_FSNEXT) == -49);
+	/* The cursor and a regular guest descriptor have the same low WORD. */
+	wide_search_fd = 65542;
+	m68k_write_memory_32(sp + 2, name); m68k_write_memory_16(sp + 6, 0);
+	assert(invoke(sp, GEMDOS_OP_FSFIRST) == 0);
+	assert(ptos_filesystem_private_fd(wide_search_fd) && !ptos_filesystem_private_fd(6));
+	uint32_t poll = sp + 64;
+	m68k_write_memory_32(poll, 6); m68k_write_memory_16(poll + 4, 1);
+	m68k_write_memory_32(poll + 8, wide_search_fd); m68k_write_memory_16(poll + 12, 1);
+	m68k_write_memory_32(sp + 2, poll); m68k_write_memory_32(sp + 6, 2);
+	m68k_write_memory_32(sp + 10, 0); m68k_write_memory_32(sp + 14, 0);
+	assert(invoke(sp, GEMDOS_OP_FPOLL_TIME64) == 2);
+	assert(m68k_read_memory_16(poll + 6) == 1 && m68k_read_memory_16(poll + 14) == 0x20);
+	ptos_filesystem_drop(bp);
+	assert(!ptos_filesystem_private_fd(wide_search_fd) && !open_cursors);
+	wide_search_fd = 0;
 
 	/* A guest-endian index and independently marshalled metadata. */
 	int32_t dir = ptos_directory_open("C:\\SEARCH", 0);

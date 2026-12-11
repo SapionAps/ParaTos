@@ -31,7 +31,7 @@ typedef struct ptos_search_record {
 	uint32_t owner, address;
 	uint64_t cookie;
 	int active;
-	int16_t fd;  /* native backing while the search is active */
+	int32_t fd;  /* native backing while the search is active */
 } ptos_search_record;
 
 ptos_search_record *ptos_search_new(void);
