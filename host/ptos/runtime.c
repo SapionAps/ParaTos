@@ -289,7 +289,7 @@ static int16_t run_aes_userdef(task *owner, uint32_t code, const void *parmblock
 				pending_trap = NULL;
 				dispatch();
 			}
-			if (!owner->callback_returned && ptos_signal_pending()) break;
+			if (!owner->callback_returned && !ptos_finished) ptos_signal_deliver();
 		}
 		if (owner->callback_returned)
 			result = (int16_t)m68k_get_reg(NULL, M68K_REG_D0);

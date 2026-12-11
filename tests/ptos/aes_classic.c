@@ -393,6 +393,22 @@ static WORD change_userdef(PARMBLK *block)
 	return block->pb_currstate;
 }
 
+enum { CALLBACK_SIGNAL = 29 }; /* FreeMiNT SIGUSR1. */
+static volatile int callback_signal, callback_resumed;
+
+static void callback_handler(long signal)
+{
+	callback_signal = signal == CALLBACK_SIGNAL;
+}
+
+static WORD menu_userdef(PARMBLK *block)
+{
+	if (block->pb_prevstate == CHECKED && block->pb_currstate == (CHECKED | SELECTED) &&
+	    Pkill(Pgetpid(), CALLBACK_SIGNAL) == 0 && callback_signal)
+		callback_resumed = 1;
+	return block->pb_currstate;
+}
+
 static int check_native_dialog(void)
 {
 	char text[5] = "";
@@ -422,6 +438,11 @@ static int check_native_dialog(void)
 	input[6] = SELECTED;
 	input[7] = 1;
 	if (aes_call(OBJC_CHANGE, 8, 1, 1) != 1 || tree[2].ob_state != CHECKED) return 162;
+	callback.ub_code = menu_userdef;
+	if (Psignal(CALLBACK_SIGNAL, callback_handler) != 0) return 166;
+	if (aes_call(MENU_TNORMAL, 2, 1, 1) != 1 || !callback_resumed ||
+	    tree[2].ob_state != (CHECKED | SELECTED)) return 167;
+	if (Psignal(CALLBACK_SIGNAL, 0) < 0) return 168;
 	input[0] = 1;
 	input[1] = 0;
 	input[2] = 0;
@@ -463,6 +484,21 @@ static int check_native_dialog(void)
 	input[7] = 320;
 	input[8] = 200;
 	return aes_call(FORM_DIAL, 9, 1, 0) == 1 ? 0 : 137;
+}
+
+static int check_window_reset(void)
+{
+	input[0] = W_NAME;
+	input[1] = input[2] = 20;
+	input[3] = input[4] = 100;
+	const int window = aes_call(WIND_CREATE, 5, 1, 0);
+	if (window <= 0) return 169;
+	int16_t control[5] = {WIND_NEW, 0, 0, 0, 0};
+	void *block[6] = {control, global, NULL, NULL, NULL, NULL};
+	if (gem(200, block) != 0) return 170;
+	input[0] = window;
+	input[1] = WF_CURRXYWH;
+	return aes_call(WIND_GET, 2, 5, 0) == 0 ? 0 : 171;
 }
 
 static volatile int desktop_seen;
@@ -644,6 +680,8 @@ int main(void)
 		status = check_native_dialog();
 	if (!status)
 		status = check_native_desktop_and_menu(character_height);
+	if (!status)
+		status = check_window_reset();
 	if (status) {
 		printf("68k image-free AES failed: %d\n", status);
 		return status;

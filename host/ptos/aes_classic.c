@@ -682,7 +682,7 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	case WIND_SET:
 		input_count = 6; address_count = 0; break;
 	case WIND_NEW:
-		input_count = 0; address_count = 0; break;
+		input_count = 0; output_count = 0; address_count = 0; break;
 	case GRAF_MKSTATE:
 		input_count = 0; output_count = 5; address_count = 0; break;
 	case WIND_GET:
@@ -730,7 +730,8 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		return 1;
 	}
 	if (!word_span(global, AESGLOBAL_BYTES) || (inputs ? !word_span(intin, inputs * 2) : (intin & 1)) ||
-	    !word_span(intout, outputs * 2) || (addresses ? !word_span(addrin, addresses * 4) : (addrin & 1)) ||
+	    (outputs ? !word_span(intout, outputs * 2) : (intout & 1)) ||
+	    (addresses ? !word_span(addrin, addresses * 4) : (addrin & 1)) ||
 	    (address_outputs ? !word_span(addrout, 4) : (addrout & 1)))
 		return 1;
 
