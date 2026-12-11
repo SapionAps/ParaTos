@@ -106,6 +106,12 @@ guest compilers.
 The ParaTOS native CI pins the tested pTOS revision in the build workflow.
 Enable the binfmt rule above to start an ordinary 601A GEM PRG from pTOS.
 
+For development of the native AES port, set PTOS_AES_LIBRARY to the
+matching pTOS libaes.so and stage that library as LIBAES.SO beside LIBVDI.SO
+in GEMSYS/LIB/ARM or GEMSYS/LIB/X32. This enables native tree operations,
+form_center and rsrc_obfix for classic OBJECTs. The guest AES image handles
+the remaining calls.
+
 Guest Mxalloc() accepts the MiNT global selector and ignores reserved bit
 3. The allocation belongs to the guest arena and is accessible to tasks
 sharing that arena. Preferred TT-RAM requests fall back to ordinary guest

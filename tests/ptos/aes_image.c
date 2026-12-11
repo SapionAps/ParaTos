@@ -8,6 +8,7 @@
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 #include "libaes.h"
+#include "aesopcodes.h"
 #include "vdipb.h"
 #include "../../tos_errors.h"
 
@@ -418,6 +419,57 @@ static int check_stream_and_storage(short application)
 	return Fclose(fd) || count != 4 || memcmp(buffer,"AES1",4) ? 50 : 0;
 }
 
+#ifdef PTOS_TEST_NATIVE_AES_TREE
+static int check_native_object_ops(void)
+{
+	OBJECT tree[] = {
+		{ -1, 1, 2, G_BOX, 0, 0, { 0 }, 10, 20, 100, 100 },
+		{ 2, -1, -1, G_BOX, 0, 0, { 0 }, 5, 6, 40, 40 },
+		{ 0, -1, -1, G_BOX, LASTOB, 0, { 0 }, 5, 6, 40, 40 },
+	};
+	addresses[0] = tree;
+	input[0] = 2;
+	if (aes_call(OBJC_OFFSET, 1, 3, 1) != 1 || output[1] != 15 || output[2] != 26)
+		return 101;
+	input[0] = 0;
+	input[1] = 1;
+	input[2] = 16;
+	input[3] = 27;
+	if (aes_call(OBJC_FIND, 4, 1, 1) != 2)
+		return 102;
+	input[0] = 2;
+	input[1] = 0;
+	if (aes_call(OBJC_ORDER, 2, 1, 1) != 1 || tree[0].ob_head != 2 || tree[0].ob_tail != 1)
+		return 103;
+	if (aes_call(OBJC_DELETE, 1, 1, 1) != 1 || tree[0].ob_head != 1 || tree[0].ob_tail != 1)
+		return 104;
+	input[0] = 0;
+	input[1] = 2;
+	if (aes_call(OBJC_ADD, 2, 1, 1) != 1 || tree[0].ob_tail != 2 || tree[1].ob_next != 2)
+		return 105;
+	if (aes_call(FORM_CENTER, 0, 5, 1) != 1 || output[3] != 100 || output[4] != 100 ||
+	    output[1] != tree[0].ob_x || output[2] != tree[0].ob_y)
+		return 106;
+	tree[2].ob_x = 0x0200;
+	input[0] = 2;
+	if (aes_call(RSRC_OBFIX, 1, 1, 1) != 1 || tree[2].ob_x != 2)
+		return 107;
+	input[0] = 2;
+	input[1] = 1;
+	if (aes_call(MENU_ICHECK, 2, 1, 1) != 1 || !(tree[2].ob_state & CHECKED))
+		return 108;
+	input[1] = 0;
+	if (aes_call(MENU_IENABLE, 2, 1, 1) != 1 || !(tree[2].ob_state & DISABLED))
+		return 109;
+	input[6] = 0;
+	input[7] = 0;
+	if (aes_call(OBJC_CHANGE, 8, 1, 1) != 1 || tree[2].ob_state)
+		return 110;
+	puts("68k native AES object operations: PASS");
+	return 0;
+}
+#endif
+
 int main(void)
 {
 	int staged = getenv("AES_IMAGE_STAGED") != NULL;
@@ -451,6 +503,10 @@ int main(void)
 	input[0] = 20;
 	input[1] = 0;
 	if (aes_call(24, 2, 1, 0) != 1) return 12; /* evnt_timer */
+#ifdef PTOS_TEST_NATIVE_AES_TREE
+	int native_status = check_native_object_ops();
+	if (native_status) return native_status;
+#endif
 	int status = load_resource();
 	if (status) return status;
 	status = fix_colour_resource();

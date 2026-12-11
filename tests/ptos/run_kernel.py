@@ -213,6 +213,8 @@ def run(args):
             (stage / runtime).mkdir(parents=True)
             for name in ("LD.SO", "LIBC.SO", "LIBCMPT.SO", "LIBVDI.SO", "LIBFT2.SO"):
                 shutil.copyfile(kernel / "obj/ldso/runtime" / runtime / name, stage / runtime / name)
+            if args.aes_library:
+                shutil.copyfile(args.aes_library, stage / runtime / "LIBAES.SO")
         shutil.copyfile(args.paratos, stage / "BIN/para.tos")
         shutil.copyfile(args.launcher, stage / "EMUCON.TOS")
         # Root-relative interpreter paths resolve on the boot drive. Exercise
@@ -331,6 +333,8 @@ def run(args):
                                 raise RuntimeError("The 68k runner did not report a successful test summary")
                             if args.aes_image and "68k AES image: PASS" not in body:
                                 raise RuntimeError("The fixed AES image fixture did not report success")
+                            if args.aes_image and args.aes_library and "68k native AES object operations: PASS" not in body:
+                                raise RuntimeError("The native classic OBJECT fixture did not report success")
                             if args.pclone and any(marker not in body for marker in
                                                    ("Pclone guest modes: PASS", "Pclone shutdown: PASS")):
                                 raise RuntimeError("The 68k Pclone guest or its shutdown child did not report success")
@@ -355,6 +359,7 @@ def main():
     parser.add_argument("--arch", required=True, choices=("arm", "x32"))
     parser.add_argument("--pclone", action="store_true")
     parser.add_argument("--aes-image", action="store_true")
+    parser.add_argument("--aes-library", type=Path)
     parser.add_argument("--require-opaque-drag", action="store_true")
     for name in ("kernel-dir", "paratos", "launcher", "native-child", "filesystem-native", "fixtures", "output"):
         parser.add_argument("--" + name, required=True, type=Path)
