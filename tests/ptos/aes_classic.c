@@ -163,6 +163,42 @@ static int check_drag(void)
 	return 0;
 }
 
+static int check_slidebox(void)
+{
+	OBJECT tree[] = {
+		{NIL,1,1,G_IBOX,0,NORMAL,{0},200,20,180,40},
+		{0,2,2,G_BOX,0,NORMAL,{.index = 0x1170},60,12,100,16},
+		{1,NIL,NIL,G_BOX,0,NORMAL,{.index = 0x1170},0,0,20,16},
+		{NIL,NIL,NIL,G_USERDEF,LASTOB,NORMAL,{.userblk = NULL},0,0,1,1},
+	};
+	addresses[0] = tree;
+	input[0] = ROOT; /* The root is an ancestor, but not the thumb's parent. */
+	input[1] = 2;
+	input[2] = 0;
+	if (aes_call(GRAF_SLIDEBOX, 3, 1, 1) != 0) return 153;
+
+	long check = Fopen("C:\\MOVE.CHK",0);
+	if (check < 0) return 0;
+	Fclose(check);
+	input[0] = BEG_MCTRL;
+	if (aes_call(WIND_UPDATE, 1, 1, 0) != 1) return 154;
+	puts("68k AES slidebox: READY");
+	input[0] = input[1] = input[2] = 1;
+	if (aes_call(EVNT_BUTTON, 3, 5, 0) != 1) return 158;
+	puts("68k AES slidebox: PRESSED");
+	input[0] = 1;
+	input[1] = 2;
+	input[2] = 0;
+	const int position = aes_call(GRAF_SLIDEBOX, 3, 1, 1);
+	input[0] = END_MCTRL;
+	if (aes_call(WIND_UPDATE, 1, 1, 0) != 1 || position != 500) {
+		printf("68k AES slidebox position: %d\n", position);
+		return 155;
+	}
+	puts("68k AES slidebox: PASS");
+	return 0;
+}
+
 /* The on-disk RSC uses big-endian metadata and image-relative offsets. */
 typedef struct {
 	RSHDR header;
@@ -394,20 +430,49 @@ static int check_native_dialog(void)
 	return aes_call(FORM_DIAL, 9, 1, 0) == 1 ? 0 : 137;
 }
 
+static int desktop_seen;
+static WORD desktop_userdef(PARMBLK *block)
+{
+	if (block->pb_tree == expected_callback_tree && block->pb_obj == 2 &&
+	    block->pb_x == 6 && block->pb_y == 7 && block->pb_currstate == SELECTED)
+		desktop_seen++;
+	return block->pb_currstate;
+}
+
 static int check_native_desktop_and_menu(int16_t character_height)
 {
-	OBJECT desktop = {NIL,NIL,NIL,G_BOX,LASTOB,NORMAL,{.index = 0x1170},0,0,320,200};
-	const uint32_t address = (uintptr_t)&desktop;
+	USERBLK callback = {desktop_userdef,0};
+	OBJECT desktop[] = {
+		{NIL,1,1,G_IBOX,0,NORMAL,{0},3,4,320,200},
+		{0,2,2,G_BOX,0,NORMAL,{.index = 0x1170},2,1,315,195},
+		{1,NIL,NIL,G_USERDEF,0,NORMAL,{.userblk = &callback},1,2,10,10},
+		{NIL,NIL,NIL,G_USERDEF,LASTOB,NORMAL,{.userblk = NULL},0,0,1,1},
+	};
+	expected_callback_tree = desktop;
+	OBJECT invalid = {NIL,ROOT,ROOT,G_BOX,LASTOB,NORMAL,{.index = 0x1170},0,0,320,200};
+	const uint32_t address = (uintptr_t)desktop, bad_address = (uintptr_t)&invalid;
 	input[0] = 0;
 	input[1] = WF_NEWDESK;
 	input[2] = address >> 16;
 	input[3] = address;
-	input[4] = input[5] = 0;
-	if (aes_call(WIND_SET, 6, 1, 0) != 1 || aes_call(WIND_GET, 2, 5, 0) != 1 ||
-	    (uint16_t)output[1] != (address >> 16) || (uint16_t)output[2] != (uint16_t)address)
-		return 138;
+	input[4] = 1;
+	input[5] = 0;
+	if (aes_call(WIND_SET, 6, 1, 0) != 1) return 138;
+	input[2] = bad_address >> 16;
+	input[3] = bad_address;
+	input[4] = ROOT;
+	if (aes_call(WIND_SET, 6, 1, 0) != 0) return 156;
+	if (aes_call(WIND_GET, 2, 5, 0) != 1 || (uint16_t)output[1] != (address >> 16) ||
+	    (uint16_t)output[2] != (uint16_t)address || output[3] != 1) return 157;
+	desktop[2].ob_state = SELECTED;
+	input[0] = 5;
+	input[1] = 0;
+	if (aes_call(EVNT_TIMER, 2, 1, 0) != 1 || !desktop_seen) return 159;
+	input[0] = 0;
+	input[1] = WF_NEWDESK;
 	input[2] = input[3] = 0;
-	if (aes_call(WIND_SET, 6, 1, 0) != 1) return 139;
+	if (aes_call(WIND_SET, 6, 1, 0) != 1 || aes_call(WIND_GET, 2, 5, 0) != 1 ||
+	    output[1] || output[2] || output[3]) return 139;
 
 	input[1] = WF_SCREEN;
 	if (aes_call(WIND_GET, 2, 5, 0) != 1) return 144;
@@ -529,6 +594,8 @@ int main(void)
 		status = check_stream_and_storage(client);
 	if (!status)
 		status = check_drag();
+	if (!status)
+		status = check_slidebox();
 	if (!status)
 		status = check_native_dialog();
 	if (!status)

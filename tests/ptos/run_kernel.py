@@ -46,11 +46,11 @@ def verify_image(path, arch):
     return True
 
 
-def check_drag(qmp_path, screenshot, deadline):
+def check_drag_and_slide(qmp_path, screenshot, log, deadline):
     def remaining(limit):
         seconds = limit - time.monotonic()
         if seconds <= 0:
-            raise TimeoutError("AES drag exceeded its QEMU monitor deadline")
+            raise TimeoutError("AES pointer tracking exceeded its QEMU monitor deadline")
         return seconds
 
     def pause(seconds):
@@ -148,6 +148,17 @@ def check_drag(qmp_path, screenshot, deadline):
                 pass  # Preserve the original test failure.
             raise
         release()
+
+        while "68k AES slidebox: READY" not in log.read_text(errors="replace"):
+            pause(0.05)
+        left["data"]["down"] = True
+        try:
+            send(left)
+            while "68k AES slidebox: PRESSED" not in log.read_text(errors="replace"):
+                pause(0.05)
+            motion(40, 0)
+        finally:
+            release()
 
 
 def run(args):
@@ -313,19 +324,21 @@ def run(args):
             process = subprocess.Popen(qemu, stdout=stream, stderr=subprocess.STDOUT)
             try:
                 deadline = time.monotonic() + args.timeout
-                checked_drag = False
+                checked_pointer = False
                 while time.monotonic() < deadline:
                     text = log.read_text(errors="replace")
                     if begin in text:
                         body = text.split(begin, 1)[1]
                         if failed in body or "process fault:" in body:
                             raise RuntimeError("native launch, guest semantics or containment failed")
-                        if preview and not checked_drag and "68k AES drag: BACKDROP" in body:
-                            check_drag(qmp_path, output / "drag.ppm", min(deadline, time.monotonic() + 10))
-                            checked_drag = True
+                        if preview and not checked_pointer and "68k AES drag: BACKDROP" in body:
+                            check_drag_and_slide(qmp_path, output / "drag.ppm", log,
+                                                 min(deadline, time.monotonic() + 10))
+                            checked_pointer = True
                         if passed in body:
-                            if preview and (not checked_drag or "68k AES drag: PASS" not in body):
-                                raise RuntimeError("The AES drag fixture did not complete")
+                            if preview and (not checked_pointer or any(marker not in body for marker in
+                                            ("68k AES drag: PASS", "68k AES slidebox: PASS"))):
+                                raise RuntimeError("The AES pointer tracking fixtures did not complete")
                             if args.arch == "x32" and text.count("EFI entry reached") != 1:
                                 raise RuntimeError("EFI reset/re-entry detected")
                             if args.test_disk and ("All tests passed." not in body or
