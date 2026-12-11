@@ -43,9 +43,10 @@ ptos_executable(ptos_native_child 0x00400000)
 # staged PROCESSes.
 file(STRINGS "${PTOS_KERNEL_DIR}/obj/autoconf.h" PTOS_KERNEL_OPTIONS
 	REGEX "^#define CONF_WITH_(MULTITHREADING|EXEC_REPLACE|PEXEC200|PCLONE|PROCESS_FILES|NATIVE_SCHED|FPIPE|FPOLL_TIME64|SIGNALS|PEXECVE) [01]$")
+# These descriptor facilities are built in on kernels without the old switches.
 if("#define CONF_WITH_SIGNALS 1" IN_LIST PTOS_KERNEL_OPTIONS
-	AND "#define CONF_WITH_FPIPE 1" IN_LIST PTOS_KERNEL_OPTIONS
-	AND "#define CONF_WITH_FPOLL_TIME64 1" IN_LIST PTOS_KERNEL_OPTIONS)
+	AND NOT "#define CONF_WITH_FPIPE 0" IN_LIST PTOS_KERNEL_OPTIONS
+	AND NOT "#define CONF_WITH_FPOLL_TIME64 0" IN_LIST PTOS_KERNEL_OPTIONS)
 	set(PTOS_MINT_CALLS ON)
 	target_compile_definitions(ptos_kernel_launcher PRIVATE PTOS_TEST_MINT_CALLS=1)
 	target_compile_definitions(ptos_native_child PRIVATE PTOS_TEST_MINT_CALLS=1)
@@ -55,8 +56,10 @@ if("#define CONF_WITH_EXEC_REPLACE 1" IN_LIST PTOS_KERNEL_OPTIONS AND
 	set(PTOS_EXEC_REPLACEMENT ON)
 	target_compile_definitions(ptos_kernel_launcher PRIVATE PTOS_TEST_EXEC_REPLACEMENT=1)
 endif()
-if("#define CONF_WITH_PROCESS_FILES 1" IN_LIST PTOS_KERNEL_OPTIONS AND
-	("#define CONF_WITH_MULTITHREADING 1" IN_LIST PTOS_KERNEL_OPTIONS OR
+# Recent kernels always provide the scheduler. Older ones report either
+# the explicit scheduler switch or the separate native Pclone switches.
+if(NOT "#define CONF_WITH_PROCESS_FILES 0" IN_LIST PTOS_KERNEL_OPTIONS AND
+	(NOT "#define CONF_WITH_MULTITHREADING 0" IN_LIST PTOS_KERNEL_OPTIONS OR
 	 ("#define CONF_WITH_PCLONE 1" IN_LIST PTOS_KERNEL_OPTIONS AND
 	  "#define CONF_WITH_NATIVE_SCHED 1" IN_LIST PTOS_KERNEL_OPTIONS)))
 	set(PTOS_CLONED_GUESTS ON)
@@ -76,12 +79,12 @@ endif()
 set(PTOS_FIXTURES_DIR ${CMAKE_CURRENT_BINARY_DIR}/guest-fixtures)
 set(PTOS_GUEST_OUTPUTS)
 foreach(fixture IN LISTS PTOS_FIXTURES)
-	set(fixture_definitions)
+	set(fixture_definitions -DPTLIBC_LEGACY_GEMDOS_FDS)
 	if(PTOS_EXEC_REPLACEMENT AND (fixture STREQUAL "semantics" OR fixture STREQUAL "cli"))
 		list(APPEND fixture_definitions -DPTOS_TEST_EXEC_REPLACEMENT=1)
 	elseif(PTOS_CLONED_GUESTS AND (fixture STREQUAL "filesystem" OR fixture STREQUAL "fs_overlay"
 		OR fixture STREQUAL "vdi" OR fixture STREQUAL "aes_image"))
-		set(fixture_definitions -DPTOS_TEST_CLONED_GUESTS=1)
+		list(APPEND fixture_definitions -DPTOS_TEST_CLONED_GUESTS=1)
 	endif()
 	if(PTOS_MINT_CALLS AND (fixture STREQUAL "semantics" OR fixture STREQUAL "pclone_guest" OR fixture STREQUAL "vdi"))
 		list(APPEND fixture_definitions -DPTOS_TEST_MINT_CALLS=1)
@@ -91,7 +94,7 @@ foreach(fixture IN LISTS PTOS_FIXTURES)
 	endif()
 	if(fixture STREQUAL "aes_image")
 		if("#define CONF_WITH_PEXECVE 1" IN_LIST PTOS_KERNEL_OPTIONS
-			AND "#define CONF_WITH_FPOLL_TIME64 1" IN_LIST PTOS_KERNEL_OPTIONS)
+			AND NOT "#define CONF_WITH_FPOLL_TIME64 0" IN_LIST PTOS_KERNEL_OPTIONS)
 			list(APPEND fixture_definitions -DPTOS_TEST_AES_NATIVE_LAUNCH=1)
 		endif()
 		list(APPEND fixture_definitions "-iquote${PTOS_KERNEL_DIR}/include")

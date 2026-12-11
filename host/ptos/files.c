@@ -9,6 +9,7 @@
 #endif
 
 enum { FILE_LIMIT = 256, STANDARD_FILES = 6 };
+enum { GUEST_POLLNVAL = 0x20 };
 /* The in-place GO path is only used on legacy kernels. Its overlays share
  * one native PROCESS, so they need a local reference for each open file. */
 typedef struct file_ref { unsigned int count; int owned; } file_ref;
@@ -88,7 +89,7 @@ void ptos_files_drop(uint32_t bp)
 	}
 }
 
-static int private_handle(int16_t handle)
+static int private_handle(int32_t handle)
 {
 	if (ptos_filesystem_private_fd(handle)) return 1;
 #ifdef PARATOS_GUEST_AES
@@ -146,10 +147,10 @@ int32_t ptos_files_init(void)
 	return 0;
 }
 
-int32_t ptos_file_handle(int16_t handle)
+int32_t ptos_file_handle(int32_t handle)
 {
 	if (handle >= -3 && handle < STANDARD_FILES) return handle;
-	if (handle < STANDARD_FILES || private_handle(handle)) return PTOS_EIHNDL;
+	if (handle < STANDARD_FILES || handle > INT16_MAX || private_handle(handle)) return PTOS_EIHNDL;
 	if (!legacy) return handle;
 	if (handle >= FILE_LIMIT || !current->handles[handle]) return PTOS_EIHNDL;
 	return handle;
@@ -194,7 +195,7 @@ int32_t ptos_file_dup(int16_t handle)
 	return r;
 }
 
-int32_t ptos_file_close(int16_t handle)
+int32_t ptos_file_close(int32_t handle)
 {
 	int32_t r = ptos_file_handle(handle);
 	if (r == PTOS_EIHNDL) return r;
@@ -248,37 +249,45 @@ typedef struct bound_pollfd {
 	uint64_t binding;
 } bound_pollfd;
 
-int32_t ptos_file_poll(uint32_t address, uint32_t count, uint32_t high, uint32_t low)
+static int32_t file_poll(uint16_t fn, uint32_t address, uint32_t count, uint32_t high, uint32_t low)
 {
 	const uint32_t bound_flag = UINT32_C(0x80000000);
-	uint32_t length = count & ~bound_flag;
-	int bound = (count & bound_flag) != 0;
+	int bound = fn == GEMDOS_OP_FPOLL_TIME64 && (count & bound_flag) != 0;
+	uint32_t length = bound ? count & ~bound_flag : count;
 	uint32_t stride = bound ? sizeof(bound_pollfd) : sizeof(guest_pollfd);
-	if (length > 1024 || ((int32_t)high < 0 && (high != UINT32_MAX || low != UINT32_MAX)))
+	uint32_t concealed_count = 0;
+	if (length > 1024 || (fn == GEMDOS_OP_FPOLL_TIME64 &&
+		(int32_t)high < 0 && (high != UINT32_MAX || low != UINT32_MAX)))
 		return PTOS_EINVAL;
-	if (!length) return ptos_task_io4(GEMDOS_OP_FPOLL_TIME64, 0, count, high, low, NULL);
+	if (!length) return ptos_task_io4(fn, 0, count, high, low, NULL);
 	if (!ptos_guest_range(address, length * stride)) return PTOS_EIMBA;
-	uint8_t *entries = malloc(length * stride);
+	uint8_t *entries = malloc(length * (stride + 1));
 	if (!entries) return PTOS_ENSMEM;
+	uint8_t *concealed = entries + length * stride;
 	for (uint32_t i = 0; i < length; i++)
 	{
 		uint32_t at = address + i * stride;
 		guest_pollfd *entry = (void *)(entries + i * stride);
 		int32_t fd = m68k_read_memory_32(at);
 		/* Hidden emulator descriptors must appear invalid to guest polling. */
-		if (fd >= 0 && fd <= INT16_MAX && ptos_file_handle(fd) == PTOS_EIHNDL)
-			fd = INT32_MAX;
+		concealed[i] = fd >= 0 && ((fn == GEMDOS_OP_FPOLL && fd > INT16_MAX) || private_handle(fd) ||
+			(legacy && (fd > INT16_MAX || ptos_file_handle(fd) == PTOS_EIHNDL)));
+		if (concealed[i]) { fd = -1; concealed_count++; }
 		*entry = (guest_pollfd){fd, m68k_read_memory_16(at + 4), 0};
 		if (bound) ((bound_pollfd *)entry)->binding = (uint64_t)m68k_read_memory_32(at + 8) << 32 |
 			m68k_read_memory_32(at + 12);
 	}
-	int32_t result = ptos_task_io4(GEMDOS_OP_FPOLL_TIME64, (intptr_t)entries, count, high, low, entries);
+	if (concealed_count) high = low = 0;
+	int32_t result = ptos_task_io4(fn, (intptr_t)entries, count, high, low, entries);
+	if (fn == GEMDOS_OP_FPOLL && result == PTOS_ENOSYS)
+		result = ptos_task_io4(GEMDOS_OP_FPOLL_TIME64, (intptr_t)entries, count,
+			high == UINT32_MAX ? UINT32_MAX : 0, high, entries);
 	if (result >= 0)
 		for (uint32_t i = 0; i < length; i++)
 		{
 			uint32_t at = address + i * stride;
 			const guest_pollfd *entry = (const void *)(entries + i * stride);
-			m68k_write_memory_16(at + 6, entry->revents);
+			m68k_write_memory_16(at + 6, concealed[i] ? GUEST_POLLNVAL : entry->revents);
 			if (bound)
 			{
 				uint64_t binding = ((const bound_pollfd *)entry)->binding;
@@ -287,6 +296,59 @@ int32_t ptos_file_poll(uint32_t address, uint32_t count, uint32_t high, uint32_t
 			}
 		}
 	free(entries);
+	return result < 0 ? result : result + (int32_t)concealed_count;
+}
+
+int32_t ptos_file_poll(uint32_t address, uint32_t count, uint32_t high, uint32_t low)
+{
+	return file_poll(GEMDOS_OP_FPOLL_TIME64, address, count, high, low);
+}
+
+int32_t ptos_file_poll_legacy(uint32_t address, uint32_t count, int32_t timeout)
+{
+	if (!count)
+	{
+		int32_t result = ptos_task_io4(GEMDOS_OP_FPOLL, 0, 0, timeout, 0, NULL);
+		if (result != PTOS_ENOSYS) return result;
+		return ptos_file_poll(0, 0, timeout < 0 ? UINT32_MAX : 0,
+			timeout < 0 ? UINT32_MAX : (uint32_t)timeout);
+	}
+	return file_poll(GEMDOS_OP_FPOLL, address, count, timeout < 0 ? UINT32_MAX : (uint32_t)timeout, 0);
+}
+
+int32_t ptos_file_select(uint16_t timeout, uint32_t read, uint32_t write, uint32_t except)
+{
+	uint32_t addresses[3] = { read, write, except };
+	uint32_t *values[3] = { NULL, NULL, NULL };
+	uint32_t *masks = calloc(3, sizeof(*masks));
+	uint32_t requested = 0;
+	int32_t result = 0;
+	if (!masks) return PTOS_ENSMEM;
+	for (unsigned i = 0; i < 3; i++)
+	{
+		if (!addresses[i]) continue;
+		if (!ptos_guest_range(addresses[i], 4)) { result = PTOS_EIMBA; goto done; }
+		values[i] = &masks[i];
+		for (unsigned j = 0; j < i; j++)
+			if (addresses[i] == addresses[j]) { values[i] = values[j]; break; }
+		*values[i] = m68k_read_memory_32(addresses[i]);
+		requested |= *values[i];
+	}
+	for (unsigned i = 0; i < 32; i++)
+		if ((requested & (UINT32_C(1) << i)) && ptos_file_handle(i) == PTOS_EIHNDL)
+		{
+			for (unsigned j = 0; j < 3; j++)
+				if (values[j]) m68k_write_memory_32(addresses[j], 0);
+			result = PTOS_EIHNDL;
+			goto done;
+		}
+	result = ptos_task_io4(GEMDOS_OP_FSELECT, timeout, (intptr_t)values[0],
+		(intptr_t)values[1], (intptr_t)values[2], masks);
+	if (result >= 0 || result == PTOS_EIHNDL)
+		for (unsigned i = 0; i < 3; i++)
+			if (values[i]) m68k_write_memory_32(addresses[i], *values[i]);
+done:
+	free(masks);
 	return result;
 }
 
@@ -295,14 +357,8 @@ int32_t ptos_file_force(int16_t standard, int16_t handle)
 	if (standard < 0 || standard >= STANDARD_FILES ||
 		(handle >= 0 && handle < STANDARD_FILES) || ptos_file_handle(handle) == PTOS_EIHNDL)
 		return PTOS_EIHNDL;
-	if (!legacy && handle >= STANDARD_FILES)
-	{
-		char scratch;
-		if (ptos_call(GEMDOS_OP_FREAD, handle, 0, (intptr_t)&scratch, 0) == PTOS_EIHNDL)
-			return PTOS_EIHNDL;
-	}
-	/* Legacy pTOS Fforce does not release the old destination binding. */
-	ptos_call(GEMDOS_OP_FCLOSE, standard, 0, 0, 0);
+	/* In-place overlays also run on hosts with the original handle table. */
+	if (legacy) ptos_call(GEMDOS_OP_FCLOSE, standard, 0, 0, 0);
 	return ptos_call(GEMDOS_OP_FFORCE, standard, handle, 0, 0);
 }
 

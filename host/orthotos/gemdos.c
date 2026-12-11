@@ -49,6 +49,7 @@ long __CDECL ortho_gemdos(BASEPAGE *bp, const struct gemdos_frame *frame)
 			frame->args.dir_read.name, frame->args.dir_read.attr, frame->args.dir_read.status);
 	case 0x4b:
 		return ortho_pexec(bp, &frame->args.pexec);
+	/* Kernels with legacy descriptor entries handle these before Psetunimpl. */
 	case 0x15a:
 		return cmpt_fpoll(frame->args.poll.fds, frame->args.poll.count, frame->args.poll.timeout);
 	case 0x11d:

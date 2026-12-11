@@ -116,7 +116,7 @@ typedef struct directory_handle {
 
 /* In-place overlays share their native descriptor table. Hide all cursors
  * in that table, including those owned by a different guest basepage. */
-int ptos_filesystem_private_fd(int16_t fd)
+int ptos_filesystem_private_fd(int32_t fd)
 {
 	for (directory_handle *d = current->directories; d; d = d->next)
 		if (d->handle == fd) return 1;

@@ -36,7 +36,7 @@ $(BUILD)/image.ld: $(GUEST_SOURCE)/image.ld.S $(GUEST_SOURCE)/image.h
 .PHONY: guest-libc image
 guest-libc:
 	$(MAKE) -C lib/pt-libc BUILDDIR=$(BUILD)/libc \
-	    ARCH_ARM=n ARCH_X86_64=n ARCH_M68K=y ARCH_CFLAGS="-m68000 -msoft-float" \
+	    ARCH_ARM=n ARCH_X86_64=n ARCH_M68K=y ARCH_CFLAGS="-m68000 -msoft-float -DPTLIBC_LEGACY_GEMDOS_FDS" \
 	    CROSSPREFIX=$(patsubst %gcc,%,$(GUEST_CC)) MULTILIBDIRS=. libs
 
 $(BUILD)/libaes.elf: $(BUILD)/image.ld $(GUEST_OBJECTS) $(AES_IMAGE_OBJECTS) $(GUEST_ARCHIVE)

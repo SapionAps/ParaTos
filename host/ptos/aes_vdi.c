@@ -72,7 +72,7 @@ void ptos_aes_vdi_drop(uint32_t image)
 	}
 }
 
-int ptos_aes_vdi_private_fd(int16_t fd)
+int ptos_aes_vdi_private_fd(int32_t fd)
 {
 	for (render_resource *r = resources; r; r = r->next)
 		if (r->fd == fd && r->pid == ptos_call(GEMDOS_OP_PGETPID,0,0,0,0))

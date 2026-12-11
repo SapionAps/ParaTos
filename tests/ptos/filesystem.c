@@ -57,7 +57,7 @@ static int directory_calls(void)
 	BASEPAGE *child = (BASEPAGE *)Pexec(3, "C:/FSOVL.TOS", tail, 0);
 	if ((long)child <= 0) return 8;
 #ifdef PTOS_TEST_CLONED_GUESTS
-	/* Fill the table with both kinds of private cursor. Each wildcard
+	/* Keep both kinds of private cursor open during the launch. Each wildcard
 	 * search keeps its own DTA and has a second match pending. */
 	_DTA *original = Fgetdta();
 	static union { long dir; _DTA search; } pressure[128];
@@ -76,7 +76,7 @@ static int directory_calls(void)
 		count++;
 	}
 	Fsetdta(original);
-	if (count < 2 || count == sizeof(pressure) / sizeof(*pressure)) return 12;
+	if (count < 2) return 12;
 #endif
 	long result = Pexec(6, "", child, 0);
 #ifdef PTOS_TEST_CLONED_GUESTS

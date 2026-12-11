@@ -3,6 +3,9 @@
 
 #include "aes_image.h"
 #include "aes_host.h"
+#if __has_include("native_fd_abi.h")
+#include "native_fd_abi.h"
+#endif
 #include "host.h"
 #include "guest.h"
 #include "memory.h"
@@ -119,7 +122,7 @@ static void remove_endpoint(aes_endpoint **at)
 	free(endpoint);
 }
 
-int ptos_aes_host_private_fd(int16_t fd)
+int ptos_aes_host_private_fd(int32_t fd)
 {
 	for (aes_endpoint *p = endpoints; p; p = p->next)
 		if ((p->wait_fd == fd || p->receipt_fd == fd) &&
@@ -362,20 +365,32 @@ static int32_t guest_cuis(unsigned op, uint64_t a[6])
 	}
 }
 
+static int32_t endpoint_control(int32_t fd, void *data, unsigned code)
+{
+	int32_t result = PTOS_ENOSYS;
+#ifdef GEMDOS_FCNTL32
+	result = ptos_call(GEMDOS_FCNTL32,fd,(uintptr_t)data,code,0);
+#endif
+	if (result == PTOS_ENOSYS && fd <= INT16_MAX)
+		result = ptos_call(GEMDOS_OP_FCNTL,fd,(uintptr_t)data,code,0);
+	return result;
+}
+
 static int32_t guest_fcntl(const uint64_t a[6])
 {
-	int32_t fd = (int16_t)a[0];
+	if (a[0] > INT32_MAX) return PTOS_EIHNDL;
+	int32_t fd = (int32_t)a[0];
 	uint64_t address = a[1];
 	unsigned code = a[2];
 	if (code >= 1 && code <= 4)
-		return ptos_file_control(fd, address, code);
+		return fd <= INT16_MAX ? ptos_file_control(fd, address, code) : PTOS_EIHNDL;
 	aes_endpoint *endpoint = *endpoint_link(ptos_process);
 	if (!endpoint || endpoint->wait_fd < 0 || fd != endpoint->wait_fd) return PTOS_EIHNDL;
 	switch (code) {
 	case CUIS_FD_CLOCK: {
 		ULONG clock;
 		if (!ptos_aes_span(address,sizeof(clock),1)) return PTOS_EIMBA;
-		int32_t r = ptos_call(0x104,fd,(uintptr_t)&clock,code,0);
+		int32_t r = endpoint_control(fd,&clock,code);
 		if (r >= 0) m68k_write_memory_32(address,clock);
 		return r;
 	}
@@ -384,14 +399,14 @@ static int32_t guest_fcntl(const uint64_t a[6])
 		const char *fields = "q" "llllllllll" "llllllllll" "llllllllll" "llllllllll" "qll";
 		if (!ptos_aes_span(address,sizeof(p),1) || !read_fields(address,&p,fields))
 			return PTOS_EIMBA;
-		int32_t r = ptos_call(0x104,fd,(uintptr_t)&p,code,0);
+		int32_t r = endpoint_control(fd,&p,code);
 		if (r >= 0) write_fields(address,&p,fields);
 		return r;
 	}
 	case CUIS_FD_DISARM: {
 		uint64_t registration;
 		if (!read_fields(address,&registration,"q")) return PTOS_EIMBA;
-		return ptos_call(0x104,fd,(uintptr_t)&registration,code,0);
+		return endpoint_control(fd,&registration,code);
 	}
 	case CUIS_FD_COMMIT: {
 		CUIS_POLL_COMMIT commit;
@@ -400,7 +415,7 @@ static int32_t guest_fcntl(const uint64_t a[6])
 			!ptos_aes_span(commit.output,sizeof(result),1)) return PTOS_EIMBA;
 		uint64_t output = commit.output;
 		commit.output = (uintptr_t)&result;
-		int32_t r = ptos_call(0x104,fd,(uintptr_t)&commit,code,0);
+		int32_t r = endpoint_control(fd,&commit,code);
 		if (r >= 0) write_fields(output,&result,"qllllllll");
 		return r;
 	}
@@ -413,7 +428,7 @@ static int32_t guest_fcntl(const uint64_t a[6])
 			!ptos_aes_span(request.output,sizeof(state),1)) return PTOS_EIMBA;
 		uint64_t output = request.output;
 		request.output = (uintptr_t)&state;
-		int32_t r = ptos_call(0x104,fd,(uintptr_t)&request,code,0);
+		int32_t r = endpoint_control(fd,&request,code);
 		if (r >= 0) write_fields(output,&state,"qllllll");
 		return r;
 	}
@@ -494,11 +509,34 @@ static int32_t guest_exec(const uint64_t a[6])
 	return result;
 }
 
+/* Classic callers can supply a WORD bit pattern. Native callers can
+ * supply a signed LONG or its zero-extended 32-bit representation. */
+static int32_t guest_file_argument(uint64_t value, int native)
+{
+	if (!native && value <= UINT16_MAX) return (int16_t)value;
+	if (value <= UINT32_MAX || value >= (uint64_t)INT32_MIN) return (int32_t)value;
+	return PTOS_EIHNDL;
+}
+
 static int32_t guest_gemdos(unsigned op, const uint64_t a[6])
 {
+	const unsigned requested = op;
 	const char *path;
 	void *buffer;
 	int32_t fd;
+	/* Files opened by the guest AES share the guest's bounded namespace. */
+#ifdef GEMDOS_FOPEN32
+	switch (op) {
+	case GEMDOS_FOPEN32: op = GEMDOS_OP_FOPEN; break;
+	case GEMDOS_FCREATE32: op = GEMDOS_OP_FCREATE; break;
+	case GEMDOS_FCLOSE32: op = GEMDOS_OP_FCLOSE; break;
+	case GEMDOS_FREAD32: op = GEMDOS_OP_FREAD; break;
+	case GEMDOS_FWRITE32: op = GEMDOS_OP_FWRITE; break;
+	case GEMDOS_FSEEK32: op = GEMDOS_OP_FSEEK; break;
+	case GEMDOS_FSYNC32: op = GEMDOS_OP_FSYNC; break;
+	}
+#endif
+	const int native_descriptor = requested != op;
 	switch (op) {
 	case GEMDOS_DCNTL: {
 		GEMDOS_FS_INFORMATION info;
@@ -529,16 +567,16 @@ static int32_t guest_gemdos(unsigned op, const uint64_t a[6])
 	case GEMDOS_OP_FDELETE:
 		path = path_at(a[0]);
 		return path ? ptos_call(op,(uintptr_t)path,(uint16_t)a[1],(uint16_t)a[2],0) : PTOS_EIMBA;
-	case GEMDOS_OP_FCLOSE: return ptos_file_close((int16_t)a[0]);
+	case GEMDOS_OP_FCLOSE: return ptos_file_close(guest_file_argument(a[0],native_descriptor));
 	case GEMDOS_OP_FSYNC:
-		fd = ptos_file_handle((int16_t)a[0]);
+		fd = ptos_file_handle(guest_file_argument(a[0],native_descriptor));
 		return fd == PTOS_EIHNDL ? fd : ptos_call(op,fd,0,0,0);
 	case GEMDOS_OP_FSEEK:
-		fd = ptos_file_handle((int16_t)a[1]);
+		fd = ptos_file_handle(guest_file_argument(a[1],native_descriptor));
 		return fd == PTOS_EIHNDL ? fd : ptos_call(op,(int32_t)a[0],fd,(int16_t)a[2],0);
 	case GEMDOS_OP_FREAD:
 	case GEMDOS_OP_FWRITE:
-		fd = ptos_file_handle((int16_t)a[0]);
+		fd = ptos_file_handle(guest_file_argument(a[0],native_descriptor));
 		if (fd == PTOS_EIHNDL) return fd;
 		if (a[1] > INT32_MAX) return PTOS_EIMBA;
 		buffer = ptos_aes_span(a[2],a[1],op == GEMDOS_OP_FREAD);
@@ -560,7 +598,10 @@ static int32_t guest_gemdos(unsigned op, const uint64_t a[6])
 		path = path_at(a[0]);
 		return path ? ptos_call(op,(uintptr_t)path,0,0,0) : PTOS_EIMBA;
 	case GEMDOS_OP_SYIELD: ptos_task_yield(); return 0;
-	case 0x104: return guest_fcntl(a);
+#ifdef GEMDOS_FCNTL32
+	case GEMDOS_FCNTL32:
+#endif
+	case GEMDOS_OP_FCNTL: return guest_fcntl(a);
 	case GEMDOS_FPOLL_TIME64: return guest_poll(a);
 	case 0x17d: /* Maccess over the emulated address map. */
 		return a[1] <= UINT32_MAX && ptos_aes_span(a[0],a[1],a[2] == 0) ? 0 : PTOS_EIMBA;

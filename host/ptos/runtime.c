@@ -198,8 +198,12 @@ int32_t ptos_task_io4(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t 
 	switch (fn)
 	{
 	case GEMDOS_OP_FPOLL_TIME64:
+	case GEMDOS_OP_FPOLL:
 		poll_interrupted = (c || d) && ptos_signal_pending();
 		if (poll_interrupted) c = d = 0; /* report any ready descriptors first */
+		break;
+	case GEMDOS_OP_FSELECT:
+		if (ptos_signal_pending()) return TOS_EINTR;
 		break;
 	case GEMDOS_OP_FREAD: case GEMDOS_OP_FWRITE:
 		if (b && ptos_signal_pending()) return TOS_EINTR;
