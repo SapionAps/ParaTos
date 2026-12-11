@@ -59,6 +59,8 @@ typedef struct classic_resource {
 typedef struct classic_client {
 	struct classic_client *next;
 	uint32_t image, guest_global;
+	uint32_t screen_buffer, screen_bytes;
+	uint64_t screen_allocation;
 	AESGLOBAL global;
 	int16_t workstation;
 	int waiting;
@@ -159,8 +161,21 @@ static void wait_event(void *argument)
 	case SHEL_WRITE: out[0] = mt_shel_write(in[0], in[1], in[2], call->command, call->title, call->global); break;
 	case FORM_ERROR: out[0] = mt_form_error(in[0], call->global); break;
 	case APPL_READ:
-		out[0] = mt_appl_read(in[0], in[1], call->buffer, call->global);
+	case APPL_WRITE:
+		out[0] = call->opcode == APPL_READ ? mt_appl_read(in[0], in[1], call->buffer, call->global) :
+		                                    mt_appl_write(in[0], in[1], call->buffer, call->global);
 		break;
+	case WIND_UPDATE:
+		out[0] = mt_wind_update(in[0], call->global);
+		break;
+	case FORM_DIAL:
+		out[0] = mt_form_dial(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], call->global);
+		break;
+	case OBJC_DRAW: {
+		const GRECT clip = {in[2], in[3], in[4], in[5]};
+		out[0] = mt_objc_draw_68k(call->tree, in[0], in[1], &clip, call->global, read_span, NULL);
+		break;
+	}
 	case FSEL_INPUT:
 	case FSEL_EXINPUT:
 		out[0] = mt_fsel_exinput(call->buffer, call->selection, out + 1, call->title, call->global);
@@ -283,10 +298,31 @@ static int16_t exit_client(classic_client *client)
 		link = &(*link)->next;
 	*link = client->next;
 	free_resources(client, 1);
+	if (client->screen_buffer && ptos_allocation_id(client->screen_buffer, client->screen_bytes) ==
+	                             client->screen_allocation)
+		ptos_free(client->screen_buffer);
 	publish_global(NULL, client->guest_global);
 	free(client);
 	return 1;
 }
+static uint32_t guest_screen_buffer(classic_client *client, uint32_t bytes)
+{
+	if (!bytes || bytes > INT32_MAX)
+		return 0;
+	const int valid = client->screen_buffer &&
+	                  ptos_allocation_id(client->screen_buffer, client->screen_bytes) == client->screen_allocation;
+	if (valid && client->screen_bytes >= bytes)
+		return client->screen_buffer;
+	const int32_t address = ptos_alloc(bytes);
+	if (address <= 0)
+		return 0;
+	if (valid) ptos_free(client->screen_buffer);
+	client->screen_buffer = (uint32_t)address;
+	client->screen_bytes = bytes;
+	client->screen_allocation = ptos_allocation_id(client->screen_buffer, bytes);
+	return client->screen_buffer;
+}
+
 static void publish_resource(classic_client *client, const classic_resource *resource)
 {
 	uint32_t global = client->guest_global;
@@ -681,13 +717,6 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	case APPL_YIELD:
 		output[0] = mt_appl_yield(&client->global);
 		goto publish;
-	case APPL_WRITE: {
-		const uint32_t buffer = m68k_read_memory_32(addrin);
-		if (input[1] < 0 || (input[1] && !ptos_guest_range(buffer, input[1])))
-			return 1;
-		output[0] = mt_appl_write(input[0], input[1], (void *)(uintptr_t)buffer, &client->global);
-		goto publish;
-	}
 	case EVNT_DCLICK:
 		output[0] = mt_evnt_dclick(input[0], input[1], &client->global);
 		goto publish;
@@ -816,6 +845,10 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	case EVNT_MOUSE:
 	case EVNT_MESAG:
 	case APPL_READ:
+	case APPL_WRITE:
+	case WIND_UPDATE:
+	case FORM_DIAL:
+	case OBJC_DRAW:
 	case SHEL_WRITE:
 	case FSEL_INPUT:
 	case FSEL_EXINPUT:
@@ -832,7 +865,9 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 			if (!shell_command(input, m68k_read_memory_32(addrin), m68k_read_memory_32(addrin + 4),
 			                   &call, &extended, shell_message))
 				return 1;
-		} else if (opcode == APPL_READ) {
+		} else if (opcode == OBJC_DRAW) {
+			call.tree = m68k_read_memory_32(addrin);
+		} else if (opcode == APPL_READ || opcode == APPL_WRITE) {
 			const uint32_t address = m68k_read_memory_32(addrin);
 			if (input[1] < 0 || (input[1] && !ptos_guest_range(address, input[1])))
 				return 1;
@@ -1014,10 +1049,15 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 				return 1;
 			output[1] = (int16_t)m68k_read_memory_16(intin + 4);
 		}
-		if (input[1] != WF_SCREEN)
-			output[0] = mt_wind_get(input[0], input[1], output + 1, output + 2,
-			                        output + 3, output + 4, &client->global);
-		if (input[1] == WF_NEWDESK && output[0]) {
+		output[0] = mt_wind_get(input[0], input[1], output + 1, output + 2,
+		                        output + 3, output + 4, &client->global);
+		if (input[1] == WF_SCREEN && output[0]) {
+			const uint32_t bytes = ((uint32_t)(uint16_t)output[3] << 16) | (uint16_t)output[4];
+			const uint32_t address = guest_screen_buffer(client, bytes);
+			output[0] = address != 0;
+			output[1] = address >> 16;
+			output[2] = address;
+		} else if (input[1] == WF_NEWDESK && output[0]) {
 			const uint32_t native = ((uint32_t)(uint16_t)output[1] << 16) | (uint16_t)output[2];
 			const uint32_t guest = mt_tree_address_68k(WIND_SET, (const OBJECT *)(uintptr_t)native,
 			                                           &client->global);
@@ -1030,19 +1070,6 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		output[0] = mt_wind_calc(input[0], input[1], input[2], input[3], input[4],
 		                         input[5], output + 1, output + 2, output + 3, output + 4,
 		                         &client->global);
-		goto publish;
-	case OBJC_DRAW: {
-		const GRECT clip = {input[2], input[3], input[4], input[5]};
-		output[0] = mt_objc_draw_68k(m68k_read_memory_32(addrin), input[0], input[1],
-		                            &clip, &client->global, read_span, NULL);
-		goto publish;
-	}
-	case FORM_DIAL:
-		output[0] = mt_form_dial(input[0], input[1], input[2], input[3], input[4],
-		                         input[5], input[6], input[7], input[8], &client->global);
-		goto publish;
-	case WIND_UPDATE:
-		output[0] = mt_wind_update(input[0], &client->global);
 		goto publish;
 	case RSRC_LOAD:
 		output[0] = load_resource(client, m68k_read_memory_32(addrin));

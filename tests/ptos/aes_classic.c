@@ -401,6 +401,17 @@ static int check_native_desktop_and_menu(int16_t character_height)
 	input[2] = input[3] = 0;
 	if (aes_call(WIND_SET, 6, 1, 0) != 1) return 139;
 
+	input[1] = WF_SCREEN;
+	if (aes_call(WIND_GET, 2, 5, 0) != 1) return 144;
+	const uint32_t screen = ((uint32_t)(uint16_t)output[1] << 16) | (uint16_t)output[2];
+	const uint32_t size = ((uint32_t)(uint16_t)output[3] << 16) | (uint16_t)output[4];
+	if (size < 1024 || screen < 0x10000 || screen >= 0x01000000 ||
+	    size > 0x01000000 - screen) return 145;
+	*((volatile char *)(uintptr_t)screen) = 'A';
+	*((volatile char *)(uintptr_t)(screen + size - 1)) = 'Z';
+	if (aes_call(WIND_GET, 2, 5, 0) != 1 || (uint16_t)output[1] != (screen >> 16) ||
+	    (uint16_t)output[2] != (uint16_t)screen) return 146;
+
 	const int16_t height = character_height + 3;
 	char entry[16] = "About";
 	OBJECT menu[] = {
