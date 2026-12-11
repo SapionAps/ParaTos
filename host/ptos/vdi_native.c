@@ -17,8 +17,8 @@
 static int32_t open_guest(VDIPB *pb, CDIS_LAYOUT *layout)
 {
 #ifdef PARATOS_NATIVE_AES
-	int16_t workstation = ptos_aes_classic_workstation();
-	if (workstation > 0 && pb->control[6] == workstation)
+	const int16_t handle = pb->control[6];
+	if (handle > 0 && (ptos_vdi_owns(handle) || handle == ptos_aes_classic_workstation()))
 		return vdi_call(pb);
 #endif
 	const char *descriptor = getenv("PTOS_VDI_SURFACE");

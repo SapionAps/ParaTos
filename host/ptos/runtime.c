@@ -224,6 +224,17 @@ static uint32_t callback_stack_top(const task *t)
 	       PTOS_AES_CALLBACK_SLOT_BYTES;
 }
 
+uint32_t ptos_task_aes_stack_bytes(const void *owner, uint32_t address)
+{
+	const task *t = owner;
+	if (!t || !t->callback_depth) return 0;
+	const uint32_t top = callback_stack_top(t);
+	const uint32_t first = top - t->callback_depth * PTOS_AES_CALLBACK_SLOT_BYTES;
+	if (address < first || address >= top) return 0;
+	const uint32_t offset = (address - first) % PTOS_AES_CALLBACK_SLOT_BYTES;
+	return offset >= PTOS_AES_CALLBACK_GUARD_BYTES ? PTOS_AES_CALLBACK_SLOT_BYTES - offset : 0;
+}
+
 void ptos_task_aes_check_span(uint32_t address, unsigned width)
 {
 	if (address >= PTOS_ALLOC_START ||
@@ -232,18 +243,13 @@ void ptos_task_aes_check_span(uint32_t address, unsigned width)
 	if (active && active->callback_depth) {
 		const uint32_t top = callback_stack_top(active);
 		const uint32_t sp = m68k_get_reg(NULL, M68K_REG_SP);
-		const uint32_t first = top - active->callback_depth * PTOS_AES_CALLBACK_SLOT_BYTES;
 		/* A callback can use data on any of its task's live callback stacks.
 		 * Its stack pointer may only use the current stack inside the arena. */
 		if (sp >= PTOS_SUPER_STACK_END && sp < PTOS_ALLOC_START &&
 		    (sp < top - PTOS_AES_CALLBACK_STACK_BYTES || sp > top))
 			ptos_fault(sp, "guest AES callback stack pointer out of bounds");
-		if (address >= first && address < top) {
-			const uint32_t offset = (address - first) % PTOS_AES_CALLBACK_SLOT_BYTES;
-			if (offset >= PTOS_AES_CALLBACK_GUARD_BYTES && width <= PTOS_AES_CALLBACK_SLOT_BYTES - offset)
-				return;
-		}
 	}
+	if (width <= ptos_task_aes_stack_bytes(active, address)) return;
 	ptos_fault(address, "guest access outside its AES callback stack");
 }
 
@@ -318,7 +324,7 @@ int16_t ptos_task_aes_userdef(void *context, uint32_t image, uint32_t code,
                              const void *parmblock, int16_t state)
 {
 	task *owner = context;
-	if (!owner || !ptos_guest_range(code, 2) ||
+	if (!owner || ptos_guest_bytes_for(owner, code) < 2 ||
 	    owner->pid != ptos_call(GEMDOS_OP_PGETPID, 0, 0, 0, 0))
 		return state;
 	const int suspended = owner->suspended;

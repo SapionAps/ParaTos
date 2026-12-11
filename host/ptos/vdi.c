@@ -12,6 +12,15 @@ typedef struct workstation {
 } workstation;
 static workstation *workstations;
 
+#ifdef PARATOS_NATIVE_AES
+int ptos_vdi_owns(int16_t handle)
+{
+	for (const workstation *p = workstations; p; p = p->next)
+		if (p->owner == ptos_process && p->handle == handle) return 1;
+	return 0;
+}
+#endif
+
 static int guest_range(uint32_t address, uint32_t bytes, int writing)
 {
 	(void)writing;

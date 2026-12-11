@@ -67,6 +67,17 @@ void ptos_memory_destroy(void)
 
 uint32_t ptos_guest_bytes(uint32_t address)
 {
+#ifdef PARATOS_NATIVE_AES
+	return ptos_guest_bytes_for(ptos_task_aes_owner(), address);
+}
+
+uint32_t ptos_guest_bytes_for(const void *owner, uint32_t address)
+{
+	if (address >= PTOS_RAM_START && address < PTOS_SUPER_STACK_END)
+		return PTOS_SUPER_STACK_END - address;
+	if (address >= PTOS_SUPER_STACK_END && address < PTOS_ALLOC_START)
+		return ptos_task_aes_stack_bytes(owner, address);
+#endif
 	if (address >= PTOS_RAM_START && address < PTOS_RAM_END)
 		return PTOS_RAM_END - address;
 	return 0;

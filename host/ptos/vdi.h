@@ -6,6 +6,10 @@ void ptos_vdi_drop(uint32_t owner);
 void ptos_vdi_cleanup(void);
 int32_t ptos_native_vdi(paratos_vdi_pb *block);
 
+#ifdef PARATOS_NATIVE_AES
+int ptos_vdi_owns(int16_t handle);
+#endif
+
 
 #ifdef PARATOS_PTOS_VDI
 #define PTOS_LINEA_BYTES 2804u

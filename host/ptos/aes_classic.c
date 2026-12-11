@@ -28,8 +28,8 @@ enum {
 
 static void *write_span(void *context, uint32_t address, uint32_t length)
 {
-	(void)context;
-	if (!ptos_guest_range(address, length))
+	const uint32_t bytes = ptos_guest_bytes_for(context, address);
+	if (!bytes || length > bytes)
 		return NULL;
 	return (void *)(uintptr_t)address;
 }
@@ -124,6 +124,7 @@ typedef struct {
 	char *buffer, *selection;
 	const char *title;
 	const void *command;
+	void *owner;
 } classic_wait;
 
 static void wait_multi(void *argument)
@@ -155,7 +156,7 @@ static void run_native_call(void *argument)
 	case EVNT_MESAG: out[0] = mt_evnt_mesag(call->message, call->global); break;
 	case MENU_POPUP:
 		out[0] = mt_menu_popup_68k(call->tree, call->menu, in, call->selection_words,
-		                           call->global, read_span, write_span, NULL);
+		                           call->global, read_span, write_span, call->owner);
 		break;
 	case SHEL_WRITE: out[0] = mt_shel_write(in[0], in[1], in[2], call->command, call->title, call->global); break;
 	case FORM_ERROR: out[0] = mt_form_error(in[0], call->global); break;
@@ -180,14 +181,14 @@ static void run_native_call(void *argument)
 	}
 	case MENU_BAR:
 		out[0] = mt_tree_install_68k(call->tree, MENU_BAR, in[0], call->global,
-		                            read_span, write_span, NULL);
+		                            read_span, write_span, call->owner);
 		break;
 	case MENU_ICHECK:
 	case MENU_IENABLE:
 	case MENU_TNORMAL:
 	case MENU_TEXT:
 		out[0] = mt_menu_item_68k(call->tree, call->opcode, in[0], in[1], call->text,
-		                         call->global, read_span, write_span, NULL);
+		                         call->global, read_span, write_span, call->owner);
 		break;
 	case WIND_CREATE: out[0] = mt_wind_create(in[0], in[1], in[2], in[3], in[4], call->global); break;
 	case WIND_OPEN: out[0] = mt_wind_open(in[0], in[1], in[2], in[3], in[4], call->global); break;
@@ -199,7 +200,7 @@ static void run_native_call(void *argument)
 			out[0] = mt_wind_set_str(in[0], in[1], call->title, call->global);
 		else if (in[1] == WF_NEWDESK && !in[0])
 			out[0] = mt_tree_install_68k(call->tree, WIND_SET, in[4], call->global,
-			                            read_span, write_span, NULL);
+			                            read_span, write_span, call->owner);
 		else if (in[1] != WF_NEWDESK && in[1] != WF_SCREEN)
 			out[0] = mt_wind_set(in[0], in[1], in[2], in[3], in[4], in[5], call->global);
 		break;
@@ -211,7 +212,7 @@ static void run_native_call(void *argument)
 		break;
 	case OBJC_DRAW: {
 		const GRECT clip = {in[2], in[3], in[4], in[5]};
-		out[0] = mt_objc_draw_68k(call->tree, in[0], in[1], &clip, call->global, read_span, NULL);
+		out[0] = mt_objc_draw_68k(call->tree, in[0], in[1], &clip, call->global, read_span, call->owner);
 		break;
 	}
 	case FSEL_INPUT:
@@ -264,7 +265,7 @@ static void wait_form(void *argument)
 {
 	classic_wait *call = argument;
 	mt_objc_form_68k(call->tree, call->opcode, call->input, call->output,
-	                 call->global, read_span, write_span, NULL);
+	                 call->global, read_span, write_span, call->owner);
 }
 
 static void publish_global(const classic_client *client, uint32_t guest_global)
@@ -838,7 +839,7 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		if (!word_span(menu, MENU_BYTES) || !word_span(result, MENU_BYTES))
 			return 1;
 		classic_wait call = {.global = &client->global, .input = input, .output = output,
-		                     .opcode = opcode, .tree = m68k_read_memory_32(menu)};
+		                     .opcode = opcode, .tree = m68k_read_memory_32(menu), .owner = client->owner};
 		for (unsigned i = 0; i < 4; ++i)
 			call.menu[i] = m68k_read_memory_16(menu + 4 + 2 * i);
 		++client->waiting;
@@ -888,7 +889,8 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		const uint32_t message = opcode == EVNT_MESAG ? m68k_read_memory_32(addrin) : 0;
 		if (opcode == EVNT_MESAG && !word_span(message, 16))
 			return 1;
-		classic_wait call = {.global = &client->global, .input = input, .output = output, .opcode = opcode};
+		classic_wait call = {.global = &client->global, .input = input, .output = output,
+		                     .opcode = opcode, .owner = client->owner};
 		SHELW extended = {0};
 		uint16_t shell_message[8];
 		if (opcode == SHEL_WRITE) {
@@ -990,7 +992,7 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	case FORM_BUTTON:
 	case OBJC_EDIT: {
 		classic_wait call = {.global = &client->global, .input = input, .output = output,
-		                     .tree = m68k_read_memory_32(addrin), .opcode = opcode};
+		                     .tree = m68k_read_memory_32(addrin), .opcode = opcode, .owner = client->owner};
 		++client->waiting;
 		ptos_task_aes_wait(wait_form, &call);
 		--client->waiting;
@@ -1119,9 +1121,9 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 				display.width, display.height, display.cell_width, display.cell_height,
 			};
 			mt_objc_layout_68k(tree, opcode, input[0], output, &metrics,
-			                   read_span, write_span, NULL);
+			                   read_span, write_span, client->owner);
 		}
-	} else if (!mt_objc_tree_68k(tree, opcode, input, output, read_span, write_span, NULL)) {
+	} else if (!mt_objc_tree_68k(tree, opcode, input, output, read_span, write_span, client->owner)) {
 		return 1;
 	}
 publish:

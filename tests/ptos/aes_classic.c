@@ -488,13 +488,38 @@ static int check_native_dialog(void)
 	return aes_call(FORM_DIAL, 9, 1, 0) == 1 ? 0 : 137;
 }
 
-static int check_window_reset(void)
+static int check_window_edit_and_reset(void)
 {
 	input[0] = W_NAME;
 	input[1] = input[2] = 20;
 	input[3] = input[4] = 100;
 	const int window = aes_call(WIND_CREATE, 5, 1, 0);
 	if (window <= 0) return 169;
+	input[0] = window;
+	if (aes_call(WIND_OPEN, 5, 1, 0) != 1) return 176;
+	input[1] = WF_WORKXYWH;
+	if (aes_call(WIND_GET, 2, 5, 0) != 1) return 177;
+	char text[3] = "";
+	TEDINFO field = {.te_ptext = text, .te_ptmplt = "__", .te_pvalid = "9",
+	                 .te_font = IBM, .te_txtlen = sizeof(text), .te_tmplen = 3,
+	                 .te_color = 0x1180};
+	OBJECT tree[] = {
+		{NIL,1,1,G_BOX,0,NORMAL,{.index = 0x1170},output[1],output[2],output[3],output[4]},
+		{0,NIL,NIL,G_FBOXTEXT,EDITABLE|LASTOB,NORMAL,{.tedinfo = &field},6,6,40,20},
+	};
+	input[0] = 1;
+	input[1] = 0;
+	if (aes_call(EVNT_TIMER, 2, 1, 0) != 1) return 178;
+	addresses[0] = tree;
+	input[2] = 0;
+	input[3] = EDINIT;
+	if (aes_call(OBJC_EDIT, 4, 2, 1) != 1 || output[1]) return 179;
+	input[1] = '7';
+	input[3] = EDCHAR;
+	if (aes_call(OBJC_EDIT, 4, 2, 1) != 1 || output[1] != 1 || strcmp(text, "7")) return 180;
+	input[2] = output[1];
+	input[3] = EDEND;
+	if (aes_call(OBJC_EDIT, 4, 2, 1) != 1) return 181;
 	int16_t control[5] = {WIND_NEW, 0, 0, 0, 0};
 	void *block[6] = {control, global, NULL, NULL, NULL, NULL};
 	if (gem(200, block) != 0) return 170;
@@ -518,6 +543,23 @@ static int check_linea_before_graf_handle(void)
 	if (result < 0) return 174;
 	input[0] = 3;
 	return aes_call(FORM_DIAL, 9, 1, 0) == 1 ? 0 : 175;
+}
+
+static int check_nested_workstations(int16_t parent)
+{
+	int16_t control[15] = {100,0,0,11,0,0,parent};
+	int16_t settings[11] = {1,1,1,1,1,1,1,1,1,1,2};
+	int16_t device[45], sizes[12];
+	VDIPB vdi = {(VDICONTROL *)control,settings,NULL,device,sizes};
+	if (gem(115, &vdi) != 0 || control[6] <= 0 || control[6] == parent) return 183;
+	const int16_t child = control[6];
+	control[2] = control[4] = 0;
+	if (gem(115, &vdi) != 0 || control[6] <= 0 || control[6] == child) return 184;
+	control[0] = 101;
+	control[2] = control[3] = control[4] = 0;
+	if (gem(115, &vdi) != 0) return 185;
+	control[6] = child;
+	return gem(115, &vdi) == 0 ? 0 : 186;
 }
 
 static volatile int desktop_seen;
@@ -567,6 +609,11 @@ static int check_native_desktop_and_menu(int16_t character_height)
 	input[5] = 200;
 	if (aes_call(OBJC_DRAW, 6, 1, 1) != 1) return 164;
 	if (desktop_seen != prior_draws + 1) return 165;
+	desktop[2].ob_state = NORMAL;
+	input[6] = SELECTED;
+	input[7] = 1;
+	if (aes_call(OBJC_CHANGE, 8, 1, 1) != 1 || desktop_seen != prior_draws + 2 ||
+	    desktop[2].ob_state != SELECTED) return 182;
 	input[0] = 0;
 	input[1] = WF_NEWDESK;
 	input[2] = input[3] = 0;
@@ -684,7 +731,9 @@ int main(void)
 		return 112;
 	callback_workstation = output[0];
 	const int16_t character_height = output[2];
-	status = check_native_object_ops();
+	status = check_nested_workstations(callback_workstation);
+	if (!status)
+		status = check_native_object_ops();
 	if (!status)
 		status = check_native_resource();
 	if (!status)
@@ -702,7 +751,7 @@ int main(void)
 	if (!status)
 		status = check_native_desktop_and_menu(character_height);
 	if (!status)
-		status = check_window_reset();
+		status = check_window_edit_and_reset();
 	if (status) {
 		printf("68k image-free AES failed: %d\n", status);
 		return status;
