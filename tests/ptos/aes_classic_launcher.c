@@ -11,6 +11,12 @@ int main(void)
 		printf("pTOS Paratos kernel integration: FAIL (status %ld)\n", status);
 		return 1;
 	}
+	char *const exit_argv[] = {argv[0], "callback-exit", NULL};
+	status = Pexecve(0, exit_argv[0], exit_argv, envp);
+	if (status != 42) {
+		printf("pTOS Paratos USERDEF exit: FAIL (status %ld)\n", status);
+		return 1;
+	}
 	puts("pTOS Paratos kernel integration: PASS");
 	return 0;
 }

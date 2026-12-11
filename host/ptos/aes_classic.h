@@ -11,4 +11,6 @@ const char *ptos_aes_launch_command(uint32_t image, uint32_t *environment_bytes,
 void ptos_aes_set_launch_role(uint32_t image, uint32_t accessory);
 void ptos_aes_classic_drop(uint32_t image);
 int16_t ptos_aes_classic_workstation(void);
+int32_t ptos_aes_classic_wait_fd(void);
+int ptos_aes_classic_private_fd(int32_t handle);
 #endif

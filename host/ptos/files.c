@@ -4,6 +4,7 @@
 #include "memory.h"
 #include "tasks.h"
 #include "filesystem.h"
+#include "aes_classic.h"
 
 enum { FILE_LIMIT = 256, STANDARD_FILES = 6 };
 enum { GUEST_POLLNVAL = 0x20 };
@@ -88,6 +89,9 @@ void ptos_files_drop(uint32_t bp)
 
 static int private_handle(int32_t handle)
 {
+#ifdef PARATOS_NATIVE_AES
+	if (ptos_aes_classic_private_fd(handle)) return 1;
+#endif
 	if (ptos_filesystem_private_fd(handle)) return 1;
 	for (loaded_streams *s = loaded; s; s = s->next)
 	{
@@ -424,6 +428,10 @@ void ptos_files_cleanup(void)
 int32_t ptos_clone_streams_prepare(uint32_t bp, ptos_clone_streams **out)
 {
 	size_t count = 0;
+#ifdef PARATOS_NATIVE_AES
+	const int32_t aes_fd = ptos_aes_classic_wait_fd();
+	if (aes_fd >= 0) count++;
+#endif
 	for (loaded_streams *s = loaded; s; s = s->next)
 		if (s->owner == ptos_process) count += STANDARD_FILES;
 	if (!count) return 0;
@@ -431,6 +439,9 @@ int32_t ptos_clone_streams_prepare(uint32_t bp, ptos_clone_streams **out)
 	if (!clone) return PTOS_ENSMEM;
 	clone->count = 0;
 	clone->restore = 0;
+#ifdef PARATOS_NATIVE_AES
+	if (aes_fd >= 0) clone->inherited[clone->count++] = aes_fd;
+#endif
 	for (loaded_streams *s = loaded; s; s = s->next)
 	{
 		if (s->owner != ptos_process) continue;

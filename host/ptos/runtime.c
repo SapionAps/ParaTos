@@ -39,7 +39,8 @@ typedef struct task {
 #ifdef PARATOS_NATIVE_AES
 	jmp_buf *callback_fault;
 	uint32_t callback_return_pc;
-	int callback_returned, callback_failed;
+	int callback_returned, callback_failed, callback_terminating;
+	uint16_t callback_exit_status;
 	unsigned callback_depth;
 #endif
 	uint32_t bp, env;
@@ -253,16 +254,31 @@ void ptos_task_aes_check_span(uint32_t address, unsigned width)
 	ptos_fault(address, "guest access outside its AES callback stack");
 }
 
-void ptos_task_aes_finish_callback(void)
+_Noreturn void ptos_task_aes_terminate(uint16_t status)
 {
-	if (!active || !active->callback_failed) return;
+	active->callback_exit_status = status;
+	active->callback_terminating = 1;
+	longjmp(*active->callback_fault, 1);
+	__builtin_unreachable();
+}
+
+int ptos_task_aes_finish_callback(void)
+{
+	if (!active || (!active->callback_failed && !active->callback_terminating)) return 0;
 	/* The native renderer has unwound. A nested call first unwinds its
 	 * enclosing guest callback. Only the outer trap terminates the task. */
 	if (active->callback_fault)
 		longjmp(*active->callback_fault, 1);
+	if (active->callback_terminating) {
+		const uint16_t status = active->callback_exit_status;
+		active->callback_terminating = 0;
+		ptos_terminate(status);
+		return 1;
+	}
 	if (active->fault_active)
 		longjmp(active->fault_return, 1);
 	exit(1);
+	__builtin_unreachable();
 }
 
 static int16_t run_aes_userdef(task *owner, uint32_t code, const void *parmblock, volatile int16_t state)
@@ -270,7 +286,8 @@ static int16_t run_aes_userdef(task *owner, uint32_t code, const void *parmblock
 	enum { CALL_FRAME = 40, PARMBLK_BYTES = 30, TRAP_OFFSET = 38 };
 	_Static_assert(SUPER_SLOTS * PTOS_AES_CALLBACK_NESTING * PTOS_AES_CALLBACK_SLOT_BYTES ==
 	               PTOS_AES_CALLBACK_ARENA_BYTES, "AES callback stacks must match task slots");
-	if (owner->callback_failed || owner->callback_depth == PTOS_AES_CALLBACK_NESTING) return state;
+	if (owner->callback_failed || owner->callback_terminating ||
+	    owner->callback_depth == PTOS_AES_CALLBACK_NESTING) return state;
 	void *cpu = malloc(m68k_context_size());
 	if (!cpu) return state;
 	m68k_get_context(cpu);

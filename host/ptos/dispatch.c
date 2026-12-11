@@ -95,10 +95,13 @@ void dispatch_gemdos_trap(void)
 	uint32_t sp = m68k_get_reg(NULL, M68K_REG_SP);
 	uint16_t fn = word(sp, 0);
 #ifdef PARATOS_NATIVE_AES
-	if (ptos_task_aes_in_callback() &&
-	    (fn == GEMDOS_OP_PTERM || fn == GEMDOS_OP_PTERM0 || fn == GEMDOS_OP_PEXEC)) {
-		m68k_set_reg(M68K_REG_D0, PTOS_ENOSYS);
-		return;
+	if (ptos_task_aes_in_callback()) {
+		if (fn == GEMDOS_OP_PTERM || fn == GEMDOS_OP_PTERM0)
+			ptos_task_aes_terminate(fn == GEMDOS_OP_PTERM ? word(sp, 2) : 0);
+		if (fn == GEMDOS_OP_PEXEC) {
+			m68k_set_reg(M68K_REG_D0, PTOS_ENOSYS);
+			return;
+		}
 	}
 #endif
 	/* These handlers can join or suspend the native thread. Finish the
@@ -425,7 +428,7 @@ void dispatch_gem_trap(void)
 	if ((uint16_t)selector == AES_TRAP) {
 		if (ptos_defer_trap(dispatch_gem_trap)) return;
 		if (ptos_aes_classic_dispatch(m68k_get_reg(NULL, M68K_REG_D1), &result)) {
-			ptos_task_aes_finish_callback();
+			if (ptos_task_aes_finish_callback()) return;
 			m68k_set_reg(M68K_REG_D0, (uint32_t)result);
 			ptos_signal_trap_complete();
 			return;

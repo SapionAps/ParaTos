@@ -46,7 +46,8 @@ int ptos_task_aes_callback_return(void);
 int ptos_task_aes_in_callback(void);
 void ptos_task_aes_check_span(uint32_t address, unsigned width);
 uint32_t ptos_task_aes_stack_bytes(const void *owner, uint32_t address);
-void ptos_task_aes_finish_callback(void);
+int ptos_task_aes_finish_callback(void);
+_Noreturn void ptos_task_aes_terminate(uint16_t status);
 #endif
 int ptos_defer_trap(void (*dispatch)(void));
 int32_t ptos_task_go(uint32_t bp, int take_ownership, int asynchronous);

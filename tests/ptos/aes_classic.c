@@ -249,6 +249,7 @@ static int load_resource(void)
 }
 
 /* A version 4 RSC with a placeholder table and one packed colour icon. */
+enum { RSC_ICON_WIDTH = 512, RSC_ICON_HEIGHT = 512, RSC_ICON_WORDS = (RSC_ICON_WIDTH / 16) * RSC_ICON_HEIGHT };
 typedef struct {
 	RSHDR header;
 	OBJECT object;
@@ -257,11 +258,11 @@ typedef struct {
 	uint32_t table[2];
 	ICONBLK mono;
 	uint32_t variants;
-	uint16_t pixels, mask;
+	uint16_t pixels[RSC_ICON_WORDS], mask[RSC_ICON_WORDS];
 	char label[12];
 	uint16_t planes;
 	uint32_t colour_data, colour_mask, selected_data, selected_mask, next;
-	uint16_t colour_pixels, colour_bits;
+	uint16_t colour_pixels[RSC_ICON_WORDS], colour_bits[RSC_ICON_WORDS];
 } colour_resource;
 
 static int fix_colour_resource(void)
@@ -275,9 +276,9 @@ static int fix_colour_resource(void)
 		.object = {-1,-1,-1,G_CICON,OF_LASTOB,0,{.index = 0},0,0,8,1},
 		.tree = offsetof(colour_resource,object),
 		.length = sizeof(colour_resource), .colours = offsetof(colour_resource,table),
-		.table = {0,UINT32_MAX}, .mono = {.ib_wicon = 16, .ib_hicon = 1},
-		.variants = 1, .pixels = 0x8000, .mask = 0xffff, .label = "icon",
-		.planes = 1, .colour_pixels = 0x4000, .colour_bits = 0xffff
+		.table = {0,UINT32_MAX}, .mono = {.ib_wicon = RSC_ICON_WIDTH, .ib_hicon = RSC_ICON_HEIGHT},
+		.variants = 1, .pixels = {0x8000}, .mask = {0xffff}, .label = "icon",
+		.planes = 1, .colour_pixels = {0x4000}, .colour_bits = {0xffff}
 	};
 	addresses[0] = &r;
 	if (aes_call(115,0,1,1) != 1 || aes_call(115,0,1,1) != 0) return 36;
@@ -298,7 +299,7 @@ static int fix_colour_resource(void)
 	block[5] = NULL;
 	if (gem(200,block) != TOS_EIMBA) return 42;
 	const CICONBLK *icon = r.object.ob_spec.ciconblk;
-	if (!icon || r.table[0] != (uintptr_t)icon || icon->monoblk.ib_wicon != 16 ||
+	if (!icon || r.table[0] != (uintptr_t)icon || icon->monoblk.ib_wicon != RSC_ICON_WIDTH ||
 	    (uint16_t)icon->monoblk.ib_pdata[0] != 0x8000 || !icon->mainlist ||
 	    icon->mainlist->num_planes != 1 || icon->mainlist->col_data[0] != 0x4000)
 		return 38;
@@ -716,8 +717,31 @@ static int check_native_resource(void)
 	return 0;
 }
 
-int main(void)
+static WORD exit_userdef(PARMBLK *block)
 {
+	(void)block;
+	Pterm(42);
+	return 0;
+}
+
+static int exit_from_callback(void)
+{
+	USERBLK callback = {exit_userdef,0};
+	OBJECT object = {NIL,NIL,NIL,G_USERDEF,LASTOB,NORMAL,{.userblk = &callback},20,20,40,20};
+	if (aes_call(APPL_INIT, 0, 1, 0) <= 0) return 187;
+	input[7] = 100;
+	input[8] = 100;
+	if (aes_call(FORM_DIAL, 9, 1, 0) != 1) return 188;
+	addresses[0] = &object;
+	input[4] = 100;
+	input[5] = 100;
+	aes_call(OBJC_DRAW, 6, 1, 1);
+	return 189;
+}
+
+int main(int argc, char **argv)
+{
+	if (argc > 1 && !strcmp(argv[1], "callback-exit")) return exit_from_callback();
 	int client = aes_call(APPL_INIT, 0, 1, 0);
 	if (client <= 0 || global[0] != 0x0400 || global[2] != client ||
 	    aes_call(APPL_INIT, 0, 1, 0) != client)

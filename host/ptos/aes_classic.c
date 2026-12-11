@@ -50,8 +50,8 @@ enum { RSC_HEADER_BYTES = 36, RSC_TREE_OFFSET = 18, RSC_LENGTH_OFFSET = 34,
 typedef struct classic_resource {
 	struct classic_resource *next;
 	uint64_t allocation_id;
-	uint32_t image, trees;
-	uint16_t length;
+	uint32_t image, trees, length;
+	uint16_t legacy_length;
 	uint8_t owned;
 	uint8_t header[RSC_HEADER_BYTES];
 } classic_resource;
@@ -110,6 +110,21 @@ int16_t ptos_aes_classic_workstation(void)
 {
 	classic_client *client = find_client();
 	return client ? mt_graf_surface_handle(&client->global) : 0;
+}
+
+int32_t ptos_aes_classic_wait_fd(void)
+{
+	classic_client *client = find_client();
+	return client ? mt_appl_wait_fd_68k(&client->global) : PTOS_EIHNDL;
+}
+
+int ptos_aes_classic_private_fd(int32_t handle)
+{
+	const void *owner = ptos_task_aes_owner();
+	if (!owner || handle < 0) return 0;
+	for (classic_client *client = clients; client; client = client->next)
+		if (client->owner == owner && mt_appl_wait_fd_68k(&client->global) == handle) return 1;
+	return 0;
 }
 
 typedef struct {
@@ -367,21 +382,22 @@ static void publish_resource(classic_client *client, const classic_resource *res
 	uint32_t global = client->guest_global;
 	m68k_write_memory_32(global + 10, resource ? resource->trees : 0);
 	m68k_write_memory_32(global + 14, resource ? resource->image : 0);
-	m68k_write_memory_16(global + 18, resource ? resource->length : 0);
+	m68k_write_memory_16(global + 18, resource ? resource->legacy_length : 0);
 }
 
-static int fix_resource(classic_client *client, uint32_t image, uint16_t file_bytes)
+static int fix_resource(classic_client *client, uint32_t image, uint32_t file_bytes)
 {
 	if (!word_span(image, RSC_HEADER_BYTES))
 		return 0;
-	uint32_t length = m68k_read_memory_16(image + RSC_LENGTH_OFFSET);
+	const uint16_t ordinary = m68k_read_memory_16(image + RSC_LENGTH_OFFSET);
+	uint32_t length = ordinary;
 	if (length < RSC_HEADER_BYTES)
 		return 0;
 	if (m68k_read_memory_16(image) & RSC_EXTENDED) {
 		if ((length & 1) || !ptos_allocation_id(image, length + 4))
 			return 0;
 		const uint32_t extended = m68k_read_memory_32(image + length);
-		if (extended < length + 12 || extended > UINT16_MAX)
+		if (extended < length + 12)
 			return 0;
 		length = extended;
 	}
@@ -410,6 +426,7 @@ static int fix_resource(classic_client *client, uint32_t image, uint16_t file_by
 		resource->allocation_id = allocation;
 		resource->image = image;
 		resource->length = length;
+		resource->legacy_length = length <= UINT16_MAX ? length : ordinary;
 		resource->trees = image + m68k_read_memory_16(image + RSC_TREE_OFFSET);
 		resource->owned = file_bytes != 0;
 		memcpy(resource->header, original, sizeof(resource->header));
@@ -452,7 +469,7 @@ static int load_resource(classic_client *client, uint32_t address)
 	int32_t length = ptos_call(GEMDOS_OP_FSEEK, 0, fd, 2, 0);
 	int32_t image = 0;
 	uint32_t used = 0;
-	if (length >= RSC_HEADER_BYTES && length <= UINT16_MAX &&
+	if (length >= RSC_HEADER_BYTES && (uint32_t)length < PTOS_RAM_END - PTOS_ALLOC_START &&
 	    ptos_call(GEMDOS_OP_FSEEK, 0, fd, 0, 0) == 0) {
 		image = ptos_alloc(length);
 		if (image > 0) {
