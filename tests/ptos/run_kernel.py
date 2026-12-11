@@ -93,7 +93,7 @@ def check_drag(qmp_path, screenshot, deadline):
             command("screendump", filename=str(screenshot))
             magic, size, maximum, pixels = screenshot.read_bytes().split(b"\n", 3)
             width, height = map(int, size.split())
-            probes = (60, 220, 240, 370)
+            probes = (60, 220, 240, 370, 480)
             if magic != b"P6" or maximum != b"255" or width <= probes[-1] or height <= 76:
                 raise RuntimeError("Unexpected QEMU scanout format for AES drag")
             return tuple(pixels[3 * (76 * width + x):3 * (76 * width + x + 1)] for x in probes)
@@ -108,7 +108,11 @@ def check_drag(qmp_path, screenshot, deadline):
 
         receive(deadline)  # QMP greeting.
         command("qmp_capabilities")
-        original_backdrop, left_backdrop, *destination_backdrops = sample()
+        while True:
+            original_backdrop, left_backdrop, *destination_backdrops, marker = sample()
+            if marker == b"\x00\xff\x00":
+                break
+            pause(0.05)
         command("send-key", keys=[{"type": "qcode", "data": "spc"}])
         foreground = b"\xff\x00\x00"
         while sample()[0] != foreground:
@@ -133,7 +137,7 @@ def check_drag(qmp_path, screenshot, deadline):
             while True:
                 # The final frame clears x=220 and covers both sides of the
                 # destination work area. A frame at the first stop cannot pass.
-                old, left_pixel, *moved = sample()
+                old, left_pixel, *moved, _ = sample()
                 if old == original_backdrop and left_pixel == left_backdrop and moved == expected:
                     break
                 pause(0.05)

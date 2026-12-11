@@ -207,6 +207,23 @@ static int draw(short workstation)
 	return gem(115,&vdi_block) ? 29 : 0;
 }
 
+static int paint_drag_work(short window, long color)
+{
+	input[0] = BEG_UPDATE;
+	if (aes_call(107,1,1,0) != 1) return 60;
+	input[0] = window; input[1] = WF_FIRSTXYWH;
+	if (aes_call(104,2,5,0) != 1 || output[3] <= 0 || output[4] <= 0) return 61;
+	OBJECT box = {-1,-1,-1,G_BOX,OF_LASTOB,0,{.index = color},
+		output[1],output[2],output[3],output[4]};
+	addresses[0] = &box;
+	input[0] = input[1] = 0;
+	memcpy(input + 2,output + 1,4 * sizeof(*input));
+	if (aes_call(42,6,1,1) != 1) return 62;
+	input[0] = END_UPDATE;
+	if (aes_call(107,1,1,0) != 1) return 63;
+	return 0;
+}
+
 /* The runner holds the button until it observes the moved backing in scanout. */
 static int check_drag(void)
 {
@@ -214,14 +231,16 @@ static int check_drag(void)
 	if (check < 0) return 0;
 	Fclose(check);
 
-	/* Give keyboard focus to a window outside the scanout probes. The
-	 * runner captures the exposed backdrop before opening the test window. */
+	/* Paint a marker to the right of the probes on the same scanout row.
+	 * The runner waits for that row before capturing the backdrop. */
 	input[0] = NAME;
-	input[1] = 24; input[2] = 160; input[3] = 160; input[4] = 48;
+	input[1] = 430; input[2] = 32; input[3] = 160; input[4] = 96;
 	short anchor = aes_call(100,5,1,0);
 	if (anchor <= 0) return 65;
 	input[0] = anchor;
 	if (aes_call(101,5,1,0) != 1) return 66;
+	int status = paint_drag_work(anchor,0x1173);
+	if (status) return status;
 	puts("68k AES drag: BACKDROP");
 	if (aes_call(20,0,1,0) <= 0) return 67; /* evnt_keybd */
 	input[0] = anchor;
@@ -247,18 +266,8 @@ static int check_drag(void)
 			break;
 		}
 		if (message[0] != WM_REDRAW || message[3] != window) continue;
-		input[0] = BEG_UPDATE;
-		if (aes_call(107,1,1,0) != 1) return 60;
-		input[0] = window; input[1] = WF_FIRSTXYWH;
-		if (aes_call(104,2,5,0) != 1 || output[3] <= 0 || output[4] <= 0) return 61;
-		OBJECT box = {-1,-1,-1,G_BOX,OF_LASTOB,0,{.index = 0x1172},
-			output[1],output[2],output[3],output[4]};
-		addresses[0] = &box;
-		input[0] = input[1] = 0;
-		memcpy(input + 2,output + 1,4 * sizeof(*input));
-		if (aes_call(42,6,1,1) != 1) return 62;
-		input[0] = END_UPDATE;
-		if (aes_call(107,1,1,0) != 1) return 63;
+		int status = paint_drag_work(window,0x1172);
+		if (status) return status;
 	}
 	input[0] = window;
 	if (aes_call(102,1,1,0) != 1 || aes_call(103,1,1,0) != 1) return 64;
@@ -448,9 +457,9 @@ int main(void)
 	if (status) return status;
 	status = check_stream_and_storage(application);
 	if (status) return status;
-	status = draw(workstation);
-	if (status) return status;
 	status = check_drag();
+	if (status) return status;
+	status = draw(workstation);
 	if (status) return status;
 	if (in_place_overlay) {
 		/* The focused overlay check completed inside the live USERDEF. */
