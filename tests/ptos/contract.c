@@ -1130,6 +1130,20 @@ static void test_nested_supervisor_stack(void)
 	m68k_set_reg(M68K_REG_SR, 0x0300);
 }
 
+static void test_ikbd_acia(void)
+{
+	reset();
+	uint32_t sr = m68k_get_reg(NULL, M68K_REG_SR);
+	m68k_set_reg(M68K_REG_SR, sr | 0x2000);
+	assert(m68k_read_memory_8(0xfffffc00) == 2);
+	assert(m68k_read_memory_8(0xfffffc02) == 0);
+	static const uint8_t commands[] = {0x13, 0x1a, 0x12, 0x11, 0x14, 0x08};
+	for (unsigned i = 0; i < sizeof(commands); i++)
+		m68k_write_memory_8(0xfffffc02, commands[i]);
+	assert(m68k_read_memory_8(0xfffffc00) == 2);
+	m68k_set_reg(M68K_REG_SR, sr);
+}
+
 static void test_fault(void)
 {
 	reset();
@@ -1204,6 +1218,7 @@ int main(int argc, char **argv)
 	test_bad_images();
 	test_nested_supervisor_stack();
 	test_loaded_context_cleanup();
+	test_ikbd_acia();
 	test_fault();
 	test_cli();
 	ptos_allocator_destroy();

@@ -115,18 +115,25 @@ The build makes host/ptos/guest-aes/libaes.img in the CMake build directory.
 ParaTOS embeds it in para.tos, so all runtime files follow the ordinary
 native VDI installation. A standalone libaes.img on the boot disk is
 unnecessary. The guest uses the classic stack-based m68000 ABI. TRAP #2
-selector 200 redirects the emulated PC to the linker-recorded entry with the
-continuation in A2. The AESPB, objects, resource relocation and callbacks
+selector 200 saves the guest A7 and continuation in the emulator, then runs
+the linker-recorded entry on a dedicated stack. The image returns through an
+internal trap that restores A7 and the continuation. Each live invocation,
+including nested AES from USERDEF, has its own stack across task switches.
+A USERDEF callback may temporarily use an application stack and must restore
+its AES stack before returning. MiNT Psigreturn handles signal frames only.
+The AESPB, objects, resource relocation and callbacks
 all execute on the emulated CPU. Selector 115 still uses the shared VDI
 marshaller and can open a workstation on the current application's
 native CDIS redraw context.
 
 With the image enabled, membot stays at 0x00020000 and memtop is
 0x00e00000. The image is placed at memtop, with a separate read-only
-TEXT/RODATA mapping and a writable DATA/BSS mapping. Its mappings are
-non-executable on the native CPU. The emulator saves writable image data
-by guest basepage when it switches tasks, and frees transient VDI and
-CUIS resources when a guest leaves. Nested staged launches running as
+TEXT/RODATA mapping and writable space for DATA/BSS and the stack pool. Its
+mappings are non-executable on the native CPU. AES stacks are outside the
+guest heap. The emulator checks their bounds, keeps them in place while
+switching tasks and releases them on return or image teardown. It saves
+writable image data by guest basepage on task switches and frees transient
+VDI and CUIS resources when a guest leaves. Nested staged launches running as
 separate native PROCESSes receive independent CUIS endpoints. A legacy
 in-place overlay shares the native PROCESS and cannot open a second
 GUI endpoint while the parent's default endpoint is active. Private CDIS
@@ -139,8 +146,9 @@ Run the classic AES boot fixture against a configured native build with:
   ctest --test-dir build/ptos/native -R '^ptos_kernel_aes_image$' --output-on-failure
 
 The test covers the guest allocation ceiling, RSC and TEDINFO relocation,
-an embedded USERDEF callback with nested AES and VDI traps, timers,
-workstation drawing, partial appl_read, shell and window settings storage,
+preservation of live data below A7, an embedded USERDEF callback with nested
+AES and VDI traps, a concurrent guest AES call on Pclone-enabled builds,
+timers, workstation drawing, partial appl_read, shell and window settings storage,
 a staged child with a separate endpoint, and a native Pexecve launch
 initiated by shel_write with a classic environment.
 Headless and POSIX builds can omit the image.
@@ -157,9 +165,12 @@ the emulated supervisor stack. The guest heap starts at 00020000, also
 reported by membot. This lets Supexec callbacks pass their stack buffers
 to native file/console calls while preserving the low-memory shadow rules.
 
-No TT-RAM or Atari hardware/MMIO mapping is supplied. Unavailable guest
-ranges fault rather than falling through into native image/heap/stack
-memory. A fatal guest fault ends the emulation run with status 255.
+Unavailable guest ranges fault rather than falling through into native
+image/heap/stack memory. A fatal guest fault ends the emulation run with
+status 255. For GEMBench, supervisor byte reads at $FFFFFC00 and $FFFFFC02
+report an idle keyboard ACIA. Writes to its data register accept the six
+mode commands used by the benchmark. Keyboard and mouse input still go
+through AES and BIOS.
 
 Live scalar low-memory fields use native Ssystem() on every read, including
 byte/word reads within a wider field and reads crossing field boundaries.
@@ -500,7 +511,13 @@ parent's address space. Unsupported
 selectors and calls without the corresponding graphics library return -1.
 A redirected accessory retains the ELF launch role and receives its classic
 basepage in A0. Ordinary PRGs receive the basepage at 4(SP) with A0 cleared.
-ParaTOS emulated guest traps use their own guest-memory interface.
+ParaTOS emulated guest traps use their own guest-memory interface. ARM and
+x32 builds with native VDI expose a per-image Line-A table and 68k entry
+stubs. The bridge handles initialization, pixel reads and writes, solid lines with
+standard endpoints, solid spans and rectangles, mouse visibility, and raster copies. The
+font table is empty, and unsupported Line-A operations return ENOSYS.
+A target geometry outside the classic table fields returns ERANGE.
+Drawing with reversed Line-A clip bounds leaves the target untouched.
 
 The OrthoTOS CI matrix boots the staged PRG fixture both with and without
 the graphics installation, against standard and fastcall interpreters.

@@ -12,10 +12,12 @@ temporary structures have the native pointer alignment.
 
 Supported operations match the existing pTOS userspace client:
 
-- Virtual workstation open/close, polyline, text and rectangular bars.
+- Virtual workstation open/close, polyline, text, rectangular bars and ellipses.
 - Character height, line type/width/colour, text colour, fill attributes,
   writing mode, text-attribute queries and user-defined line patterns.
 - Extended workstation inquiry, pixel queries, filled rectangles and clipping.
+- Line, marker and fill attribute inquiries, cursor show/hide, mouse position
+  and button queries, and keyboard modifier queries.
 - MFDB raster copy, transformation and monochrome transparent copy, subject
   to the native client's existing format/operation restrictions.
 
@@ -29,6 +31,10 @@ are normalized only in the native temporary; GDP and unsupported Bezier selector
 retain their distinct meaning. TRAP #2 uses D0's low word, as on m68k TOS.
 Native errors, including ENOSYS, reach guest D0 unchanged. Invalid guest pointers
 return EIMBA; malformed counts return EINVAL. Unsupported operations return ENOSYS.
+
+Classic `vs_clip` and `v_show_c` read the first INTIN word even if the caller
+reports zero input words. The adapter reads the actual flag and passes it to
+native VDI. Disabling clipping can omit the rectangle.
 
 MFDB fields are converted separately from their bitmap data. Each non-screen
 bitmap is limited to 1 MiB. Planar words, packed RGB565 pixels and packed 32-bit

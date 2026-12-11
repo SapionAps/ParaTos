@@ -1,7 +1,11 @@
 #include <string.h>
 #include "host.h"
 #include "memory.h"
+#include "m68k.h"
 #include "aes_image.h"
+
+#define IKBD_ACIA_STATUS UINT32_C(0xfffffc00)
+#define IKBD_ACIA_DATA UINT32_C(0xfffffc02)
 
 static uint8_t low[PTOS_RAM_START];
 static int mapped;
@@ -71,10 +75,21 @@ void ptos_memory_destroy(void)
 	mapped = 0;
 }
 
+uint32_t ptos_guest_bytes(uint32_t address)
+{
+	if (address >= PTOS_RAM_START && address < PTOS_GUEST_HEAP_END)
+		return PTOS_GUEST_HEAP_END - address;
+#ifdef PARATOS_GUEST_AES
+	return ptos_aes_stack_bytes(address);
+#else
+	return 0;
+#endif
+}
+
 int ptos_guest_range(uint32_t address, uint32_t length)
 {
-	return address >= PTOS_RAM_START && address < PTOS_GUEST_HEAP_END &&
-		length <= PTOS_GUEST_HEAP_END - address;
+	uint32_t bytes = ptos_guest_bytes(address);
+	return bytes && length <= bytes;
 }
 
 void *ptos_guest_buffer(uint32_t address, uint32_t length)
@@ -89,11 +104,11 @@ const char *ptos_guest_string(uint32_t address, uint32_t limit)
 {
 	if (!limit)
 		ptos_fault(address, "empty string range");
-	uint32_t count = address < PTOS_GUEST_HEAP_END ? PTOS_GUEST_HEAP_END - address : 0;
+	uint32_t count = ptos_guest_bytes(address);
 	if (count > limit)
 		count = limit;
 	const char *s = ptos_guest_buffer(address, count);
-	if (!memchr(s, 0, count))
+	if (!count || !memchr(s, 0, count))
 		ptos_fault(address, "unterminated guest string");
 	return s;
 }
@@ -155,6 +170,11 @@ int32_t ptos_low_write(uint32_t address, unsigned int width, uint32_t value)
 
 static uint32_t read_value(uint32_t address, unsigned int width)
 {
+	/* GEMBench drains the receive register and polls for transmitter ready.
+	 * Present an idle IKBD. Normal input remains on the host's AES/BIOS path. */
+	if (width == 1 && (address == IKBD_ACIA_STATUS || address == IKBD_ACIA_DATA) &&
+		(m68k_get_reg(NULL, M68K_REG_SR) & 0x2000))
+		return address == IKBD_ACIA_STATUS ? 2 : 0;
 	uint32_t result = 0;
 	if (address < sizeof(low) && width <= sizeof(low) - address)
 	{
@@ -188,6 +208,24 @@ static uint32_t read_value(uint32_t address, unsigned int width)
 
 static void write_value(uint32_t address, unsigned int width, uint32_t value)
 {
+#ifdef PARATOS_GUEST_AES
+	/* Catch instructions that update A7 and write before the next hook. */
+	ptos_aes_stack_check();
+#endif
+	if (width == 1 && address == IKBD_ACIA_DATA &&
+		(m68k_get_reg(NULL, M68K_REG_SR) & 0x2000))
+	{
+		switch ((uint8_t)value)
+		{
+		case 0x08: /* Relative mouse mode */
+		case 0x11: /* Resume output */
+		case 0x12: /* Disable mouse */
+		case 0x13: /* Pause output */
+		case 0x14: /* Joystick event mode */
+		case 0x1a: /* Disable joysticks */
+			return;
+		}
+	}
 	if (address < sizeof(low))
 	{
 		if (width > sizeof(low) - address || ptos_low_write(address, width, value) < 0)

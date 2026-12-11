@@ -5,11 +5,12 @@
 #include "memory.h"
 #include "guest.h"
 #include "tasks.h"
+#include "vdi.h"
 #include "../../prg_image.h"
 
 typedef struct block {
 	struct block *next;
-	uint32_t start, size, owner;
+	uint32_t start, size, owner, prefix;
 	int image;
 #ifdef PARATOS_GUEST_AES
 	char *command;
@@ -29,6 +30,16 @@ static void release_block(block *b)
 }
 
 #ifdef PARATOS_GUEST_AES
+int ptos_stack_allocation_contains(uint32_t sp)
+{
+	/* A stack pointer can equal the top of its allocation. */
+	for (const block *b = blocks; b; b = b->next)
+		if ((b->owner == ptos_process || (b->image && b->start == ptos_process)) &&
+			sp > b->start && sp <= b->start + b->size)
+			return 1;
+	return 0;
+}
+
 const char *ptos_aes_launch_command(uint32_t image, uint32_t *environment_bytes, uint32_t *accessory)
 {
 	for (const block *b = blocks; b; b = b->next) {
@@ -82,7 +93,7 @@ int32_t ptos_alloc(int32_t size)
 	block **at = &blocks;
 	while (*at)
 	{
-		if ((found = gap(start, (*at)->start, need, &largest))) break;
+		if ((found = gap(start, (*at)->start - (*at)->prefix, need, &largest))) break;
 		start = (*at)->start + (*at)->size;
 		at = &(*at)->next;
 	}
@@ -178,6 +189,16 @@ int ptos_image_startable(uint32_t bp, int take_ownership)
 	return owned && owns_env;
 }
 
+#ifdef PARATOS_PTOS_VDI
+uint32_t ptos_linea_storage(uint32_t image)
+{
+	for (const block *b = blocks; b; b = b->next)
+		if (b->start == image && b->image && b->prefix)
+			return image - b->prefix;
+	return 0;
+}
+#endif
+
 int32_t ptos_basepage(const char *tail, const char *environment)
 {
 	uint32_t env_size = 0;
@@ -188,16 +209,28 @@ int32_t ptos_basepage(const char *tail, const char *environment)
 	int32_t env = ptos_alloc(env_size);
 	if (env < 0) return env;
 	memcpy(ptos_guest_buffer(env, env_size), environment, env_size);
+	uint32_t prefix = 0;
+#ifdef PARATOS_PTOS_VDI
+	/* Reserve the Line-A table below p_lowtpa. It lives with the image
+	 * and stays in place if the program shrinks or is started again. */
+	prefix = PTOS_LINEA_BYTES;
+#endif
 	int32_t size = ptos_alloc(-1);
-	int32_t bp = size >= BP_SIZE + 16 ? ptos_alloc(size) : PTOS_ENSMEM;
-	if (bp < 0) { ptos_free(env); return bp; }
+	int32_t allocation = size >= BP_SIZE + 16 + (int32_t)prefix
+		? ptos_alloc(size) : PTOS_ENSMEM;
+	if (allocation < 0) { ptos_free(env); return allocation; }
+	int32_t bp = allocation + prefix;
+	size -= prefix;
 	m68k_write_memory_32(bp + BP_LOW, bp);
 	m68k_write_memory_32(bp + BP_HIGH, bp + size);
 	m68k_write_memory_32(bp + BP_DTA, bp + BP_TAIL);
 	m68k_write_memory_32(bp + BP_ENV, env);
 	m68k_write_memory_32(bp + BP_PARENT, ptos_process);
 	for (block *b = blocks; b; b = b->next) {
-		if (b->start != (uint32_t)bp) continue;
+		if (b->start != (uint32_t)allocation) continue;
+		b->start = bp;
+		b->size = size;
+		b->prefix = prefix;
 		b->image = 1;
 #ifdef PARATOS_GUEST_AES
 		b->environment_bytes = env_size;

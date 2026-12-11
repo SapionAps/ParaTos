@@ -18,6 +18,7 @@ void m68k_write_memory_64(unsigned int address, uint64_t value);
 int32_t ptos_memory_init(void);
 void ptos_memory_destroy(void);
 void ptos_memory_reset_low(void);
+uint32_t ptos_guest_bytes(uint32_t address);
 void *ptos_guest_buffer(uint32_t address, uint32_t length);
 int ptos_guest_range(uint32_t address, uint32_t length);
 const char *ptos_guest_string(uint32_t address, uint32_t limit);

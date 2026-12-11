@@ -4,8 +4,12 @@
 #define AES_IMAGE_BASE 0x00e00000
 #define AES_IMAGE_LIMIT 0x01000000
 #define AES_IMAGE_PAGE 0x1000
+#define AES_STACK_BYTES 0x10000
+/* The guest memory accessors reject the low page of each slot. */
+#define AES_STACK_SLOT (AES_IMAGE_PAGE + AES_STACK_BYTES)
+#define AES_IMAGE_END_MAX (AES_IMAGE_LIMIT - AES_STACK_SLOT)
 #define AES_IMAGE_MAGIC 0x41455349
-#define AES_IMAGE_VERSION 1
+#define AES_IMAGE_VERSION 2
 #define AES_IMAGE_HEADER_BYTES 40
 
 #define AES_TRAP 200

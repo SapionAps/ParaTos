@@ -131,16 +131,18 @@ void ptos_process_cleanup(void)
 	parent_depth = super->depth = super->floor = 0;
 }
 
-void ptos_start_cpu(uint32_t bp)
+static void start_cpu(uint32_t bp, uint32_t supervisor)
 {
 #ifdef PARATOS_GUEST_AES
 	ptos_aes_select(bp);
 #endif
-	/* A nested guest inherits the unused top of the emulated supervisor
-	 * stack. Resetting it would overwrite a parent's active Supexec frame. */
-	uint32_t supervisor = parent_depth ? m68k_get_reg(NULL, M68K_REG_ISP) : super_stack;
 	guest_cpu_start(bp, m68k_read_memory_32(bp + BP_TEXT),
 		m68k_read_memory_32(bp + BP_HIGH), supervisor);
+}
+
+void ptos_start_cpu(uint32_t bp)
+{
+	start_cpu(bp,super_stack);
 }
 
 int32_t ptos_go(uint32_t bp, int take_ownership)
@@ -154,18 +156,34 @@ int32_t ptos_go(uint32_t bp, int take_ownership)
 	p->cpu = malloc(m68k_context_size());
 	if (!p->cpu) { free(p); return PTOS_ENSMEM; }
 	int32_t result = ptos_save_directories(&p->directory);
+	/* An ordinary overlay can inherit the unused supervisor stack space.
+	 * When the parent is on a private AES slot, reserve a slot for the child. */
+	uint32_t supervisor = m68k_get_reg(NULL, M68K_REG_ISP);
+#ifdef PARATOS_GUEST_AES
+	uint32_t reserved = 0;
+	if (result >= 0) result = ptos_aes_reserve_supervisor(supervisor,&reserved);
+#endif
 	if (result < 0) { free(p->cpu); free(p); return result; }
 	for (loaded_context *child = loaded; child; child = child->next)
 		if (child->bp == bp) { result = ptos_restore_directories(&child->directory); break; }
 	if (result >= 0) result = ptos_files_push(bp);
 	if (result < 0)
 	{
+#ifdef PARATOS_GUEST_AES
+		ptos_aes_finish_supervisor(reserved,0);
+#endif
 		int32_t restored = ptos_restore_directories(&p->directory);
 		free(p->cpu); free(p);
 		if (restored < 0) ptos_fault(ptos_process, "cannot restore overlay parent directory");
 		return result;
 	}
 	ptos_drop_process(bp);
+#ifdef PARATOS_GUEST_AES
+	if (reserved) {
+		ptos_aes_finish_supervisor(reserved,bp);
+		supervisor = reserved;
+	}
+#endif
 	m68k_get_context(p->cpu);
 	p->bp = ptos_process; p->super_depth = super->depth;
 	p->super_floor = super->floor;
@@ -174,7 +192,7 @@ int32_t ptos_go(uint32_t bp, int take_ownership)
 	m68k_write_memory_32(bp + BP_PARENT, ptos_process);
 	ptos_process = bp;
 	super->floor = super->depth;
-	ptos_start_cpu(bp);
+	start_cpu(bp,supervisor);
 	return 0;
 }
 
@@ -263,7 +281,7 @@ static const char *guest_env(uint32_t address, size_t *size)
 {
 	if (!address) address = m68k_read_memory_32(ptos_process + BP_ENV);
 	const char *s = ptos_guest_buffer(address, 2);
-	uint32_t max = PTOS_GUEST_HEAP_END - address;
+	uint32_t max = ptos_guest_bytes(address);
 	if (max > PTOS_GUEST_ENV_MAX) max = PTOS_GUEST_ENV_MAX;
 	for (uint32_t i = 0; i + 1 < max; i++)
 		if (!s[i] && !s[i + 1]) { *size = i + 2; return s; }

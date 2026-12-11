@@ -92,6 +92,9 @@ static int blocking_io(uint16_t fn)
 
 void dispatch_gemdos_trap(void)
 {
+#ifdef PARATOS_GUEST_AES
+	ptos_aes_instruction_end();
+#endif
 	uint32_t sp = m68k_get_reg(NULL, M68K_REG_SP);
 	uint16_t fn = word(sp, 0);
 	/* These handlers can join or suspend the native thread. Finish the
@@ -352,6 +355,9 @@ void dispatch_gemdos_trap(void)
 
 void dispatch_xbios_trap(void)
 {
+#ifdef PARATOS_GUEST_AES
+	ptos_aes_instruction_end();
+#endif
 	if (ptos_super_return()) return;
 	uint32_t sp = m68k_get_reg(NULL, M68K_REG_SP);
 	uint16_t fn = word(sp, 0);
@@ -371,6 +377,9 @@ void dispatch_xbios_trap(void)
 
 void dispatch_bios_trap(void)
 {
+#ifdef PARATOS_GUEST_AES
+	ptos_aes_instruction_end();
+#endif
 	uint32_t sp = m68k_get_reg(NULL, M68K_REG_SP);
 	uint16_t fn = word(sp, 0), device = word(sp, 2);
 	int32_t r = PTOS_ENOSYS;
@@ -399,9 +408,13 @@ void dispatch_bios_trap(void)
 }
 void dispatch_gem_trap(void)
 {
+#ifdef PARATOS_GUEST_AES
+	ptos_aes_instruction_end();
+#endif
 	int32_t result = PTOS_ENOSYS;
 	uint32_t selector = m68k_get_reg(NULL, M68K_REG_D0);
 #ifdef PARATOS_GUEST_AES
+	if (ptos_aes_return()) return;
 	if ((uint16_t)selector == AES_TRAP && ptos_aes_redirect()) return;
 	if (selector == AES_HOST_TRAP && ptos_aes_host_pc()) {
 		if (ptos_defer_trap(dispatch_gem_trap)) return;
@@ -415,5 +428,17 @@ void dispatch_gem_trap(void)
 	m68k_set_reg(M68K_REG_D0, (uint32_t)result);
 	ptos_signal_trap_complete();
 }
-void dispatch_line_a(void) { ptos_fault(m68k_get_reg(NULL, M68K_REG_PC), "Line-A is not supported"); }
+void dispatch_line_a(void)
+{
+#ifdef PARATOS_PTOS_VDI
+#ifdef PARATOS_GUEST_AES
+	ptos_aes_instruction_end();
+#endif
+	if (ptos_defer_trap(dispatch_line_a)) return;
+	ptos_linea(m68k_get_reg(NULL, M68K_REG_IR));
+	ptos_signal_trap_complete();
+#else
+	ptos_fault(m68k_get_reg(NULL, M68K_REG_PC), "Line-A is not supported");
+#endif
+}
 void dispatch_line_f(void) { ptos_fault(m68k_get_reg(NULL, M68K_REG_PC), "FPU is not supported"); }
