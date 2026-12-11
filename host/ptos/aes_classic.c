@@ -112,19 +112,17 @@ int16_t ptos_aes_classic_workstation(void)
 	return client ? mt_graf_surface_handle(&client->global) : 0;
 }
 
-int32_t ptos_aes_classic_wait_fd(void)
-{
-	classic_client *client = find_client();
-	return client ? mt_appl_wait_fd_68k(&client->global) : PTOS_EIHNDL;
-}
-
-int ptos_aes_classic_private_fd(int32_t handle)
+int32_t ptos_aes_classic_next_fd(int32_t after)
 {
 	const void *owner = ptos_task_aes_owner();
-	if (!owner || handle < 0) return 0;
-	for (classic_client *client = clients; client; client = client->next)
-		if (client->owner == owner && mt_appl_wait_fd_68k(&client->global) == handle) return 1;
-	return 0;
+	if (!owner) return PTOS_EIHNDL;
+	int32_t next = PTOS_EIHNDL;
+	for (classic_client *client = clients; client; client = client->next) {
+		if (client->owner != owner) continue;
+		const int32_t fd = mt_appl_private_fd_68k(&client->global, after);
+		if (fd >= 0 && (next < 0 || fd < next)) next = fd;
+	}
+	return next;
 }
 
 typedef struct {
