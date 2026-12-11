@@ -47,71 +47,99 @@ def verify_image(path, arch):
 
 
 def check_drag(qmp_path, screenshot, deadline):
+    def remaining(limit):
+        seconds = limit - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError("AES drag exceeded its QEMU monitor deadline")
+        return seconds
+
+    def pause(seconds):
+        time.sleep(min(seconds, remaining(deadline)))
+
     with socket.socket(socket.AF_UNIX) as connection:
-        connection.settimeout(max(1, deadline - time.monotonic()))
+        connection.settimeout(remaining(deadline))
         connection.connect(str(qmp_path))
-        with connection.makefile("rwb") as stream:
-            json.loads(stream.readline())  # QMP greeting.
+        pending = bytearray()
+        sequence = 0
 
-            def command(name, **arguments):
-                stream.write(json.dumps({"execute": name, "arguments": arguments}).encode() + b"\n")
-                stream.flush()
-                while True:
-                    response = json.loads(stream.readline())
-                    if "error" in response:
-                        raise RuntimeError(f"QMP {name}: {response['error']}")
-                    if "return" in response:
-                        return response["return"]
+        def receive(limit):
+            while b"\n" not in pending:
+                connection.settimeout(remaining(limit))
+                data = connection.recv(4096)
+                if not data:
+                    raise RuntimeError("QEMU closed the monitor connection")
+                pending.extend(data)
+            end = pending.index(b"\n")
+            response = json.loads(pending[:end])
+            del pending[:end + 1]
+            return response
 
-            def sample():
-                command("screendump", filename=str(screenshot), format="ppm")
-                magic, size, maximum, pixels = screenshot.read_bytes().split(b"\n", 3)
-                width, height = map(int, size.split())
-                if magic != b"P6" or maximum != b"255" or width <= 260 or height <= 76:
-                    raise RuntimeError("Unexpected QEMU scanout format for AES drag")
-                return tuple(pixels[3 * (76 * width + x):3 * (76 * width + x + 1)] for x in (60, 260))
+        def command(name, limit=deadline, **arguments):
+            nonlocal sequence
+            sequence += 1
+            request = {"execute": name, "arguments": arguments, "id": sequence}
+            connection.settimeout(remaining(limit))
+            connection.sendall(json.dumps(request).encode() + b"\n")
+            while True:
+                remaining(limit)
+                response = receive(limit)
+                if response.get("id") != sequence:
+                    continue
+                if "error" in response:
+                    raise RuntimeError(f"QMP {name}: {response['error']}")
+                return response["return"]
 
-            def send(*events):
-                command("input-send-event", events=list(events))
-                time.sleep(0.06)
+        def sample():
+            command("screendump", filename=str(screenshot), format="ppm")
+            magic, size, maximum, pixels = screenshot.read_bytes().split(b"\n", 3)
+            width, height = map(int, size.split())
+            if magic != b"P6" or maximum != b"255" or width <= 260 or height <= 76:
+                raise RuntimeError("Unexpected QEMU scanout format for AES drag")
+            return tuple(pixels[3 * (76 * width + x):3 * (76 * width + x + 1)] for x in (60, 260))
 
-            def motion(x, y):
-                send(*({"type": "rel", "data": {"axis": axis, "value": delta}}
-                       for axis, delta in (("x", x), ("y", y)) if delta))
+        def send(*events):
+            command("input-send-event", events=list(events))
+            pause(0.06)
 
-            def button(down):
-                send({"type": "btn", "data": {"button": "left", "down": down}})
+        def motion(x, y):
+            send(*({"type": "rel", "data": {"axis": axis, "value": delta}}
+                   for axis, delta in (("x", x), ("y", y)) if delta))
 
-            command("qmp_capabilities")
-            while time.monotonic() < deadline:
-                foreground, backdrop = sample()
-                if foreground == b"\xff\x00\x00":
-                    break
-                time.sleep(0.05)
-            else:
-                raise RuntimeError("The AES drag fixture never painted its window")
+        receive(deadline)  # QMP greeting.
+        command("qmp_capabilities")
+        while True:
+            foreground, backdrop = sample()
+            if foreground == b"\xff\x00\x00":
+                break
+            pause(0.05)
 
-            # Relative mice are supported by both virt-arm and the PC. Clamp
-            # to the upper-left corner before positioning in the title bar.
-            for _ in range(16):
-                motion(-120, -120)
-            motion(100, 40)
-            button(True)
+        # Clamp the relative pointer to the upper-left corner.
+        for _ in range(16):
+            motion(-120, -120)
+        motion(100, 40)
+        left = {"type": "btn", "data": {"button": "left", "down": True}}
+
+        def release():
+            left["data"]["down"] = False
+            command("input-send-event", time.monotonic() + 1, events=[left])
+
+        try:
+            send(left)
             motion(100, 0)
             motion(100, 0)
             expected = bytes((7 * fg + 3 * bg + 5) // 10 for fg, bg in zip(foreground, backdrop))
+            while True:
+                old, moved = sample()
+                if old != foreground and moved == expected:
+                    break
+                pause(0.05)
+        except BaseException:
             try:
-                while True:
-                    old, moved = sample()
-                    if old != foreground and moved == expected:
-                        return
-                    if time.monotonic() >= deadline:
-                        break
-                    time.sleep(0.05)
-                raise RuntimeError(f"Window contents did not move while held: {old.hex()}, {moved.hex()} "
-                                   f"(expected destination {expected.hex()})")
-            finally:
-                button(False)
+                release()
+            except Exception:
+                pass  # Preserve the original test failure.
+            raise
+        release()
 
 
 def run(args):
@@ -136,6 +164,11 @@ def run(args):
     if not enabled(machine) or (args.arch == "arm" and not enabled("CONF_WITH_USER_ASPACE")):
         raise ValueError("The prepared kernel does not match the selected architecture/address spaces")
     preview = args.aes_image and enabled("CONF_WITH_AES_OPAQUE_MOVES")
+    if preview and args.arch == "arm" and not enabled("CONF_WITH_VIRTIO_INPUT"):
+        print("Skipping AES drag check: the ARM kernel has no virtio input driver")
+        preview = False
+    if args.aes_image and args.require_opaque_drag and not preview:
+        raise ValueError("This CI job requires the opaque AES drag check")
     shared = verify_image(args.paratos, args.arch)
     for name in ("cli", "semantics", "overlay", "fault", "interpreter", "filesystem", "fs_overlay", "vdi", "vdi_overlay"):
         if (args.fixtures / (name + ".tos")).read_bytes()[:2] != b"\x60\x1a":
@@ -306,6 +339,7 @@ def main():
     parser.add_argument("--arch", required=True, choices=("arm", "x32"))
     parser.add_argument("--pclone", action="store_true")
     parser.add_argument("--aes-image", action="store_true")
+    parser.add_argument("--require-opaque-drag", action="store_true")
     for name in ("kernel-dir", "paratos", "launcher", "native-child", "filesystem-native", "fixtures", "output"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--qemu", required=True)
