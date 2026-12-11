@@ -321,6 +321,15 @@ static int check_stream_and_storage(short application)
 	addresses[0] = buffer+7;
 	if (aes_call(11,2,1,1) != 1 || strcmp(buffer,payload)) return 45;
 
+	int16_t message[8] = {0x1234, application, 0, 0x5678};
+	input[0] = application;
+	input[1] = sizeof(message);
+	addresses[0] = message;
+	if (aes_call(APPL_WRITE, 2, 1, 1) != 1) return 160;
+	memset(message, 0, sizeof(message));
+	if (aes_call(EVNT_MESAG, 0, 1, 1) != 1 || message[0] != 0x1234 ||
+	    message[1] != application || message[3] != 0x5678) return 161;
+
 	input[0] = sizeof(payload);
 	addresses[0] = (void *)payload;
 	if (aes_call(123,1,1,1) != 1) return 46; /* shel_put */
@@ -375,6 +384,15 @@ static WORD native_userdef(PARMBLK *block)
 	return block->pb_currstate;
 }
 
+static WORD change_userdef(PARMBLK *block)
+{
+	OBJECT *object = block->pb_tree + block->pb_obj;
+	if (block->pb_prevstate == NORMAL && block->pb_currstate == SELECTED &&
+	    object->ob_state == SELECTED)
+		object->ob_state = CHECKED;
+	return block->pb_currstate;
+}
+
 static int check_native_dialog(void)
 {
 	char text[5] = "";
@@ -398,6 +416,12 @@ static int check_native_dialog(void)
 	input[4] = 320;
 	input[5] = 200;
 	if (aes_call(OBJC_DRAW, 6, 1, 1) != 1 || callback_seen != 1 || nested_seen != 1) return 131;
+	callback.ub_code = change_userdef;
+	input[0] = 2;
+	input[1] = 0;
+	input[6] = SELECTED;
+	input[7] = 1;
+	if (aes_call(OBJC_CHANGE, 8, 1, 1) != 1 || tree[2].ob_state != CHECKED) return 162;
 	input[0] = 1;
 	input[1] = 0;
 	input[2] = 0;
@@ -423,6 +447,17 @@ static int check_native_dialog(void)
 	tree[3].ob_flags &= ~SELECTABLE;
 	if (aes_call(FORM_BUTTON, 2, 2, 1) != 0 || (uint16_t)output[1] != 0x8003)
 		return 150;
+
+	OBJECT radio[] = {
+		{NIL,1,3,G_BOX,0,NORMAL,{.index = 0x1170},20,20,180,90},
+		{2,NIL,NIL,G_BUTTON,SELECTABLE|RBUTTON|TOUCHEXIT,NORMAL,{.free_string = "A"},5,5,40,20},
+		{3,NIL,NIL,G_BUTTON,SELECTABLE|RBUTTON,SELECTED,{.free_string = "B"},50,5,40,20},
+		{0,NIL,NIL,G_BUTTON,LASTOB|SELECTABLE|RBUTTON,NORMAL,{.free_string = "C"},95,5,40,20},
+	};
+	addresses[0] = radio;
+	input[0] = input[1] = 1;
+	if (aes_call(FORM_BUTTON, 2, 2, 1) != 0 || output[1] != 1 ||
+	    !(radio[1].ob_state & SELECTED) || (radio[2].ob_state & SELECTED)) return 163;
 	memset(input, 0, sizeof(input));
 	input[0] = 3;
 	input[7] = 320;
@@ -430,7 +465,7 @@ static int check_native_dialog(void)
 	return aes_call(FORM_DIAL, 9, 1, 0) == 1 ? 0 : 137;
 }
 
-static int desktop_seen;
+static volatile int desktop_seen;
 static WORD desktop_userdef(PARMBLK *block)
 {
 	if (block->pb_tree == expected_callback_tree && block->pb_obj == 2 &&
@@ -468,6 +503,15 @@ static int check_native_desktop_and_menu(int16_t character_height)
 	input[0] = 5;
 	input[1] = 0;
 	if (aes_call(EVNT_TIMER, 2, 1, 0) != 1 || !desktop_seen) return 159;
+
+	const int prior_draws = desktop_seen;
+	addresses[0] = desktop;
+	input[0] = 2;
+	input[1] = input[2] = input[3] = 0;
+	input[4] = 320;
+	input[5] = 200;
+	if (aes_call(OBJC_DRAW, 6, 1, 1) != 1) return 164;
+	if (desktop_seen != prior_draws + 1) return 165;
 	input[0] = 0;
 	input[1] = WF_NEWDESK;
 	input[2] = input[3] = 0;

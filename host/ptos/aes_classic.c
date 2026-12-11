@@ -120,7 +120,7 @@ typedef struct {
 	int16_t message[8];
 	int16_t menu[4], selection_words[4];
 	char alert[256];
-	uint32_t tree;
+	uint32_t tree, text;
 	uint16_t opcode;
 	char *buffer, *selection;
 	const char *title;
@@ -139,7 +139,7 @@ static void wait_multi(void *argument)
 	                       out + 6, call->global);
 }
 
-static void wait_event(void *argument)
+static void run_native_call(void *argument)
 {
 	classic_wait *call = argument;
 	const int16_t *in = call->input;
@@ -167,6 +167,45 @@ static void wait_event(void *argument)
 		break;
 	case WIND_UPDATE:
 		out[0] = mt_wind_update(in[0], call->global);
+		break;
+	case GRAF_MBOX:
+		out[0] = mt_graf_mbox(in[0], in[1], in[2], in[3], in[4], in[5], call->global);
+		break;
+	case GRAF_GROWBOX:
+	case GRAF_SHRINKBOX: {
+		const GRECT small = {in[0], in[1], in[2], in[3]};
+		const GRECT large = {in[4], in[5], in[6], in[7]};
+		out[0] = call->opcode == GRAF_GROWBOX ? mt_graf_growbox_grect(&small, &large, call->global) :
+		                                       mt_graf_shrinkbox_grect(&small, &large, call->global);
+		break;
+	}
+	case MENU_BAR:
+		out[0] = mt_tree_install_68k(call->tree, MENU_BAR, in[0], call->global,
+		                            read_span, write_span, NULL);
+		break;
+	case MENU_ICHECK:
+	case MENU_IENABLE:
+	case MENU_TNORMAL:
+	case MENU_TEXT:
+		out[0] = mt_menu_item_68k(call->tree, call->opcode, in[0], in[1], call->text,
+		                         call->global, read_span, write_span, NULL);
+		break;
+	case WIND_CREATE: out[0] = mt_wind_create(in[0], in[1], in[2], in[3], in[4], call->global); break;
+	case WIND_OPEN: out[0] = mt_wind_open(in[0], in[1], in[2], in[3], in[4], call->global); break;
+	case WIND_CLOSE: out[0] = mt_wind_close(in[0], call->global); break;
+	case WIND_DELETE: out[0] = mt_wind_delete(in[0], call->global); break;
+	case WIND_NEW: out[0] = mt_wind_new(call->global); break;
+	case WIND_SET:
+		if (in[1] == WF_NAME || in[1] == WF_INFO)
+			out[0] = mt_wind_set_str(in[0], in[1], call->title, call->global);
+		else if (in[1] == WF_NEWDESK && !in[0])
+			out[0] = mt_tree_install_68k(call->tree, WIND_SET, in[4], call->global,
+			                            read_span, write_span, NULL);
+		else if (in[1] != WF_NEWDESK && in[1] != WF_SCREEN)
+			out[0] = mt_wind_set(in[0], in[1], in[2], in[3], in[4], in[5], call->global);
+		break;
+	case WIND_GET:
+		out[0] = mt_wind_get(in[0], in[1], out + 1, out + 2, out + 3, out + 4, call->global);
 		break;
 	case FORM_DIAL:
 		out[0] = mt_form_dial(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], call->global);
@@ -792,30 +831,6 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		output[0] = 1;
 		goto publish;
 	}
-	case GRAF_MBOX:
-		output[0] = mt_graf_mbox(input[0], input[1], input[2], input[3],
-		                         input[4], input[5], &client->global);
-		goto publish;
-	case GRAF_GROWBOX:
-	case GRAF_SHRINKBOX: {
-		const GRECT small = {input[0], input[1], input[2], input[3]};
-		const GRECT large = {input[4], input[5], input[6], input[7]};
-		output[0] = opcode == GRAF_GROWBOX ? mt_graf_growbox_grect(&small, &large, &client->global) :
-		                                   mt_graf_shrinkbox_grect(&small, &large, &client->global);
-		goto publish;
-	}
-	case MENU_BAR:
-		output[0] = mt_tree_install_68k(m68k_read_memory_32(addrin), opcode, input[0], &client->global,
-		                                read_span, write_span, NULL);
-		goto publish;
-	case MENU_ICHECK:
-	case MENU_IENABLE:
-	case MENU_TNORMAL:
-	case MENU_TEXT:
-		output[0] = mt_menu_item_68k(m68k_read_memory_32(addrin), opcode, input[0], input[1],
-		                             opcode == MENU_TEXT ? m68k_read_memory_32(addrin + 4) : 0,
-		                             &client->global, read_span, write_span, NULL);
-		goto publish;
 	case MENU_POPUP: {
 		enum { MENU_BYTES = 12 };
 		const uint32_t menu = m68k_read_memory_32(addrin);
@@ -827,7 +842,7 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		for (unsigned i = 0; i < 4; ++i)
 			call.menu[i] = m68k_read_memory_16(menu + 4 + 2 * i);
 		++client->waiting;
-		ptos_task_aes_wait(wait_event, &call);
+		ptos_task_aes_wait(run_native_call, &call);
 		--client->waiting;
 		if (!client->image) {
 			ptos_aes_classic_drop(0);
@@ -846,6 +861,21 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	case EVNT_MESAG:
 	case APPL_READ:
 	case APPL_WRITE:
+	case GRAF_MBOX:
+	case GRAF_GROWBOX:
+	case GRAF_SHRINKBOX:
+	case MENU_BAR:
+	case MENU_ICHECK:
+	case MENU_IENABLE:
+	case MENU_TNORMAL:
+	case MENU_TEXT:
+	case WIND_CREATE:
+	case WIND_OPEN:
+	case WIND_CLOSE:
+	case WIND_DELETE:
+	case WIND_NEW:
+	case WIND_SET:
+	case WIND_GET:
 	case WIND_UPDATE:
 	case FORM_DIAL:
 	case OBJC_DRAW:
@@ -865,8 +895,20 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 			if (!shell_command(input, m68k_read_memory_32(addrin), m68k_read_memory_32(addrin + 4),
 			                   &call, &extended, shell_message))
 				return 1;
-		} else if (opcode == OBJC_DRAW) {
+		} else if (opcode == OBJC_DRAW || opcode == MENU_BAR || opcode == MENU_ICHECK ||
+		           opcode == MENU_IENABLE || opcode == MENU_TNORMAL || opcode == MENU_TEXT) {
 			call.tree = m68k_read_memory_32(addrin);
+			if (opcode == MENU_TEXT)
+				call.text = m68k_read_memory_32(addrin + 4);
+		} else if (opcode == WIND_SET) {
+			call.tree = ((uint32_t)(uint16_t)input[2] << 16) | (uint16_t)input[3];
+			if ((input[1] == WF_NAME || input[1] == WF_INFO) &&
+			    !(call.title = guest_text(call.tree, 256)))
+				return 1;
+		} else if (opcode == WIND_GET && (input[1] == WF_COLOR || input[1] == WF_DCOLOR)) {
+			if (inputs < 3)
+				return 1;
+			output[1] = (int16_t)m68k_read_memory_16(intin + 4);
 		} else if (opcode == APPL_READ || opcode == APPL_WRITE) {
 			const uint32_t address = m68k_read_memory_32(addrin);
 			if (input[1] < 0 || (input[1] && !ptos_guest_range(address, input[1])))
@@ -884,7 +926,7 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 			call.selection = (char *)(uintptr_t)selection;
 		}
 		++client->waiting;
-		ptos_task_aes_wait(wait_event, &call);
+		ptos_task_aes_wait(run_native_call, &call);
 		--client->waiting;
 		if (!client->image) {
 			ptos_aes_classic_drop(0);
@@ -892,6 +934,22 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		}
 		if (opcode == EVNT_MESAG && output[0])
 			publish_message(message, &call);
+		if (opcode == WIND_GET && output[0]) {
+			if (input[1] == WF_SCREEN) {
+				const uint32_t bytes = ((uint32_t)(uint16_t)output[3] << 16) | (uint16_t)output[4];
+				const uint32_t address = guest_screen_buffer(client, bytes);
+				output[0] = address != 0;
+				output[1] = address >> 16;
+				output[2] = address;
+			} else if (input[1] == WF_NEWDESK) {
+				const uint32_t native = ((uint32_t)(uint16_t)output[1] << 16) | (uint16_t)output[2];
+				const uint32_t guest = mt_tree_address_68k(WIND_SET, (const OBJECT *)(uintptr_t)native,
+				                                           &client->global);
+				output[1] = guest >> 16;
+				output[2] = guest;
+				if (native && !guest) output[0] = 0;
+			}
+		}
 		goto publish;
 	}
 	case EVNT_TIMER: {
@@ -1003,68 +1061,12 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		                                  ? (uintptr_t)value : 0);
 		goto publish;
 	}
-	case WIND_CREATE:
-		output[0] = mt_wind_create(input[0], input[1], input[2], input[3],
-		                           input[4], &client->global);
-		goto publish;
-	case WIND_OPEN:
-		output[0] = mt_wind_open(input[0], input[1], input[2], input[3],
-		                         input[4], &client->global);
-		goto publish;
-	case WIND_CLOSE:
-		output[0] = mt_wind_close(input[0], &client->global);
-		goto publish;
-	case WIND_DELETE:
-		output[0] = mt_wind_delete(input[0], &client->global);
-		goto publish;
 	case WIND_FIND:
 		output[0] = mt_wind_find(input[0], input[1], &client->global);
-		goto publish;
-	case WIND_SET:
-		if (input[1] == WF_NAME || input[1] == WF_INFO) {
-			const uint32_t address = ((uint32_t)(uint16_t)input[2] << 16) | (uint16_t)input[3];
-			const char *text = guest_text(address, 256);
-			if (!text)
-				return 1;
-			output[0] = mt_wind_set_str(input[0], input[1], text, &client->global);
-		} else if (input[1] == WF_NEWDESK && !input[0]) {
-			const uint32_t tree = ((uint32_t)(uint16_t)input[2] << 16) | (uint16_t)input[3];
-			output[0] = mt_tree_install_68k(tree, opcode, input[4], &client->global,
-			                                read_span, write_span, NULL);
-		} else if (input[1] != WF_NEWDESK && input[1] != WF_SCREEN) {
-			output[0] = mt_wind_set(input[0], input[1], input[2], input[3],
-			                        input[4], input[5], &client->global);
-		}
-		goto publish;
-	case WIND_NEW:
-		output[0] = mt_wind_new(&client->global);
 		goto publish;
 	case GRAF_MKSTATE:
 		output[0] = mt_graf_mkstate(output + 1, output + 2, output + 3, output + 4,
 		                            &client->global);
-		goto publish;
-	case WIND_GET:
-		if (input[1] == WF_COLOR || input[1] == WF_DCOLOR) {
-			if (inputs < 3)
-				return 1;
-			output[1] = (int16_t)m68k_read_memory_16(intin + 4);
-		}
-		output[0] = mt_wind_get(input[0], input[1], output + 1, output + 2,
-		                        output + 3, output + 4, &client->global);
-		if (input[1] == WF_SCREEN && output[0]) {
-			const uint32_t bytes = ((uint32_t)(uint16_t)output[3] << 16) | (uint16_t)output[4];
-			const uint32_t address = guest_screen_buffer(client, bytes);
-			output[0] = address != 0;
-			output[1] = address >> 16;
-			output[2] = address;
-		} else if (input[1] == WF_NEWDESK && output[0]) {
-			const uint32_t native = ((uint32_t)(uint16_t)output[1] << 16) | (uint16_t)output[2];
-			const uint32_t guest = mt_tree_address_68k(WIND_SET, (const OBJECT *)(uintptr_t)native,
-			                                           &client->global);
-			output[1] = guest >> 16;
-			output[2] = guest;
-			if (native && !guest) output[0] = 0;
-		}
 		goto publish;
 	case WIND_CALC:
 		output[0] = mt_wind_calc(input[0], input[1], input[2], input[3], input[4],

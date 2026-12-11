@@ -55,6 +55,9 @@ int32_t ptos_native_vdi_open_linea(int16_t *handle, uint32_t *width,
 	uint32_t *height, uint32_t *stride)
 {
 	short control[15] = {VDI_OPEN, 0, 0, 11};
+#ifdef PARATOS_NATIVE_AES
+	control[6] = ptos_aes_classic_workstation();
+#endif
 	short input[11] = {1,1,1,1,1,1,1,1,1,1,2};
 	short device[45] = {0}, sizes[12];
 	VDIPB pb = {control, input, NULL, device, sizes};

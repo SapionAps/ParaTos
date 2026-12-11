@@ -1,6 +1,7 @@
 #include <string.h>
 #include "host.h"
 #include "memory.h"
+#include "tasks.h"
 #include "m68k.h"
 
 #define IKBD_ACIA_STATUS UINT32_C(0xfffffc00)
@@ -155,6 +156,10 @@ int32_t ptos_low_write(uint32_t address, unsigned int width, uint32_t value)
 
 static uint32_t read_value(uint32_t address, unsigned int width)
 {
+#ifdef PARATOS_NATIVE_AES
+	if (address < PTOS_ALLOC_START && address >= PTOS_SUPER_STACK_END - 7)
+		ptos_task_aes_check_span(address, width, 0);
+#endif
 	/* GEMBench drains the receive register and polls for transmitter ready.
 	 * Present an idle IKBD. Normal input remains on the host's AES/BIOS path. */
 	if (width == 1 && (address == IKBD_ACIA_STATUS || address == IKBD_ACIA_DATA) &&
@@ -188,6 +193,10 @@ static uint32_t read_value(uint32_t address, unsigned int width)
 
 static void write_value(uint32_t address, unsigned int width, uint32_t value)
 {
+#ifdef PARATOS_NATIVE_AES
+	if (address < PTOS_ALLOC_START && address >= PTOS_SUPER_STACK_END - 7)
+		ptos_task_aes_check_span(address, width, 1);
+#endif
 	if (width == 1 && address == IKBD_ACIA_DATA &&
 		(m68k_get_reg(NULL, M68K_REG_SR) & 0x2000))
 	{

@@ -425,6 +425,7 @@ void dispatch_gem_trap(void)
 	if ((uint16_t)selector == AES_TRAP) {
 		if (ptos_defer_trap(dispatch_gem_trap)) return;
 		if (ptos_aes_classic_dispatch(m68k_get_reg(NULL, M68K_REG_D1), &result)) {
+			ptos_task_aes_finish_callback();
 			m68k_set_reg(M68K_REG_D0, (uint32_t)result);
 			ptos_signal_trap_complete();
 			return;

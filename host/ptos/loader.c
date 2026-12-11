@@ -30,7 +30,7 @@ static uint64_t next_allocation;
 uint64_t ptos_allocation_id(uint32_t address, uint32_t length)
 {
 	for (const block *b = blocks; b; b = b->next)
-		if (b->owner == ptos_process && address >= b->start &&
+		if (address >= b->start &&
 		    address - b->start < b->size && length <= b->size - (address - b->start))
 			return b->allocation_id;
 	return 0;

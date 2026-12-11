@@ -93,6 +93,10 @@ int main(int argc, char **argv)
 	free(env);
 	env = NULL;
 	if (result > 0) {
+#ifdef PARATOS_NATIVE_AES
+		enum { AT_PTOS_ENTRY_TYPE = 0x5006, PTOS_ENTRY_ACCESSORY = 1 };
+		ptos_aes_set_launch_role(result, auxiliary(AT_PTOS_ENTRY_TYPE) == PTOS_ENTRY_ACCESSORY);
+#endif
 		result = ptos_run_program(result);
 	}
 	else fprintf(stderr, "Paratos: cannot load %s (GEMDOS error %ld).\n", filename, (long)result);

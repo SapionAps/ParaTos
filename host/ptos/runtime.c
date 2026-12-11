@@ -39,7 +39,7 @@ typedef struct task {
 #ifdef PARATOS_NATIVE_AES
 	jmp_buf *callback_fault;
 	uint32_t callback_return_pc;
-	int callback_returned;
+	int callback_returned, callback_failed;
 	unsigned callback_depth;
 #endif
 	uint32_t bp, env;
@@ -102,8 +102,10 @@ _Noreturn void ptos_fault(uint32_t address, const char *reason)
 {
 	fprintf(stderr, "Paratos: %s at guest address %08lx\n", reason, (unsigned long)address);
 #ifdef PARATOS_NATIVE_AES
-	if (active && active->callback_fault)
+	if (active && active->callback_fault) {
+		active->callback_failed = 1;
 		longjmp(*active->callback_fault, 1);
+	}
 #endif
 	if (active && active->fault_active)
 	{
@@ -215,23 +217,58 @@ int ptos_task_aes_callback_return(void)
 	return 1;
 }
 
+static uint32_t callback_stack_top(const task *t)
+{
+	return PTOS_AES_CALLBACK_STACK_START +
+	       (t->super_slot * PTOS_AES_CALLBACK_NESTING + t->callback_depth) *
+	       PTOS_AES_CALLBACK_STACK_BYTES;
+}
+
+void ptos_task_aes_check_span(uint32_t address, unsigned width, int writing)
+{
+	if (address >= PTOS_ALLOC_START ||
+	    (address < PTOS_SUPER_STACK_END && width <= PTOS_SUPER_STACK_END - address))
+		return;
+	if (active && active->callback_depth) {
+		const uint32_t top = callback_stack_top(active);
+		const unsigned slots = writing ? 1 : active->callback_depth;
+		const uint32_t bottom = top - slots * PTOS_AES_CALLBACK_STACK_BYTES;
+		/* Reads may refer to a still-live enclosing callback's data.
+		 * Writes and individual accesses are always bounded to one slot. */
+		if (address >= bottom && address < top &&
+		    width <= PTOS_AES_CALLBACK_STACK_BYTES - ((address - bottom) % PTOS_AES_CALLBACK_STACK_BYTES))
+			return;
+	}
+	ptos_fault(address, "guest access outside its AES callback stack");
+}
+
+void ptos_task_aes_finish_callback(void)
+{
+	if (!active || !active->callback_failed) return;
+	/* The native renderer has unwound. A nested call first unwinds its
+	 * enclosing guest callback. Only the outer trap terminates the task. */
+	if (active->callback_fault)
+		longjmp(*active->callback_fault, 1);
+	if (active->fault_active)
+		longjmp(active->fault_return, 1);
+	exit(1);
+}
+
 static int16_t run_aes_userdef(task *owner, uint32_t code, const void *parmblock, volatile int16_t state)
 {
 	enum { CALL_FRAME = 40, PARMBLK_BYTES = 30, TRAP_OFFSET = 38 };
-	_Static_assert(SUPER_SLOTS * PTOS_AES_CALLBACK_NESTING * PTOS_AES_CALLBACK_STACK_BYTES ==
+	_Static_assert((1u + SUPER_SLOTS * PTOS_AES_CALLBACK_NESTING) * PTOS_AES_CALLBACK_STACK_BYTES ==
 	               PTOS_AES_CALLBACK_ARENA_BYTES, "AES callback stacks must match task slots");
-	if (owner->callback_depth == PTOS_AES_CALLBACK_NESTING) return state;
-	const unsigned slot = owner->super_slot * PTOS_AES_CALLBACK_NESTING + owner->callback_depth;
-	const uint32_t top = PTOS_SUPER_STACK_END + (slot + 1) * PTOS_AES_CALLBACK_STACK_BYTES;
+	if (owner->callback_failed || owner->callback_depth == PTOS_AES_CALLBACK_NESTING) return state;
 	void *cpu = malloc(m68k_context_size());
 	if (!cpu) return state;
 	m68k_get_context(cpu);
-	const uint32_t frame = top - CALL_FRAME;
 	const ptos_super_state saved_super = owner->super;
 	const uint32_t previous_return_pc = owner->callback_return_pc;
 	jmp_buf *const previous_fault = owner->callback_fault;
 	jmp_buf fault;
 	++owner->callback_depth;
+	const uint32_t frame = callback_stack_top(owner) - CALL_FRAME;
 	owner->callback_fault = &fault;
 	owner->callback_return_pc = frame + TRAP_OFFSET;
 	owner->callback_returned = 0;
