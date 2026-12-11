@@ -562,6 +562,15 @@ static int check_window_edit_and_reset(void)
 	input[2] = output[1];
 	input[3] = EDEND;
 	if (aes_call(OBJC_EDIT, 4, 2, 1) != 1) return 181;
+	tree[1].ob_type = G_BOX;
+	tree[1].ob_spec.index = 0x1170;
+	tree[1].ob_state = SELECTED;
+	addresses[0] = tree;
+	input[0] = 0;
+	input[1] = 1;
+	input[2] = input[3] = NORMAL;
+	aes_call(GRAF_WATCHBOX, 4, 1, 1);
+	if (tree[1].ob_state != NORMAL) return 198;
 	int16_t control[5] = {WIND_NEW, 0, 0, 0, 0};
 	void *block[6] = {control, global, NULL, NULL, NULL, NULL};
 	if (gem(200, block) != 0) return 170;
