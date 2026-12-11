@@ -123,6 +123,9 @@ add_test(NAME ptos_kernel
 		--output ${CMAKE_CURRENT_BINARY_DIR}/kernel-test)
 set_tests_properties(ptos_kernel PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
 
+if(PTOS_REQUIRE_OPAQUE_DRAG AND NOT TARGET ptos_aes_image_launcher)
+	message(FATAL_ERROR "PTOS_REQUIRE_OPAQUE_DRAG requires PARATOS_GUEST_AES")
+endif()
 if(TARGET ptos_aes_image_launcher)
 	set(PTOS_DRAG_TEST_OPTIONS)
 	if(PTOS_REQUIRE_OPAQUE_DRAG)

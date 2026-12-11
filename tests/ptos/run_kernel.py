@@ -164,10 +164,18 @@ def run(args):
     if not enabled(machine) or (args.arch == "arm" and not enabled("CONF_WITH_USER_ASPACE")):
         raise ValueError("The prepared kernel does not match the selected architecture/address spaces")
     preview = args.aes_image and enabled("CONF_WITH_AES_OPAQUE_MOVES")
-    if preview and args.arch == "arm" and not enabled("CONF_WITH_VIRTIO_INPUT"):
-        print("Skipping AES drag check: the ARM kernel has no virtio input driver")
-        preview = False
-    if args.aes_image and args.require_opaque_drag and not preview:
+    if args.require_opaque_drag and not args.aes_image:
+        raise ValueError("--require-opaque-drag requires --aes-image")
+    if preview and args.arch == "arm":
+        missing = [driver for driver in ("CONF_WITH_VIRTIO_INPUT", "CONF_WITH_VIRTIO_GPU")
+                   if not enabled(driver)]
+        if missing:
+            reason = "The ARM AES drag check requires " + " and ".join(missing)
+            if args.require_opaque_drag:
+                raise ValueError(reason)
+            print("Skipping AES drag check. " + reason)
+            preview = False
+    if args.require_opaque_drag and not preview:
         raise ValueError("This CI job requires the opaque AES drag check")
     shared = verify_image(args.paratos, args.arch)
     for name in ("cli", "semantics", "overlay", "fault", "interpreter", "filesystem", "fs_overlay", "vdi", "vdi_overlay"):
