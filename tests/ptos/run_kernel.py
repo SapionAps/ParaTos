@@ -93,9 +93,10 @@ def check_drag(qmp_path, screenshot, deadline):
             command("screendump", filename=str(screenshot), format="ppm")
             magic, size, maximum, pixels = screenshot.read_bytes().split(b"\n", 3)
             width, height = map(int, size.split())
-            if magic != b"P6" or maximum != b"255" or width <= 260 or height <= 76:
+            if magic != b"P6" or maximum != b"255" or width <= 320 or height <= 76:
                 raise RuntimeError("Unexpected QEMU scanout format for AES drag")
-            return tuple(pixels[3 * (76 * width + x):3 * (76 * width + x + 1)] for x in (60, 260))
+            # x=320 only enters the preview after the second motion.
+            return tuple(pixels[3 * (76 * width + x):3 * (76 * width + x + 1)] for x in (60, 320))
 
         def send(*events):
             command("input-send-event", events=list(events))
