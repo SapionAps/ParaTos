@@ -22,11 +22,12 @@ static int32_t open_guest(VDIPB *pb)
 #endif
 	const char *descriptor = getenv("PTOS_VDI_SURFACE");
 	if (!descriptor || !*descriptor) return PTOS_ENOSYS;
-	int fd = 0;
+	int32_t fd = 0;
 	for (; *descriptor; ++descriptor) {
+		int digit = *descriptor - '0';
 		if (*descriptor < '0' || *descriptor > '9') return PTOS_EINVAL;
-		fd = fd * 10 + *descriptor - '0';
-		if (fd > INT16_MAX) return PTOS_EINVAL;
+		if (fd > (INT32_MAX - digit) / 10) return PTOS_EINVAL;
+		fd = fd * 10 + digit;
 	}
 	VDI_SURFACE *surface;
 	int32_t status = vdi_surface_map(fd, 0, 0, &surface);

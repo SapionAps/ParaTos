@@ -119,7 +119,7 @@ static void remove_endpoint(aes_endpoint **at)
 	free(endpoint);
 }
 
-int ptos_aes_host_private_fd(int16_t fd)
+int ptos_aes_host_private_fd(int32_t fd)
 {
 	for (aes_endpoint *p = endpoints; p; p = p->next)
 		if ((p->wait_fd == fd || p->receipt_fd == fd) &&

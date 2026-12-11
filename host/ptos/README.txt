@@ -229,9 +229,13 @@ committed only on success. Unknown structure/command ABIs still need explicit
 adapters. Stat64 and networking remain follow-ups.
 Full MiNT libc startup is not yet supported.
 
-Fpipe writes two guest-order WORD handles. Fpoll and Fpoll_time64 translate the
-guest descriptors and event masks into native records while the guest CPU is
-parked. Fpoll_time64 also supports the pTOS binding-token form. Pkill uses the
+Fpipe and Fsocketpair call the legacy kernel entries and write two guest-order
+WORD handles. The legacy Frecvmsg entry reserves WORD-sized descriptor results
+before consuming a message. ParaTOS translates the guest header, rights
+array and address fields in both directions. Fpoll and Fpoll_time64 translate
+the guest descriptors and event masks into native records while the guest CPU
+is parked. Fselect converts its three 32-bit masks and retains pointer aliases.
+Fpoll_time64 also supports the pTOS binding-token form. Pkill uses the
 kernel's PROCESS IDs. Signal masks and waits use native pTOS syscalls while
 Psignal and Psigaction register a native notification routine for caught
 signals. It queues the signal for the receiving PID. ParaTOS enters the 68k

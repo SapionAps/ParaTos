@@ -59,6 +59,7 @@ static int console_test;
 enum { EXIT_ON_INPUT = 1, EXIT_BEFORE_ENTRY, EXIT_WITH_CPU_LOCK };
 static int external_exit;
 static int signal_io_test;
+static int legacy_fd_test;
 static uint32_t signal_io_mask;
 static int console_pipe[2];
 static int console_waiting;
@@ -235,6 +236,16 @@ int32_t ptos_call(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d)
 		assert(b == 1 && a);
 		((uint16_t *)a)[3] = 2;
 		return 1;
+	case GEMDOS_OP_FPOLL:
+		if (!legacy_fd_test) return PTOS_ENOSYS;
+		assert(a && b == 2 && !c && !d);
+		assert(((int32_t *)a)[0] == 0 && ((int32_t *)a)[2] == -1);
+		((uint16_t *)a)[3] = 4;
+		return 1;
+	case GEMDOS_OP_FSELECT:
+		if (!legacy_fd_test) return PTOS_ENOSYS;
+		assert(a == 1 && b && b == c && !d && *(uint32_t *)b == 1);
+		return 2;
 	case GEMDOS_OP_PCLONE: return fake_clone((const void *)a, b);
 	case GEMDOS_OP_MALLOC: {
 		stack_bytes = a;
@@ -467,6 +478,25 @@ static void test_late_signal_before_native_io(void)
 	ptos_signal_bind(NULL, 0);
 	signal_io_mask = 0;
 	signal_io_test = 0;
+}
+
+static void test_legacy_fd_translation(void)
+{
+	reset();
+	const uint32_t poll = PTOS_ALLOC_START + 0x400, mask = poll + 16;
+	legacy_fd_test = 1;
+	m68k_write_memory_32(poll, 0);
+	m68k_write_memory_16(poll + 4, 4);
+	m68k_write_memory_32(poll + 8, 65536);
+	m68k_write_memory_16(poll + 12, 4);
+	assert(ptos_file_poll_legacy(poll, 2, -1) == 2);
+	assert(m68k_read_memory_16(poll + 6) == 4);
+	assert(m68k_read_memory_16(poll + 14) == 0x20);
+
+	m68k_write_memory_32(mask, 1);
+	assert(ptos_file_select(1, mask, mask, 0) == 2);
+	assert(m68k_read_memory_32(mask) == 1);
+	legacy_fd_test = 0;
 }
 
 static void test_memory(void)
@@ -1145,6 +1175,7 @@ int main(int argc, char **argv)
 	test_memory();
 	test_keytbl();
 	test_late_signal_before_native_io();
+	test_legacy_fd_translation();
 	test_counter_wrap();
 	test_arguments();
 	test_file_lifetimes();
