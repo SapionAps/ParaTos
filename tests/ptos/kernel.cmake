@@ -56,8 +56,10 @@ if("#define CONF_WITH_EXEC_REPLACE 1" IN_LIST PTOS_KERNEL_OPTIONS AND
 	set(PTOS_EXEC_REPLACEMENT ON)
 	target_compile_definitions(ptos_kernel_launcher PRIVATE PTOS_TEST_EXEC_REPLACEMENT=1)
 endif()
+# Recent kernels always provide the scheduler. Older ones report either
+# the explicit scheduler switch or the separate native Pclone switches.
 if(NOT "#define CONF_WITH_PROCESS_FILES 0" IN_LIST PTOS_KERNEL_OPTIONS AND
-	("#define CONF_WITH_MULTITHREADING 1" IN_LIST PTOS_KERNEL_OPTIONS OR
+	(NOT "#define CONF_WITH_MULTITHREADING 0" IN_LIST PTOS_KERNEL_OPTIONS OR
 	 ("#define CONF_WITH_PCLONE 1" IN_LIST PTOS_KERNEL_OPTIONS AND
 	  "#define CONF_WITH_NATIVE_SCHED 1" IN_LIST PTOS_KERNEL_OPTIONS)))
 	set(PTOS_CLONED_GUESTS ON)

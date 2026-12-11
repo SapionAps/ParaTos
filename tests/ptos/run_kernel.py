@@ -166,9 +166,11 @@ def run(args):
     # Older kernels have a separate switch for booting the shell from disk.
     shell_option = ("CONF_EXTERNAL_CLI" if re.search(r"^#define\s+CONF_EXTERNAL_CLI\b", config, re.M)
                     else "CONF_WITH_CLI")
-    for name in ("CONF_WITH_MMAP", "CONF_WITH_ELF_LOADER", "CONF_WITH_BINFMT", shell_option):
+    for name in ("CONF_WITH_MMAP", "CONF_WITH_BINFMT", shell_option):
         if not enabled(name):
             raise ValueError("The prepared kernel must enable " + name)
+    if not enabled("CONF_WITH_ELF_LOADER", default=True):
+        raise ValueError("The prepared kernel must support native ELF executables")
     machine = "MACHINE_VIRT_ARM" if args.arch == "arm" else "MACHINE_PC_X86_64"
     if not enabled(machine) or (args.arch == "arm" and not enabled("CONF_WITH_USER_ASPACE", default=True)):
         raise ValueError("The prepared kernel does not match the selected architecture/address spaces")
