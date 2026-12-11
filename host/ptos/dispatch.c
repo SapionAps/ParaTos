@@ -80,7 +80,7 @@ static int blocking_io(uint16_t fn)
 	case GEMDOS_OP_CNECIN: case GEMDOS_OP_CCONOUT: case GEMDOS_OP_CAUXOUT:
 	case GEMDOS_OP_CPRNOUT: case GEMDOS_OP_CRAWIO: case GEMDOS_OP_CCONWS:
 	case GEMDOS_OP_CCONRS: case GEMDOS_OP_FREAD: case GEMDOS_OP_FWRITE:
-	case GEMDOS_OP_FPOLL: case GEMDOS_OP_FPOLL_TIME64:
+	case GEMDOS_OP_FPOLL: case GEMDOS_OP_FPOLL_TIME64: case GEMDOS_OP_FSELECT:
 	case GEMDOS_OP_PAUSE: case GEMDOS_OP_PSIGPAUSE: case GEMDOS_OP_PKILL:
 	case GEMDOS_OP_PSIGBLOCK: case GEMDOS_OP_PSIGSETMASK:
 	case GEMDOS_OP_PSIGNAL: case GEMDOS_OP_PSIGACTION: case GEMDOS_OP_PSIGRETURN:
@@ -173,18 +173,16 @@ void dispatch_gemdos_trap(void)
 	case GEMDOS_OP_CPRNOUT:
 	case GEMDOS_OP_CRAWIO:
 		r = ptos_task_io(fn, (int16_t)word(sp, 2), 0, 0, NULL); break;
-	case GEMDOS_OP_FCLOSE: r = ptos_file_close(word(sp, 2)); break;
+	case GEMDOS_OP_FCLOSE: r = ptos_file_close((int16_t)word(sp, 2)); break;
 	case GEMDOS_OP_FDUP: r = ptos_file_dup(word(sp, 2)); break;
 	case GEMDOS_OP_FCNTL: r = ptos_file_control(word(sp, 2), lng(sp, 4), word(sp, 8)); break;
 	case GEMDOS_OP_FPIPE: r = ptos_file_pipe(lng(sp, 2)); break;
 	case GEMDOS_OP_FPOLL_TIME64:
 		r = ptos_file_poll(lng(sp, 2), lng(sp, 6), lng(sp, 10), lng(sp, 14)); break;
-	case GEMDOS_OP_FPOLL: {
-		int32_t timeout = lng(sp, 10);
-		r = ptos_file_poll(lng(sp, 2), lng(sp, 6), timeout < 0 ? UINT32_MAX : 0,
-			timeout < 0 ? UINT32_MAX : (uint32_t)timeout);
-		break;
-	}
+	case GEMDOS_OP_FPOLL:
+		r = ptos_file_poll_legacy(lng(sp, 2), lng(sp, 6), lng(sp, 10)); break;
+	case GEMDOS_OP_FSELECT:
+		r = ptos_file_select(word(sp, 2), lng(sp, 4), lng(sp, 8), lng(sp, 12)); break;
 	case GEMDOS_OP_CCONWS: {
 		const char *guest = ptos_guest_string(lng(sp, 2), 32766);
 		size_t length = strlen(guest) + 1;
@@ -229,7 +227,7 @@ void dispatch_gemdos_trap(void)
 	case GEMDOS_OP_FWRITE: {
 		int32_t count = (int32_t)lng(sp, 4);
 		if (count < 0) { r = PTOS_EINVAL; break; }
-		int32_t handle = ptos_file_handle(word(sp, 2));
+		int32_t handle = ptos_file_handle((int16_t)word(sp, 2));
 		if (handle == PTOS_EIHNDL) { r = handle; break; }
 		void *guest = ptos_guest_buffer(lng(sp, 8), (uint32_t)count);
 		if (!count)
@@ -251,7 +249,7 @@ void dispatch_gemdos_trap(void)
 		r = ptos_call(fn, (int16_t)word(sp, 2), 0, 0, 0);
 		break;
 	case GEMDOS_OP_FSEEK: {
-		int32_t handle = ptos_file_handle(word(sp, 6));
+		int32_t handle = ptos_file_handle((int16_t)word(sp, 6));
 		r = handle == PTOS_EIHNDL ? handle : ptos_call(fn, (int32_t)lng(sp, 2), handle, word(sp, 8), 0); break;
 	}
 	case GEMDOS_OP_PGETPRIORITY:
@@ -333,7 +331,7 @@ void dispatch_gemdos_trap(void)
 	case GEMDOS_OP_FRENAME: r = ptos_call(fn, 0, path(lng(sp, 4), p1), path(lng(sp, 8), p2), 0); break;
 	case GEMDOS_OP_FDATIME: {
 		uint32_t at = lng(sp, 2); int writing = word(sp, 8);
-		int32_t handle = ptos_file_handle(word(sp, 6));
+		int32_t handle = ptos_file_handle((int16_t)word(sp, 6));
 		if (handle == PTOS_EIHNDL) { r = handle; break; }
 		uint16_t date[2];
 		if (writing) { date[0] = m68k_read_memory_16(at); date[1] = m68k_read_memory_16(at + 2); }

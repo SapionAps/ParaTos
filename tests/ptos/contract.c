@@ -59,6 +59,7 @@ static int console_test;
 enum { EXIT_ON_INPUT = 1, EXIT_BEFORE_ENTRY, EXIT_WITH_CPU_LOCK };
 static int external_exit;
 static int signal_io_test;
+static int legacy_fd_test;
 static uint32_t signal_io_mask;
 static int console_pipe[2];
 static int console_waiting;
@@ -235,6 +236,17 @@ int32_t ptos_call(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d)
 		assert(b == 1 && a);
 		((uint16_t *)a)[3] = 2;
 		return 1;
+	case GEMDOS_OP_FPOLL:
+		if (!legacy_fd_test) return PTOS_ENOSYS;
+		assert(a && b == 2 && !c && !d);
+		assert(((int32_t *)a)[0] == 0 && ((int32_t *)a)[2] == -1);
+		((uint16_t *)a)[3] = 4;
+		return 1;
+	case GEMDOS_OP_FSELECT:
+		if (!legacy_fd_test) return PTOS_ENOSYS;
+		assert(a == 1 && b && b == c && !d && *(uint32_t *)b == 3);
+		*(uint32_t *)b = 2;
+		return 2;
 	case GEMDOS_OP_PCLONE: return fake_clone((const void *)a, b);
 	case GEMDOS_OP_MALLOC: {
 		stack_bytes = a;
@@ -469,6 +481,25 @@ static void test_late_signal_before_native_io(void)
 	signal_io_test = 0;
 }
 
+static void test_legacy_fd_translation(void)
+{
+	reset();
+	const uint32_t poll = PTOS_ALLOC_START + 0x400, mask = poll + 16;
+	legacy_fd_test = 1;
+	m68k_write_memory_32(poll, 0);
+	m68k_write_memory_16(poll + 4, 4);
+	m68k_write_memory_32(poll + 8, 65536);
+	m68k_write_memory_16(poll + 12, 4);
+	assert(ptos_file_poll_legacy(poll, 2, -1) == 2);
+	assert(m68k_read_memory_16(poll + 6) == 4);
+	assert(m68k_read_memory_16(poll + 14) == 0x20);
+
+	m68k_write_memory_32(mask, 3);
+	assert(ptos_file_select(1, mask, mask, 0) == 2);
+	assert(m68k_read_memory_32(mask) == 2);
+	legacy_fd_test = 0;
+}
+
 static void test_memory(void)
 {
 	assert(ptos_guest_buffer(0x12345, 4) == (void *)(uintptr_t)0x12345);
@@ -570,6 +601,11 @@ static void test_file_lifetimes(void)
 	assert(ptos_files_init() == 0);
 	int32_t parent = ptos_file_open(GEMDOS_OP_FOPEN, "contract-files.tmp", 2);
 	assert(parent >= 6);
+	/* A full-width AES argument must not acquire or close its low 16-bit alias. */
+	assert(ptos_file_handle(parent + 0x10000) == PTOS_EIHNDL);
+	assert(ptos_file_close(parent + 0x10000) == PTOS_EIHNDL);
+	assert(ptos_file_handle(parent) == parent && fcntl(parent, F_GETFD) >= 0);
+	assert(ptos_file_handle(-1) == -1 && ptos_file_handle(-2) == -2 && ptos_file_handle(-3) == -3);
 	int before = 0;
 	for (int i = 6; i < 1024; i++) before += fcntl(i, F_GETFD) >= 0;
 	fail_dup = 1;
@@ -1159,6 +1195,7 @@ int main(int argc, char **argv)
 	test_memory();
 	test_keytbl();
 	test_late_signal_before_native_io();
+	test_legacy_fd_translation();
 	test_counter_wrap();
 	test_arguments();
 	test_file_lifetimes();

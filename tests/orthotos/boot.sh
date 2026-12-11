@@ -59,7 +59,7 @@ for api in cmpt_dopendir cmpt_dreaddir cmpt_dxreaddir cmpt_drewinddir cmpt_dclos
     "${prefix}nm" -Du "$interpreter" | grep -q " U $api$"
 done
 src=$(dirname "$0")
-"${prefix}gcc" -m68000 -Os -ffreestanding -fno-builtin -nostdlib -no-pie \
+"${prefix}gcc" -m68000 -Os -ffreestanding -fno-builtin -nostdlib -no-pie -DPTLIBC_LEGACY_GEMDOS_FDS \
 	-include "$kernel/obj/autoconf.h" -I"$kernel/lib/pt-libc/include" -iquote "$kernel/include" -Wl,-m,m68kmintelf,-e,_start,--build-id=none \
 	"$src/staged.S" "$src/staged.c" "$src/graphics.c" $vdi_define -I"$kernel/lib/gemlib" -I"$kernel/lib/vdi/include" -o "$work/STAGED.PRG"
 set --
@@ -105,7 +105,7 @@ for i in $(seq 1 40); do
 		grep -Fq 'OrthoTOS raw libcmpt traps: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -F 'OrthoTOS read-only XBIOS Keytbl: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -E 'OrthoTOS (raw Pfork wildcard inheritance|unavailable Pfork preserves wildcard search): PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
-		grep -F 'OrthoTOS staged Pexec with a full file table and active Fsfirst: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+		grep -F 'OrthoTOS staged Pexec with descriptor pressure and active Fsfirst: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS native staged Pexec: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS raw shared-VM DTA isolation: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		echo 'OrthoTOS raw libcmpt traps: PASS'

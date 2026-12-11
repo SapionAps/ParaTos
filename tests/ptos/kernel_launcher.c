@@ -19,7 +19,7 @@ static char *const cli_classic_env[] = {"DEMO=present", "CHECKARGV0=", NULL};
 static char *const cli_relaunch_env[] = {"DEMO=relaunch", NULL};
 static char *const cli_argv_limit_env[] = {"DEMO=argv-limit", NULL};
 #ifdef PTOS_TEST_VDI_AVAILABLE
-static char surface_variable[sizeof("PTOS_VDI_SURFACE=32767")];
+static char surface_variable[sizeof("PTOS_VDI_SURFACE=2147483647")];
 static char *const vdi_env[] = {"VDI=required", surface_variable, NULL};
 #else
 static char *const vdi_env[] = {"VDI=absent", NULL};
@@ -59,6 +59,29 @@ static int userspace(void)
 #error Unsupported native test architecture
 #endif
 }
+
+#if defined(GEMDOS_FFORCE32) && !defined(PTOS_TEST_VDI_ONLY)
+static int check_high_inheritance(void)
+{
+	static char *const env[] = {"DEMO=present", "CHECK_HIGH_FD=1", NULL};
+	const long high = 65536;
+	int ok = 0;
+	char byte = 0;
+	long fd = Fcreate("HIGHFD.TMP", 0);
+	if (fd < 0) return 0;
+	if (Fwrite(fd, 1, "H") == 1 && Fseek(0, fd, 0) == 0 &&
+	    trap_1_wll(GEMDOS_FFORCE32, high, fd) == 0) {
+		/* Exercise the native descriptor even with legacy libc bindings. */
+		ok = Pexecve(0, "C:\\CLI.TOS", cli_args, env) == 37 &&
+			trap_1_wlll(GEMDOS_FREAD32, high, 1, (long)&byte) == 1 &&
+			byte == 'H';
+		ok = trap_1_wl(GEMDOS_FCLOSE32, high) == 0 && ok;
+	}
+	Fclose(fd);
+	Fdelete("HIGHFD.TMP");
+	return ok;
+}
+#endif
 
 int main(void)
 {
@@ -102,7 +125,7 @@ int main(void)
 #ifdef PTOS_TEST_VDI_AVAILABLE
 	CDIS_LAYOUT layout = {CDIS_XRGB8888_LE, 32, 32, 32 * 4};
 	long surface = cdis_call(CDIS_SURFACE_CREATE, &layout, sizeof(layout), 0);
-	if (surface < 0 || surface > INT16_MAX || Fcntl(surface, 0, F_SETFD) < 0) {
+	if (surface < 0 || Fcntl(surface, 0, F_SETFD) < 0) {
 		puts("pTOS Paratos kernel integration: FAIL (CDIS delegation)");
 		return 1;
 	}
@@ -124,6 +147,13 @@ int main(void)
 		}
 #ifdef PTOS_TEST_VDI_AVAILABLE
 	if (Fclose(surface) < 0) return 1;
+#endif
+#if defined(GEMDOS_FFORCE32) && !defined(PTOS_TEST_VDI_ONLY)
+	if (!check_high_inheritance()) {
+		puts("pTOS Paratos kernel integration: FAIL (inherited high descriptor)");
+		return 1;
+	}
+	puts("pTOS guest launch with inherited high descriptor: PASS");
 #endif
 	puts("pTOS Paratos kernel integration: PASS");
 	return 0;

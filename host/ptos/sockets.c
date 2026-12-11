@@ -1,11 +1,11 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
-#include <mint/mintbind.h>
 #include "m68k.h"
 #include "guest.h"
 #include "memory.h"
 #include "tasks.h"
+#include "native.h"
 #include "../../tos_errors.h"
 
 /* FreeMiNT's trap frame uses 16-bit families and descriptors, 32-bit
@@ -217,14 +217,14 @@ static int32_t guest_options(uint16_t fn, int32_t fd, uint32_t sp)
 		if (len != 4) return PTOS_EINVAL;
 		if (!ptos_guest_range(value, 4)) return PTOS_EIMBA;
 		native[0] = m68k_read_memory_32(value);
-		return Fsetsockopt(fd, level, option, native, len);
+		return ptos_native_call6(fn, fd, level, option, (intptr_t)native, len, 0);
 	}
 	if (!ptos_guest_range(len, 4)) return PTOS_EIMBA;
 	size = m68k_read_memory_32(len);
 	if (size < 0) return PTOS_EINVAL;
 	if (size > (int32_t)sizeof(native)) size = sizeof(native);
 	if (size && !ptos_guest_range(value, size)) return PTOS_EIMBA;
-	result = Fgetsockopt(fd, level, option, native, &size);
+	result = ptos_native_call6(fn, fd, level, option, (intptr_t)native, (intptr_t)&size, 0);
 	if (result >= 0)
 	{
 		for (int32_t i = 0; i < size / 4; i++) m68k_write_memory_32(value + i * 4, native[i]);
@@ -241,7 +241,7 @@ int32_t ptos_guest_socket_call(uint16_t fn, uint32_t sp)
 		int32_t protocol = m68k_read_memory_32(sp + 10);
 		if (fn == GEMDOS_OP_FSOCKET)
 		{
-			int32_t rc = Fsocket(family, type, protocol);
+			int32_t rc = ptos_call(fn, family, type, protocol, 0);
 			if (rc < 0) return rc;
 			int16_t fd = rc;
 			rc = ptos_file_adopt_handles(&fd, 1);
@@ -250,7 +250,7 @@ int32_t ptos_guest_socket_call(uint16_t fn, uint32_t sp)
 		uint32_t output = m68k_read_memory_32(sp + 14);
 		if (!ptos_guest_range(output, 4)) return PTOS_EIMBA;
 		int16_t pair[2];
-		int32_t rc = Fsocketpair(family, type, protocol, pair);
+		int32_t rc = ptos_call(fn, family, type, protocol, (intptr_t)pair);
 		if (rc < 0) return rc;
 		rc = ptos_file_adopt_handles(pair, 2);
 		if (rc < 0) return rc;
@@ -275,14 +275,14 @@ int32_t ptos_guest_socket_call(uint16_t fn, uint32_t sp)
 			return ptos_task_socket_io(fn, fd, (intptr_t)&address, len, 0, 0, 0, NULL);
 		return ptos_call(fn, fd, (intptr_t)&address, len, 0);
 	}
-	case GEMDOS_OP_FLISTEN: return Flisten(fd, first);
+	case GEMDOS_OP_FLISTEN: return ptos_call(fn, fd, first, 0, 0);
 	case GEMDOS_OP_FRECVMSG: case GEMDOS_OP_FSENDMSG:
 		return guest_message(fd, fn == GEMDOS_OP_FRECVMSG, first, m68k_read_memory_32(sp + 8));
 	case GEMDOS_OP_FRECVFROM: case GEMDOS_OP_FSENDTO:
 		return guest_datagram(fn, fd, sp);
 	case GEMDOS_OP_FSETSOCKOPT: case GEMDOS_OP_FGETSOCKOPT:
 		return guest_options(fn, fd, sp);
-	case GEMDOS_OP_FSHUTDOWN: return Fshutdown(fd, first);
+	case GEMDOS_OP_FSHUTDOWN: return ptos_call(fn, fd, first, 0, 0);
 	default: return PTOS_ENOSYS;
 	}
 }

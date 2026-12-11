@@ -31,7 +31,7 @@ typedef struct ptos_search_record {
 	uint32_t owner, address;
 	uint64_t cookie;
 	int active;
-	int16_t fd;  /* native backing while the search is active */
+	int32_t fd;  /* native backing while the search is active */
 } ptos_search_record;
 
 ptos_search_record *ptos_search_new(void);
@@ -44,7 +44,7 @@ typedef struct ptos_search_state {
 } ptos_search_state;
 
 int32_t ptos_search(uint16_t function, const char *path, uint16_t attribute);
-int ptos_filesystem_private_fd(int16_t fd);
+int ptos_filesystem_private_fd(int32_t fd);
 int32_t ptos_directory_open(const char *path, int16_t mode);
 int32_t ptos_directory_control(uint16_t fn, int32_t handle);
 int32_t ptos_directory_read(uint16_t fn, int16_t size, int32_t handle,

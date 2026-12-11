@@ -6,6 +6,7 @@
 #include <mint/basepage.h>
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
+#include <mint/poll.h>
 
 int main(int argc, char **argv)
 {
@@ -84,6 +85,11 @@ int main(int argc, char **argv)
 			!memcmp(_base->p_cmdlin, expected, sizeof(expected)) ? 40 : 8;
 	}
 	if (!env || strcmp(env, "present")) return 2;
+	if (getenv("CHECK_HIGH_FD")) {
+		POLLFD entry = {65536, POLLIN, 0};
+		if (trap_1_wlll(0x15a, (long)&entry, 1, 0) != 1 || entry.revents != POLLNVAL)
+			return 18;
+	}
 	const char *expected_name = getenv("CHECKARGV0");
 	if (expected_name && strcmp(argv[0], expected_name)) return 9;
 	int marker = expected_name && *expected_name ? 127 : 0;
