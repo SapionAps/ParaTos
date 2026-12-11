@@ -147,10 +147,10 @@ int32_t ptos_files_init(void)
 	return 0;
 }
 
-int32_t ptos_file_handle(int16_t handle)
+int32_t ptos_file_handle(int32_t handle)
 {
 	if (handle >= -3 && handle < STANDARD_FILES) return handle;
-	if (handle < STANDARD_FILES || private_handle(handle)) return PTOS_EIHNDL;
+	if (handle < STANDARD_FILES || handle > INT16_MAX || private_handle(handle)) return PTOS_EIHNDL;
 	if (!legacy) return handle;
 	if (handle >= FILE_LIMIT || !current->handles[handle]) return PTOS_EIHNDL;
 	return handle;
@@ -195,7 +195,7 @@ int32_t ptos_file_dup(int16_t handle)
 	return r;
 }
 
-int32_t ptos_file_close(int16_t handle)
+int32_t ptos_file_close(int32_t handle)
 {
 	int32_t r = ptos_file_handle(handle);
 	if (r == PTOS_EIHNDL) return r;

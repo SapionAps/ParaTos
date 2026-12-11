@@ -501,8 +501,18 @@ static int32_t guest_exec(const uint64_t a[6])
 	return result;
 }
 
+/* Classic callers can supply a WORD bit pattern. Native callers can
+ * supply a signed LONG or its zero-extended 32-bit representation. */
+static int32_t guest_file_argument(uint64_t value, int native)
+{
+	if (!native && value <= UINT16_MAX) return (int16_t)value;
+	if (value <= UINT32_MAX || value >= (uint64_t)INT32_MIN) return (int32_t)value;
+	return PTOS_EIHNDL;
+}
+
 static int32_t guest_gemdos(unsigned op, const uint64_t a[6])
 {
+	const unsigned requested = op;
 	const char *path;
 	void *buffer;
 	int32_t fd;
@@ -516,6 +526,7 @@ static int32_t guest_gemdos(unsigned op, const uint64_t a[6])
 	case GEMDOS_FSEEK32: op = GEMDOS_OP_FSEEK; break;
 	case GEMDOS_FSYNC32: op = GEMDOS_OP_FSYNC; break;
 	}
+	const int native_descriptor = requested != op;
 	switch (op) {
 	case GEMDOS_DCNTL: {
 		GEMDOS_FS_INFORMATION info;
@@ -546,16 +557,16 @@ static int32_t guest_gemdos(unsigned op, const uint64_t a[6])
 	case GEMDOS_OP_FDELETE:
 		path = path_at(a[0]);
 		return path ? ptos_call(op,(uintptr_t)path,(uint16_t)a[1],(uint16_t)a[2],0) : PTOS_EIMBA;
-	case GEMDOS_OP_FCLOSE: return ptos_file_close((int16_t)a[0]);
+	case GEMDOS_OP_FCLOSE: return ptos_file_close(guest_file_argument(a[0],native_descriptor));
 	case GEMDOS_OP_FSYNC:
-		fd = ptos_file_handle((int16_t)a[0]);
+		fd = ptos_file_handle(guest_file_argument(a[0],native_descriptor));
 		return fd == PTOS_EIHNDL ? fd : ptos_call(op,fd,0,0,0);
 	case GEMDOS_OP_FSEEK:
-		fd = ptos_file_handle((int16_t)a[1]);
+		fd = ptos_file_handle(guest_file_argument(a[1],native_descriptor));
 		return fd == PTOS_EIHNDL ? fd : ptos_call(op,(int32_t)a[0],fd,(int16_t)a[2],0);
 	case GEMDOS_OP_FREAD:
 	case GEMDOS_OP_FWRITE:
-		fd = ptos_file_handle((int16_t)a[0]);
+		fd = ptos_file_handle(guest_file_argument(a[0],native_descriptor));
 		if (fd == PTOS_EIHNDL) return fd;
 		if (a[1] > INT32_MAX) return PTOS_EIMBA;
 		buffer = ptos_aes_span(a[2],a[1],op == GEMDOS_OP_FREAD);

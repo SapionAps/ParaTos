@@ -600,6 +600,11 @@ static void test_file_lifetimes(void)
 	assert(ptos_files_init() == 0);
 	int32_t parent = ptos_file_open(GEMDOS_OP_FOPEN, "contract-files.tmp", 2);
 	assert(parent >= 6);
+	/* A full-width AES argument must not acquire or close its low 16-bit alias. */
+	assert(ptos_file_handle(parent + 0x10000) == PTOS_EIHNDL);
+	assert(ptos_file_close(parent + 0x10000) == PTOS_EIHNDL);
+	assert(ptos_file_handle(parent) == parent && fcntl(parent, F_GETFD) >= 0);
+	assert(ptos_file_handle(-1) == -1 && ptos_file_handle(-2) == -2 && ptos_file_handle(-3) == -3);
 	int before = 0;
 	for (int i = 6; i < 1024; i++) before += fcntl(i, F_GETFD) >= 0;
 	fail_dup = 1;
