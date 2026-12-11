@@ -115,7 +115,7 @@ cmake -S "$top" -B "$build/native" \
     -DPTOS_M68K_CC="$guest_cc" -DPARATOS_M68K_CC="$guest_cc" \
     -DCMAKE_TOOLCHAIN_FILE="$top/cmake/$toolchain" -DCMAKE_BUILD_TYPE=Release \
     -DPTOS_LIBCMINI_ROOT="$pt_libc" -DPTOS_LIBCMINI_ARCHIVE="$build/pt-libc/libc.a" \
-    -DPTOS_KERNEL_DIR="$kernel" -DPARATOS_GUEST_AES=ON \
+    -DPTOS_KERNEL_DIR="$kernel" -DPARATOS_GUEST_AES=ON -DPTOS_REQUIRE_OPAQUE_DRAG="${PTOS_REQUIRE_OPAQUE_DRAG:-OFF}" \
     -DPTOS_ELF_CRT0="$build/pt-libc/objs/elfcrt0.o" \
     -DPTOS_GUEST_LIBCMINI_DIR="$build/guest-pt-libc" \
     -DPTOS_M68K_TEST_DISK="$build/m68k-test-hd.img" \
@@ -124,4 +124,8 @@ cmake -S "$top" -B "$build/native" \
     -DPTOS_OVMF_DIR="${OVMF_DIR:-/usr/share/OVMF}" \
     -DPTOS_QEMU_DATA_DIR="${QEMU_DATA_DIR:-}"
 cmake --build "$build/native" -j4
-ctest --test-dir "$build/native" --output-on-failure
+if [ "${PTOS_REQUIRE_OPAQUE_DRAG:-OFF}" = ON ]; then
+    ctest --test-dir "$build/native" --output-on-failure --no-tests=error -R '^ptos_kernel_aes_image$'
+else
+    ctest --test-dir "$build/native" --output-on-failure
+fi

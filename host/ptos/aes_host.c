@@ -3,7 +3,9 @@
 
 #include "aes_image.h"
 #include "aes_host.h"
+#if __has_include("native_fd_abi.h")
 #include "native_fd_abi.h"
+#endif
 #include "host.h"
 #include "guest.h"
 #include "memory.h"
@@ -348,6 +350,9 @@ static int32_t guest_cuis(unsigned op, uint64_t a[6])
 		return r;
 	}
 	case CUIS_WINDOW_CONFIGURE:
+#ifdef CUIS_WINDOW_MOVE_PREVIEW
+	case CUIS_WINDOW_MOVE_PREVIEW:
+#endif
 	case CUIS_WINDOW_DESTROY: case CUIS_WINDOW_SHOW: case CUIS_WINDOW_HIDE:
 	case CUIS_WINDOW_RAISE: case CUIS_WINDOW_LOWER: case CUIS_FOCUS_QUERY:
 	case CUIS_DISPLAY_LOCK: case CUIS_INPUT_INTERVAL: case CUIS_MOUSE_LOCK:
@@ -362,7 +367,10 @@ static int32_t guest_cuis(unsigned op, uint64_t a[6])
 
 static int32_t endpoint_control(int32_t fd, void *data, unsigned code)
 {
-	int32_t result = ptos_call(GEMDOS_FCNTL32,fd,(uintptr_t)data,code,0);
+	int32_t result = PTOS_ENOSYS;
+#ifdef GEMDOS_FCNTL32
+	result = ptos_call(GEMDOS_FCNTL32,fd,(uintptr_t)data,code,0);
+#endif
 	if (result == PTOS_ENOSYS && fd <= INT16_MAX)
 		result = ptos_call(GEMDOS_OP_FCNTL,fd,(uintptr_t)data,code,0);
 	return result;
@@ -517,6 +525,7 @@ static int32_t guest_gemdos(unsigned op, const uint64_t a[6])
 	void *buffer;
 	int32_t fd;
 	/* Files opened by the guest AES share the guest's bounded namespace. */
+#ifdef GEMDOS_FOPEN32
 	switch (op) {
 	case GEMDOS_FOPEN32: op = GEMDOS_OP_FOPEN; break;
 	case GEMDOS_FCREATE32: op = GEMDOS_OP_FCREATE; break;
@@ -526,6 +535,7 @@ static int32_t guest_gemdos(unsigned op, const uint64_t a[6])
 	case GEMDOS_FSEEK32: op = GEMDOS_OP_FSEEK; break;
 	case GEMDOS_FSYNC32: op = GEMDOS_OP_FSYNC; break;
 	}
+#endif
 	const int native_descriptor = requested != op;
 	switch (op) {
 	case GEMDOS_DCNTL: {
@@ -588,7 +598,10 @@ static int32_t guest_gemdos(unsigned op, const uint64_t a[6])
 		path = path_at(a[0]);
 		return path ? ptos_call(op,(uintptr_t)path,0,0,0) : PTOS_EIMBA;
 	case GEMDOS_OP_SYIELD: ptos_task_yield(); return 0;
-	case GEMDOS_OP_FCNTL: case GEMDOS_FCNTL32: return guest_fcntl(a);
+#ifdef GEMDOS_FCNTL32
+	case GEMDOS_FCNTL32:
+#endif
+	case GEMDOS_OP_FCNTL: return guest_fcntl(a);
 	case GEMDOS_FPOLL_TIME64: return guest_poll(a);
 	case 0x17d: /* Maccess over the emulated address map. */
 		return a[1] <= UINT32_MAX && ptos_aes_span(a[0],a[1],a[2] == 0) ? 0 : PTOS_EIMBA;
