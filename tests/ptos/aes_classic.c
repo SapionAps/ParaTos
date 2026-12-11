@@ -362,10 +362,31 @@ static long callback_supervisor(void)
 	return Super(1L);
 }
 
+static int use_alternate_stack(void)
+{
+	static uint32_t alternate[256];
+	int16_t control[5] = {APPL_FIND,0,1,1,0}, app;
+	void *self = (void *)1;
+	void *pb[] = {control,global,NULL,&app,&self,NULL};
+	register uint32_t selector __asm__("d0") = 200;
+	register void *parameter __asm__("d1") = pb;
+	uint32_t saved, value;
+	__asm__ volatile ("move.l %%sp,%[saved]\n\t"
+		"lea 1024(%[stack]),%%sp\n\t"
+		"move.l #0x13572468,-(%%sp)\n\t"
+		"trap #2\n\t"
+		"move.l (%%sp)+,%[value]\n\t"
+		"movea.l %[saved],%%sp"
+		: "+d"(selector), "+d"(parameter), [saved] "=&a"(saved), [value] "=&d"(value)
+		: [stack] "a"(alternate)
+		: "a0", "a1", "a2", "memory", "cc");
+	return !selector && app == global[2] && value == UINT32_C(0x13572468);
+}
+
 static WORD nested_userdef(PARMBLK *block)
 {
 	if (block->pb_obj == ROOT && block->pb_parm == 0x2468L &&
-	    Supexec(callback_supervisor) == -1 && Super(1L) == 0) {
+	    Supexec(callback_supervisor) == -1 && Super(1L) == 0 && use_alternate_stack()) {
 		block->pb_tree[ROOT].ob_state = CHECKED;
 		nested_seen++;
 	}
@@ -497,13 +518,27 @@ static int check_native_dialog(void)
 
 static int check_window_edit_and_reset(void)
 {
-	input[0] = W_NAME;
+	input[0] = NAME | INFO;
 	input[1] = input[2] = 20;
 	input[3] = input[4] = 100;
 	const int window = aes_call(WIND_CREATE, 5, 1, 0);
 	if (window <= 0) return 169;
 	input[0] = window;
 	if (aes_call(WIND_OPEN, 5, 1, 0) != 1) return 176;
+	const char *const labels[] = {"Window title", "Window information"};
+	const short fields[] = {WF_NAME, WF_INFO};
+	for (unsigned i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i) {
+		input[1] = fields[i];
+		if (aes_call(WIND_GET, 2, 5, 0) != 1) return 194;
+		uint32_t label = (uint32_t)(uint16_t)output[1] << 16 | (uint16_t)output[2];
+		if (!label || *(const char *)(uintptr_t)label) return 195;
+		input[2] = (uint32_t)(uintptr_t)labels[i] >> 16;
+		input[3] = (uint32_t)(uintptr_t)labels[i];
+		if (aes_call(WIND_SET, 6, 1, 0) != 1 || aes_call(WIND_GET, 2, 5, 0) != 1)
+			return 196;
+		label = (uint32_t)(uint16_t)output[1] << 16 | (uint16_t)output[2];
+		if ((const char *)(uintptr_t)label != labels[i]) return 197;
+	}
 	input[1] = WF_WORKXYWH;
 	if (aes_call(WIND_GET, 2, 5, 0) != 1) return 177;
 	char text[3] = "";

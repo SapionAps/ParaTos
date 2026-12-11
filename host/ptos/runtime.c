@@ -43,6 +43,7 @@ typedef struct task {
 	int callback_returned, callback_failed, callback_terminating;
 	uint16_t callback_exit_status;
 	unsigned callback_depth;
+	ptos_stack_range callback_guest_stack;
 #endif
 	uint32_t bp, env;
 	int32_t stack, pid;
@@ -268,25 +269,57 @@ static int on_callback_stack(uint32_t sp)
 	       sp <= ptos_aes_callback_stack_top;
 }
 
+static int in_stack(ptos_stack_range stack, uint32_t sp)
+{
+	return stack.bottom && sp >= stack.bottom && sp <= stack.top;
+}
+
+static int loads_guest_stack(void)
+{
+	if (!in_slice) return 0;
+	const uint16_t opcode = m68k_get_reg(NULL, M68K_REG_IR);
+	const unsigned source = opcode & 63;
+	const int sp_adjustment = source == 31 || source == 39 || source == 47 || source == 55;
+	/* Inspect the instruction that just changed A7. MOVEA and LEA
+	 * can nominate a new stack; ordinary pushes and relative growth
+	 * must remain in the current stack. */
+	if ((opcode & 0xffc0) == 0x2e40) /* MOVEA.L to A7 */
+		return !sp_adjustment;
+	if ((opcode & 0xffc0) == 0x4fc0) /* LEA to A7 */
+		return source != 23 && !sp_adjustment;
+	return (opcode & 0xfff8) == 0xcf48 || (opcode & 0xf1ff) == 0xc14f ||
+	       (opcode & 0xf1ff) == 0xc18f; /* EXG involving A7 */
+}
+
 void ptos_task_aes_check_sp(void)
 {
 	const uint32_t sp = m68k_get_reg(NULL, M68K_REG_SP);
 	/* Instruction fetches also reach this check, including the fetch
 	 * after an instruction that changed A7 without accessing data. */
-	const ptos_stack_range alternate = active->super.callback_stack;
-	if (!on_callback_stack(sp) &&
-	    !(alternate.bottom && sp >= alternate.bottom && sp <= alternate.top))
-		ptos_fault(sp, "guest AES callback stack pointer out of bounds");
+	if (on_callback_stack(sp)) {
+		active->callback_guest_stack = (ptos_stack_range){0};
+		return;
+	}
+	if (in_stack(active->super.callback_stack, sp) || in_stack(active->callback_guest_stack, sp))
+		return;
+	if (loads_guest_stack()) {
+		const uint32_t bottom = ptos_stack_allocation_base(sp);
+		if (bottom && sp - bottom >= 4) {
+			active->callback_guest_stack = (ptos_stack_range){bottom, sp};
+			return;
+		}
+	}
+	ptos_fault(sp, "guest AES callback stack pointer out of bounds");
 }
 
 void ptos_task_aes_super_stack(uint32_t sp)
 {
 	if (!ptos_aes_callback_stack_top || on_callback_stack(sp)) return;
-	/* Only the supervisor traps may authorize an alternate stack. Its
-	 * lower bound is the task's supervisor slot or the guest allocation. */
+	/* Only the supervisor traps may authorize use of the task's
+	 * supervisor slot. They can also switch to a guest allocation. */
 	const uint32_t supervisor = PTOS_SUPER_STACK_END - active->super_slot * SUPER_STACK_BYTES;
 	const uint32_t bottom = sp > supervisor - SUPER_STACK_BYTES && sp <= supervisor ?
-	                        supervisor - SUPER_STACK_BYTES : ptos_stack_allocation_base(sp - 4);
+	                        supervisor - SUPER_STACK_BYTES : ptos_stack_allocation_base(sp);
 	if (!bottom || sp < bottom + 4)
 		ptos_fault(sp, "invalid guest AES callback supervisor stack");
 	active->super.callback_stack = (ptos_stack_range){bottom, sp};
@@ -330,12 +363,14 @@ static int16_t run_aes_userdef(task *owner, uint32_t code, const void *parmblock
 	if (!cpu) return state;
 	m68k_get_context(cpu);
 	const ptos_super_state saved_super = owner->super;
+	const ptos_stack_range saved_guest_stack = owner->callback_guest_stack;
 	const uint32_t previous_return_pc = owner->callback_return_pc;
 	jmp_buf *const previous_fault = owner->callback_fault;
 	jmp_buf fault;
 	++owner->callback_depth;
 	ptos_aes_callback_stack_top = callback_stack_top(owner);
 	owner->super.callback_stack = (ptos_stack_range){0};
+	owner->callback_guest_stack = (ptos_stack_range){0};
 	const uint32_t frame = ptos_aes_callback_stack_top - CALL_FRAME;
 	owner->callback_fault = &fault;
 	owner->callback_return_pc = frame + TRAP_OFFSET;
@@ -373,6 +408,7 @@ static int16_t run_aes_userdef(task *owner, uint32_t code, const void *parmblock
 	owner->callback_return_pc = previous_return_pc;
 	owner->callback_returned = 0;
 	owner->super = saved_super;
+	owner->callback_guest_stack = saved_guest_stack;
 	m68k_set_context(cpu);
 	free(cpu);
 	return result;

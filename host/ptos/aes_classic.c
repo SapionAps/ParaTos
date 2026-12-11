@@ -61,6 +61,8 @@ typedef struct classic_client {
 	uint32_t image, guest_global;
 	uint32_t screen_buffer, screen_bytes;
 	uint64_t screen_allocation;
+	uint32_t empty_label;
+	uint64_t empty_label_allocation;
 	AESGLOBAL global;
 	int waiting;
 	void *owner;
@@ -376,6 +378,8 @@ static int16_t exit_client(classic_client *client)
 	if (client->screen_buffer && ptos_allocation_id(client->screen_buffer, client->screen_bytes) ==
 	                             client->screen_allocation)
 		ptos_free(client->screen_buffer);
+	if (client->empty_label && ptos_allocation_id(client->empty_label, 1) == client->empty_label_allocation)
+		ptos_free(client->empty_label);
 	publish_global(NULL, client->guest_global);
 	free(client);
 	return 1;
@@ -396,6 +400,20 @@ static uint32_t guest_screen_buffer(classic_client *client, uint32_t bytes)
 	client->screen_bytes = bytes;
 	client->screen_allocation = ptos_allocation_id(client->screen_buffer, bytes);
 	return client->screen_buffer;
+}
+
+static uint32_t guest_window_label(classic_client *client, uint32_t label)
+{
+	if (ptos_guest_range(label, 1)) return label;
+	if (!client->empty_label ||
+	    ptos_allocation_id(client->empty_label, 1) != client->empty_label_allocation) {
+		const int32_t address = ptos_alloc(1);
+		if (address <= 0) return 0;
+		client->empty_label = (uint32_t)address;
+		client->empty_label_allocation = ptos_allocation_id(client->empty_label, 1);
+	}
+	m68k_write_memory_8(client->empty_label, 0);
+	return client->empty_label;
 }
 
 static void publish_resource(classic_client *client, const classic_resource *resource)
@@ -988,6 +1006,12 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 				output[1] = guest >> 16;
 				output[2] = guest;
 				if (native && !guest) output[0] = 0;
+			} else if (input[1] == WF_NAME || input[1] == WF_INFO) {
+				const uint32_t native = ((uint32_t)(uint16_t)output[1] << 16) | (uint16_t)output[2];
+				const uint32_t guest = guest_window_label(client, native);
+				output[0] = guest != 0;
+				output[1] = guest >> 16;
+				output[2] = guest;
 			}
 		}
 		goto publish;
