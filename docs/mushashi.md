@@ -56,17 +56,19 @@ done
 Add the same options to the pTOS cross-build command in
 [host/ptos/README.txt](../host/ptos/README.txt) to run the real-kernel suite
 on x32 and ARM. The POSIX `mushashi_execution` test checks guest registers,
-memory and exception frames, including 68000 timing against the original
-core. The trace, instruction hook, full indexed addressing and address-error
-paths can also be exercised with a separate Debug build using
-`-DCMAKE_C_FLAGS='-DM68K_EMULATE_010=1 -DM68K_EMULATE_TRACE=1 -DM68K_INSTRUCTION_HOOK=1 -DM68K_EMULATE_ADDRESS_ERROR=1'`.
+memory, 68020 indexed addressing and exception frames. It also checks
+68000 timing against the original core. The trace, instruction hook and
+address-error paths can be exercised with a separate Debug build using
+`-DCMAKE_C_FLAGS='-DM68K_EMULATE_TRACE=1 -DM68K_INSTRUCTION_HOOK=1 -DM68K_EMULATE_ADDRESS_ERROR=1'`.
 Build the `mushashi_execution` target and run
 `ctest --test-dir <build> -R '^mushashi_execution$' --output-on-failure`.
 
 ## Native pTOS binary size
 
-Release builds used the pTOS SDK's GCC 16.2.0. The baseline is ParaTOS
-`4f92dbb`. Sizes are bytes. The file size includes symbol and ELF metadata.
+The measurements below are from the dispatch change at `4c4be2c`, before
+the 68020 indexed-address fix. Native pTOS release builds used SDK GCC
+16.2.0. The baseline is ParaTOS `4f92dbb`. Sizes are bytes. The file size
+includes symbol and ELF metadata.
 
 | Platform | Dispatch | Timing | File | .text | .bss |
 | --- | --- | --- | ---: | ---: | ---: |

@@ -120,7 +120,21 @@ static void exceptions(void)
 	assert(reg(M68K_REG_D4) == 0xffffff80);
 }
 
-#if M68K_EMULATE_010
+static void scaled_pc_indexed_jump(void)
+{
+	/* jmp (18,pc,d1.l*2), the instruction from NemBench's startup. */
+	const uint16_t words[] = {0x4efb, 0x1a12};
+	start(M68K_CPU_TYPE_68020, words, 2);
+	m68k_set_reg(M68K_REG_D1, 0xfffffffd);
+	step(7);
+	assert(reg(M68K_REG_PC) == CODE + 2 + 18 - 6);
+
+	start(M68K_CPU_TYPE_68000, words, 2);
+	m68k_set_reg(M68K_REG_D1, 0xfffffffc);
+	step(14);
+	assert(reg(M68K_REG_PC) == CODE + 2 + 18 - 4);
+}
+
 static void full_indexed_address(void)
 {
 	/* move.l ([16,a0,d0.w*4],4),d2 */
@@ -134,7 +148,21 @@ static void full_indexed_address(void)
 	assert(reg(M68K_REG_D2) == 0x89abcdef);
 	assert(reg(M68K_REG_PC) == CODE + 8);
 }
-#endif
+
+static void trapv_68020_frame(void)
+{
+	const uint16_t words[] = {0x4e76}; /* trapv */
+	start(M68K_CPU_TYPE_68020, words, 1);
+	m68k_write_memory_32(7 * 4, HANDLER);
+	m68k_set_reg(M68K_REG_SR, 0x2702);
+	step(24);
+	assert(reg(M68K_REG_PC) == HANDLER);
+	assert(reg(M68K_REG_SP) == STACK - 12);
+	assert(m68k_read_memory_16(STACK - 12) == 0x2702);
+	assert(m68k_read_memory_32(STACK - 10) == CODE + 2);
+	assert(m68k_read_memory_16(STACK - 6) == 0x201c);
+	assert(m68k_read_memory_32(STACK - 4) == CODE);
+}
 
 static void stop_and_interrupt(void)
 {
@@ -236,9 +264,9 @@ int main(void)
 	m68k_init();
 	arithmetic_and_memory();
 	exceptions();
-#if M68K_EMULATE_010
+	scaled_pc_indexed_jump();
 	full_indexed_address();
-#endif
+	trapv_68020_frame();
 	stop_and_interrupt();
 	timeslice();
 #if M68K_EMULATE_ADDRESS_ERROR
