@@ -18,8 +18,8 @@ unsigned int m68k_read_memory_16(unsigned int address)
 {
 	/* A callback can change A7 on any instruction. Its next fetch must
 	 * reach the stack check, even when the code is in ordinary RAM. */
-	if (address >= ptos_direct_ram_start && address <= PTOS_RAM_END - 2 &&
-		!ptos_aes_callback_stack_top)
+	if (address - PTOS_RAM_START <= PTOS_RAM_END - PTOS_RAM_START - 2 &&
+		address >= ptos_direct_ram_start && !ptos_aes_callback_stack_top)
 	{
 		const uint8_t *bytes = (const uint8_t *)(uintptr_t)address;
 		return ((unsigned int)bytes[0] << 8) | bytes[1];
