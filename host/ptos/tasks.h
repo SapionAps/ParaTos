@@ -59,7 +59,6 @@ int16_t ptos_task_aes_userdef(void *owner, uint32_t image, uint32_t code,
 int ptos_task_aes_callback_return(void);
 int ptos_task_aes_in_callback(void);
 void ptos_task_aes_check_span(uint32_t address, unsigned width);
-extern uint32_t ptos_aes_callback_stack_top;
 void ptos_task_aes_check_sp(void);
 void ptos_task_aes_super_stack(uint32_t sp);
 uint32_t ptos_task_aes_stack_bytes(const void *owner, uint32_t address);

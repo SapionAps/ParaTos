@@ -62,15 +62,20 @@ jobs:
           done
 
   posix:
-    name: POSIX (${{ matrix.os }})
+    name: POSIX (${{ matrix.os }}, timing ${{ matrix.timing }}, threaded ${{ matrix.threaded }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        timing: ['OFF', 'ON']
+        threaded: ['OFF', 'ON']
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          -DM68K_EMULATE_TIMING=${{ matrix.timing }}
+          -DM68K_THREADED_DISPATCH=${{ matrix.threaded }}
       - run: cmake --build build -j4
       - run: ctest --test-dir build --output-on-failure
 

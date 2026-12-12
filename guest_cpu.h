@@ -2,6 +2,14 @@
 #include <stdint.h>
 #include "mushashi/m68k.h"
 
+/* Simple 68020 opcodes take a few cycles. Use a smaller instruction budget
+ * to keep host polling opportunities comparable when timing is disabled. */
+#if M68K_EMULATE_TIMING
+enum { PARATOS_GUEST_SLICE = 10000 };
+#else
+enum { PARATOS_GUEST_SLICE = 2500 };
+#endif
+
 /* A 68k PRG receives its basepage at 4(sp) and a zero return address.
  * A0 is clear for normal PRG startup, as opposed to accessory startup. */
 static inline void guest_cpu_start(uint32_t bp, uint32_t entry, uint32_t high,

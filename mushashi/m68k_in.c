@@ -72,7 +72,9 @@ must fix:
  *     M68KMAKE_OP(abcd, 8, mm, ax7) abcd, size 8, memory to memory, register X is A7
  *     M68KMAKE_OP(tst, 16, ., pcix) tst, size 16, PCIX addressing
  *
- * All opcode handler primitives end with a closing curly brace "}" at column 1
+ * All opcode handler primitives end with a closing curly brace "}" at column 1.
+ * Write each bare return on its own line so the generator can route it to
+ * the handler-local dispatch epilogue in threaded builds.
  *
  * NOTE: Do not place a M68KMAKE_OP() directive inside the opcode handler,
  *       and do not put a closing curly brace at column 1 unless it is
@@ -99,6 +101,10 @@ M68KMAKE_PROTOTYPE_HEADER
 #ifndef M68KOPS__HEADER
 #define M68KOPS__HEADER
 
+#include "m68kconf.h"
+
+#if !M68K_THREADED_DISPATCH
+
 /* ======================================================================== */
 /* ============================ OPCODE HANDLERS =========================== */
 /* ======================================================================== */
@@ -109,11 +115,23 @@ XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 M68KMAKE_PROTOTYPE_FOOTER
 
 
-/* Build the opcode handler table */
-void m68ki_build_opcode_table(void);
+typedef void (*m68ki_opcode_target)(void);
+#else
+typedef const void *m68ki_opcode_target;
+enum {
+#define M68K_OPCODE_TARGET(name) M68K_OPCODE_ID_##name,
+#include "m68kdispatch.inc"
+#undef M68K_OPCODE_TARGET
+};
+#endif
 
-extern void (*m68ki_instruction_jump_table[0x10000])(void); /* opcode handler jump table */
+/* Build the opcode table. Threaded builds supply the execute function's
+ * label addresses in generation order. */
+void m68ki_build_opcode_table(const m68ki_opcode_target *targets);
+extern m68ki_opcode_target m68ki_instruction_jump_table[0x10000];
+#if M68K_EMULATE_TIMING
 extern unsigned char m68ki_cycles[][0x10000];
+#endif
 
 
 /* ======================================================================== */
@@ -135,17 +153,45 @@ M68KMAKE_TABLE_HEADER
 
 #define NUM_CPU_TYPES 3
 
-void  (*m68ki_instruction_jump_table[0x10000])(void) = {0}; /* opcode handler jump table */
-unsigned char m68ki_cycles[NUM_CPU_TYPES][0x10000] = {{0}}; /* Cycles used by CPU type */
+m68ki_opcode_target m68ki_instruction_jump_table[0x10000];
+#if M68K_EMULATE_TIMING
+unsigned char m68ki_cycles[NUM_CPU_TYPES][0x10000];
+#define CYCLE_DATA(...) , {__VA_ARGS__}
+#define SET_OPCODE_CYCLES(instr, entry) do { \
+	for(int cpu = 0; cpu < NUM_CPU_TYPES; cpu++) m68ki_cycles[cpu][instr] = (entry)->cycles[cpu]; \
+} while(0)
+#else
+#define CYCLE_DATA(...)
+#define SET_OPCODE_CYCLES(instr, entry) ((void)0)
+#endif
 
-/* This is used to generate the opcode handler jump table */
+#if M68K_THREADED_DISPATCH
+typedef unsigned short opcode_handler_ref;
+#define HANDLER_REF(name) M68K_OPCODE_ID_##name
+#define HANDLER_TARGET(ref) targets[ref]
+#else
+typedef m68ki_opcode_target opcode_handler_ref;
+#define HANDLER_REF(name) name
+#define HANDLER_TARGET(ref) (ref)
+#endif
+
+/* This is used to generate the opcode handler jump table. */
 typedef struct
 {
-	void (*opcode_handler)(void);        /* handler function */
-	unsigned int  mask;                  /* mask on opcode */
-	unsigned int  match;                 /* what to match after masking */
-	unsigned char cycles[NUM_CPU_TYPES]; /* cycles each cpu type takes */
+	opcode_handler_ref opcode_handler;
+	unsigned int mask;
+	unsigned int match;
+#if M68K_EMULATE_TIMING
+	unsigned char cycles[NUM_CPU_TYPES];
+#endif
 } opcode_handler_struct;
+
+#define M68K_OPCODE_ENTRY(name, mask, match, ...) \
+	{ HANDLER_REF(name), mask, match CYCLE_DATA(__VA_ARGS__) },
+#define SET_OPCODE(instr, entry) do { \
+	m68ki_instruction_jump_table[instr] = HANDLER_TARGET((entry)->opcode_handler); \
+	SET_OPCODE_CYCLES(instr, entry); \
+} while(0)
 
 
 /* Opcode handler table */
@@ -158,26 +204,23 @@ static opcode_handler_struct m68k_opcode_handler_table[] =
 XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 M68KMAKE_TABLE_FOOTER
 
-	{0, 0, 0, {0, 0, 0}}
+	{0}
 };
 
 
 /* Build the opcode handler jump table */
-void m68ki_build_opcode_table(void)
+void m68ki_build_opcode_table(const m68ki_opcode_target *targets)
 {
-	opcode_handler_struct *ostruct;
-	int cycle_cost;
+	const opcode_handler_struct *ostruct;
 	int instr;
 	int i;
 	int j;
-	int k;
+	(void)targets;
 
 	for(i = 0; i < 0x10000; i++)
 	{
 		/* default to illegal */
-		m68ki_instruction_jump_table[i] = m68k_op_illegal;
-		for(k=0;k<NUM_CPU_TYPES;k++)
-			m68ki_cycles[k][i] = 0;
+		m68ki_instruction_jump_table[i] = HANDLER_TARGET(HANDLER_REF(m68k_op_illegal));
 	}
 
 	ostruct = m68k_opcode_handler_table;
@@ -187,9 +230,7 @@ void m68ki_build_opcode_table(void)
 		{
 			if((i & ostruct->mask) == ostruct->match)
 			{
-				m68ki_instruction_jump_table[i] = ostruct->opcode_handler;
-				for(k=0;k<NUM_CPU_TYPES;k++)
-					m68ki_cycles[k][i] = ostruct->cycles[k];
+				SET_OPCODE(i, ostruct);
 			}
 		}
 		ostruct++;
@@ -198,9 +239,7 @@ void m68ki_build_opcode_table(void)
 	{
 		for(i = 0;i <= 0xff;i++)
 		{
-			m68ki_instruction_jump_table[ostruct->match | i] = ostruct->opcode_handler;
-			for(k=0;k<NUM_CPU_TYPES;k++)
-				m68ki_cycles[k][ostruct->match | i] = ostruct->cycles[k];
+			SET_OPCODE(ostruct->match | i, ostruct);
 		}
 		ostruct++;
 	}
@@ -211,20 +250,19 @@ void m68ki_build_opcode_table(void)
 			for(j = 0;j < 8;j++)
 			{
 				instr = ostruct->match | (i << 9) | j;
-				m68ki_instruction_jump_table[instr] = ostruct->opcode_handler;
-				for(k=0;k<NUM_CPU_TYPES;k++)
-					m68ki_cycles[k][instr] = ostruct->cycles[k];
+				SET_OPCODE(instr, ostruct);
+#if M68K_EMULATE_TIMING
 				// For all shift operations with known shift distance (encoded in instruction word)
 				if((instr & 0xf000) == 0xe000 && (!(instr & 0x20)))
 				{
 					// On the 68000 and 68010 shift distance affect execution time.
 					// Add the cycle cost of shifting; 2 times the shift distance
-					cycle_cost = ((((i-1)&7)+1)<<1);
+					int cycle_cost = ((((i-1)&7)+1)<<1);
 					m68ki_cycles[0][instr] += cycle_cost;
 					m68ki_cycles[1][instr] += cycle_cost;
 					// On the 68020 shift distance does not affect execution time
-					m68ki_cycles[2][instr] += 0;
 				}
+#endif
 			}
 		}
 		ostruct++;
@@ -233,9 +271,7 @@ void m68ki_build_opcode_table(void)
 	{
 		for(i = 0;i <= 0x0f;i++)
 		{
-			m68ki_instruction_jump_table[ostruct->match | i] = ostruct->opcode_handler;
-			for(k=0;k<NUM_CPU_TYPES;k++)
-				m68ki_cycles[k][ostruct->match | i] = ostruct->cycles[k];
+			SET_OPCODE(ostruct->match | i, ostruct);
 		}
 		ostruct++;
 	}
@@ -243,9 +279,7 @@ void m68ki_build_opcode_table(void)
 	{
 		for(i = 0;i <= 0x07;i++)
 		{
-			m68ki_instruction_jump_table[ostruct->match | (i << 9)] = ostruct->opcode_handler;
-			for(k=0;k<NUM_CPU_TYPES;k++)
-				m68ki_cycles[k][ostruct->match | (i << 9)] = ostruct->cycles[k];
+			SET_OPCODE(ostruct->match | (i << 9), ostruct);
 		}
 		ostruct++;
 	}
@@ -253,17 +287,13 @@ void m68ki_build_opcode_table(void)
 	{
 		for(i = 0;i <= 0x07;i++)
 		{
-			m68ki_instruction_jump_table[ostruct->match | i] = ostruct->opcode_handler;
-			for(k=0;k<NUM_CPU_TYPES;k++)
-				m68ki_cycles[k][ostruct->match | i] = ostruct->cycles[k];
+			SET_OPCODE(ostruct->match | i, ostruct);
 		}
 		ostruct++;
 	}
 	while(ostruct->mask == 0xffff)
 	{
-		m68ki_instruction_jump_table[ostruct->match] = ostruct->opcode_handler;
-		for(k=0;k<NUM_CPU_TYPES;k++)
-			m68ki_cycles[k][ostruct->match] = ostruct->cycles[k];
+		SET_OPCODE(ostruct->match, ostruct);
 		ostruct++;
 	}
 }
@@ -279,6 +309,13 @@ XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 M68KMAKE_OPCODE_HANDLER_HEADER
 
 #include "m68kcpu.h"
+
+#ifndef M68K_HANDLER
+#define M68K_HANDLER(name) void name(void)
+#define M68K_HANDLER_RETURN(name) return
+#define M68K_HANDLER_EPILOGUE(name)
+#define M68K_HANDLER_NEXT()
+#endif
 
 /* ======================================================================== */
 /* ========================= INSTRUCTION HANDLERS ========================= */
@@ -3093,8 +3130,7 @@ M68KMAKE_OP(bra, 8, ., .)
 {
 	m68ki_trace_t0();				   /* auto-disable (see m68kcpu.h) */
 	m68ki_branch_8(MASK_OUT_ABOVE_8(REG_IR));
-	if(REG_PC == REG_PPC)
-		USE_ALL_CYCLES();
+	FAST_FORWARD_IDLE_LOOP();
 }
 
 
@@ -3104,8 +3140,7 @@ M68KMAKE_OP(bra, 16, ., .)
 	REG_PC -= 2;
 	m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
 	m68ki_branch_16(offset);
-	if(REG_PC == REG_PPC)
-		USE_ALL_CYCLES();
+	FAST_FORWARD_IDLE_LOOP();
 }
 
 
@@ -3117,8 +3152,7 @@ M68KMAKE_OP(bra, 32, ., .)
 		REG_PC -= 4;
 		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
 		m68ki_branch_32(offset);
-		if(REG_PC == REG_PPC)
-			USE_ALL_CYCLES();
+		FAST_FORWARD_IDLE_LOOP();
 		return;
 	}
 	m68ki_exception_illegal();
@@ -5229,8 +5263,7 @@ M68KMAKE_OP(jmp, 32, ., .)
 {
 	m68ki_jump(M68KMAKE_GET_EA_AY_32);
 	m68ki_trace_t0();				   /* auto-disable (see m68kcpu.h) */
-	if(REG_PC == REG_PPC)
-		USE_ALL_CYCLES();
+	FAST_FORWARD_IDLE_LOOP();
 }
 
 
@@ -6882,14 +6915,13 @@ M68KMAKE_OP(movem, 16, re, pd)
 	uint i = 0;
 	uint register_list = OPER_I_16();
 	uint ea = AY;
-	uint count = 0;
-
+	M68K_TIMING_ONLY(uint count = 0;)
 	for(; i < 16; i++)
 		if(register_list & (1 << i))
 		{
 			ea -= 2;
 			m68ki_write_16(ea, MASK_OUT_ABOVE_16(REG_DA[15-i]));
-			count++;
+			M68K_TIMING_ONLY(count++;)
 		}
 	AY = ea;
 
@@ -6902,14 +6934,13 @@ M68KMAKE_OP(movem, 16, re, .)
 	uint i = 0;
 	uint register_list = OPER_I_16();
 	uint ea = M68KMAKE_GET_EA_AY_16;
-	uint count = 0;
-
+	M68K_TIMING_ONLY(uint count = 0;)
 	for(; i < 16; i++)
 		if(register_list & (1 << i))
 		{
 			m68ki_write_16(ea, MASK_OUT_ABOVE_16(REG_DA[i]));
 			ea += 2;
-			count++;
+			M68K_TIMING_ONLY(count++;)
 		}
 
 	USE_CYCLES(count<<CYC_MOVEM_W);
@@ -6921,14 +6952,13 @@ M68KMAKE_OP(movem, 32, re, pd)
 	uint i = 0;
 	uint register_list = OPER_I_16();
 	uint ea = AY;
-	uint count = 0;
-
+	M68K_TIMING_ONLY(uint count = 0;)
 	for(; i < 16; i++)
 		if(register_list & (1 << i))
 		{
 			ea -= 4;
 			m68ki_write_32(ea, REG_DA[15-i]);
-			count++;
+			M68K_TIMING_ONLY(count++;)
 		}
 	AY = ea;
 
@@ -6941,14 +6971,13 @@ M68KMAKE_OP(movem, 32, re, .)
 	uint i = 0;
 	uint register_list = OPER_I_16();
 	uint ea = M68KMAKE_GET_EA_AY_32;
-	uint count = 0;
-
+	M68K_TIMING_ONLY(uint count = 0;)
 	for(; i < 16; i++)
 		if(register_list & (1 << i))
 		{
 			m68ki_write_32(ea, REG_DA[i]);
 			ea += 4;
-			count++;
+			M68K_TIMING_ONLY(count++;)
 		}
 
 	USE_CYCLES(count<<CYC_MOVEM_L);
@@ -6960,14 +6989,13 @@ M68KMAKE_OP(movem, 16, er, pi)
 	uint i = 0;
 	uint register_list = OPER_I_16();
 	uint ea = AY;
-	uint count = 0;
-
+	M68K_TIMING_ONLY(uint count = 0;)
 	for(; i < 16; i++)
 		if(register_list & (1 << i))
 		{
 			REG_DA[i] = MAKE_INT_16(MASK_OUT_ABOVE_16(m68ki_read_16(ea)));
 			ea += 2;
-			count++;
+			M68K_TIMING_ONLY(count++;)
 		}
 	AY = ea;
 
@@ -6980,14 +7008,13 @@ M68KMAKE_OP(movem, 16, er, pcdi)
 	uint i = 0;
 	uint register_list = OPER_I_16();
 	uint ea = EA_PCDI_16();
-	uint count = 0;
-
+	M68K_TIMING_ONLY(uint count = 0;)
 	for(; i < 16; i++)
 		if(register_list & (1 << i))
 		{
 			REG_DA[i] = MAKE_INT_16(MASK_OUT_ABOVE_16(m68ki_read_pcrel_16(ea)));
 			ea += 2;
-			count++;
+			M68K_TIMING_ONLY(count++;)
 		}
 
 	USE_CYCLES(count<<CYC_MOVEM_W);
@@ -6999,14 +7026,13 @@ M68KMAKE_OP(movem, 16, er, pcix)
 	uint i = 0;
 	uint register_list = OPER_I_16();
 	uint ea = EA_PCIX_16();
-	uint count = 0;
-
+	M68K_TIMING_ONLY(uint count = 0;)
 	for(; i < 16; i++)
 		if(register_list & (1 << i))
 		{
 			REG_DA[i] = MAKE_INT_16(MASK_OUT_ABOVE_16(m68ki_read_pcrel_16(ea)));
 			ea += 2;
-			count++;
+			M68K_TIMING_ONLY(count++;)
 		}
 
 	USE_CYCLES(count<<CYC_MOVEM_W);
@@ -7018,14 +7044,13 @@ M68KMAKE_OP(movem, 16, er, .)
 	uint i = 0;
 	uint register_list = OPER_I_16();
 	uint ea = M68KMAKE_GET_EA_AY_16;
-	uint count = 0;
-
+	M68K_TIMING_ONLY(uint count = 0;)
 	for(; i < 16; i++)
 		if(register_list & (1 << i))
 		{
 			REG_DA[i] = MAKE_INT_16(MASK_OUT_ABOVE_16(m68ki_read_16(ea)));
 			ea += 2;
-			count++;
+			M68K_TIMING_ONLY(count++;)
 		}
 
 	USE_CYCLES(count<<CYC_MOVEM_W);
@@ -7037,14 +7062,13 @@ M68KMAKE_OP(movem, 32, er, pi)
 	uint i = 0;
 	uint register_list = OPER_I_16();
 	uint ea = AY;
-	uint count = 0;
-
+	M68K_TIMING_ONLY(uint count = 0;)
 	for(; i < 16; i++)
 		if(register_list & (1 << i))
 		{
 			REG_DA[i] = m68ki_read_32(ea);
 			ea += 4;
-			count++;
+			M68K_TIMING_ONLY(count++;)
 		}
 	AY = ea;
 
@@ -7057,14 +7081,13 @@ M68KMAKE_OP(movem, 32, er, pcdi)
 	uint i = 0;
 	uint register_list = OPER_I_16();
 	uint ea = EA_PCDI_32();
-	uint count = 0;
-
+	M68K_TIMING_ONLY(uint count = 0;)
 	for(; i < 16; i++)
 		if(register_list & (1 << i))
 		{
 			REG_DA[i] = m68ki_read_pcrel_32(ea);
 			ea += 4;
-			count++;
+			M68K_TIMING_ONLY(count++;)
 		}
 
 	USE_CYCLES(count<<CYC_MOVEM_L);
@@ -7076,14 +7099,13 @@ M68KMAKE_OP(movem, 32, er, pcix)
 	uint i = 0;
 	uint register_list = OPER_I_16();
 	uint ea = EA_PCIX_32();
-	uint count = 0;
-
+	M68K_TIMING_ONLY(uint count = 0;)
 	for(; i < 16; i++)
 		if(register_list & (1 << i))
 		{
 			REG_DA[i] = m68ki_read_pcrel_32(ea);
 			ea += 4;
-			count++;
+			M68K_TIMING_ONLY(count++;)
 		}
 
 	USE_CYCLES(count<<CYC_MOVEM_L);
@@ -7095,14 +7117,13 @@ M68KMAKE_OP(movem, 32, er, .)
 	uint i = 0;
 	uint register_list = OPER_I_16();
 	uint ea = M68KMAKE_GET_EA_AY_32;
-	uint count = 0;
-
+	M68K_TIMING_ONLY(uint count = 0;)
 	for(; i < 16; i++)
 		if(register_list & (1 << i))
 		{
 			REG_DA[i] = m68ki_read_32(ea);
 			ea += 4;
-			count++;
+			M68K_TIMING_ONLY(count++;)
 		}
 
 	USE_CYCLES(count<<CYC_MOVEM_L);
@@ -9252,7 +9273,8 @@ M68KMAKE_OP(stop, 0, ., .)
 		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
 		CPU_STOPPED |= STOP_LEVEL_STOP;
 		m68ki_set_sr(new_sr);
-		m68ki_remaining_cycles = 0;
+		M68K_TIMING_ONLY(m68ki_remaining_budget = 0;)
+		m68k_end_timeslice();
 		return;
 	}
 	m68ki_exception_privilege_violation();

@@ -46,6 +46,15 @@
 #define OPT_ON              1
 #define OPT_SPECIFY_HANDLER 2
 
+/* Standalone Musashi keeps traditional timing and portable dispatch.
+ * ParaTOS sets these independently through CMake. */
+#ifndef M68K_EMULATE_TIMING
+#define M68K_EMULATE_TIMING OPT_ON
+#endif
+#ifndef M68K_THREADED_DISPATCH
+#define M68K_THREADED_DISPATCH OPT_OFF
+#endif
+
 
 /* ======================================================================== */
 /* ============================== MAME STUFF ============================== */
@@ -67,7 +76,9 @@
 /* ======================================================================== */
 
 /* Turn ON if you want to use the following M68K variants */
+#ifndef M68K_EMULATE_010
 #define M68K_EMULATE_010            OPT_OFF
+#endif
 #define M68K_EMULATE_EC020          OPT_OFF
 #define M68K_EMULATE_020            OPT_ON
 
@@ -103,7 +114,9 @@
 
 /* If ON, the CPU will monitor the trace flags and take trace exceptions
  */
+#ifndef M68K_EMULATE_TRACE
 #define M68K_EMULATE_TRACE          OPT_OFF
+#endif
 
 
 /* If ON, CPU will call the output reset callback when it encounters a reset
@@ -134,7 +147,9 @@
 /* If ON, CPU will call the instruction hook callback before every
  * instruction.
  */
+#ifndef M68K_INSTRUCTION_HOOK
 #define M68K_INSTRUCTION_HOOK       OPT_OFF
+#endif
 #define M68K_INSTRUCTION_CALLBACK() your_instruction_hook_function()
 
 
@@ -146,7 +161,9 @@
  * access a word or longword at an odd address.
  * NOTE: This is only emulated properly for 68000 mode.
  */
+#ifndef M68K_EMULATE_ADDRESS_ERROR
 #define M68K_EMULATE_ADDRESS_ERROR  OPT_OFF
+#endif
 
 
 /* Turn ON to enable logging of illegal instruction calls.

@@ -3,7 +3,11 @@ project (mushashi LANGUAGES C)
 set (M68KMAKE_SOURCES m68kmake.c)
 set (M68KMAKE_INPUT m68k_in.c)
 set (SOURCE_FILES m68kcpu.c m68kdasm.c)
-set (GEN_SOURCE_FILES m68kops.c m68kopnz.c m68kopdm.c m68kopac.c)
+set (GEN_OPCODE_FILES m68kopnz.c m68kopdm.c m68kopac.c)
+set (GEN_SOURCE_FILES m68kops.c)
+if(NOT M68K_THREADED_DISPATCH)
+	list(APPEND GEN_SOURCE_FILES ${GEN_OPCODE_FILES})
+endif()
 include_directories( ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} )
 
 if(CMAKE_CROSSCOMPILING)
@@ -20,7 +24,7 @@ else()
 	set(M68KMAKE_EXE $<TARGET_FILE:m68kmake>)
 endif()
 add_custom_command (
-  OUTPUT ${GEN_SOURCE_FILES}
+  OUTPUT m68kops.c m68kops.h m68kdispatch.inc ${GEN_OPCODE_FILES}
   COMMAND ${M68KMAKE_EXE} . ${CMAKE_CURRENT_SOURCE_DIR}/${M68KMAKE_INPUT}
   DEPENDS ${M68KMAKE_EXE} ${M68KMAKE_INPUT}
   VERBATIM

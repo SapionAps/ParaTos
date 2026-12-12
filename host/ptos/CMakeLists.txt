@@ -15,6 +15,7 @@ set(PTOS_KERNEL_DIR "" CACHE PATH "Built pTOS checkout for the graphics ABI and 
 set(PTOS_VDI_LIBRARY "" CACHE FILEPATH "Optional pTOS libvdi.so")
 set(PTOS_SHARED_LIBC "" CACHE FILEPATH "pTOS libc.so matching libvdi.so")
 set(PTOS_AES_LIBRARY "" CACHE FILEPATH "Optional pTOS libaes.so for classic GEM")
+option(PTOS_LTO_PIC_WORKAROUND "Keep PIC at the LTO link for older pTOS loaders" ON)
 set(PARATOS_NATIVE_AES FALSE)
 if(PTOS_AES_LIBRARY)
 	set(PARATOS_NATIVE_AES TRUE)
@@ -44,6 +45,10 @@ function(ptos_executable target image_base)
 		target_include_directories(${target} PRIVATE "${PTOS_KERNEL_DIR}/lib/gemlib" "${PTOS_KERNEL_DIR}/lib/vdi/include")
 		# Use GOT references for shared data, even when linking a fixed ELF image.
 		target_compile_options(${target} PRIVATE -fPIC "-iquote${PTOS_KERNEL_DIR}/include")
+		# Disable the link workaround once LD.SO supports COPY relocations (pTOS #1162).
+		if(CMAKE_INTERPROCEDURAL_OPTIMIZATION AND PTOS_LTO_PIC_WORKAROUND)
+			target_link_options(${target} PRIVATE -fPIC)
+		endif()
 		target_link_libraries(${target} PRIVATE "${PTOS_VDI_LIBRARY}" "${PTOS_SHARED_LIBC}" "${compat}" "${loader}")
 		target_link_options(${target} PRIVATE -Wl,--hash-style=sysv,-z,now,-rpath-link,${vdi_dir},--dynamic-linker,/GEMSYS/LIB/${PTOS_GUEST_ARCH}/LD.SO)
 	else()
