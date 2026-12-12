@@ -13,7 +13,7 @@ extern uint32_t ptos_aes_callback_stack_top;
 
 unsigned int ptos_read_memory_16_slow(unsigned int address);
 
-static inline __attribute__((always_inline))
+inline __attribute__((always_inline))
 unsigned int m68k_read_memory_16(unsigned int address)
 {
 	/* A callback can change A7 on any instruction. Its next fetch must
