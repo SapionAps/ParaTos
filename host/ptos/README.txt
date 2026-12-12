@@ -84,6 +84,15 @@ ARMv6 in ARM mode (Pi 1 and newer ARM targets). It uses word relocations
 rather than MOVW/MOVT relocation pairs. The GEMDOS bridge passes the function
 in r0 and up to six arguments in r1-r6 through SVC #1.
 
+Native ParaTOS builds enable GCC link-time optimization (LTO) by default.
+Use -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF to build without LTO.
+For builds using shared libvdi, PTOS_LTO_PIC_WORKAROUND also passes -fPIC
+at link time. This keeps GOT references to shared data when GCC generates
+code during LTO. The current LD.SO rejects R_X86_64_COPY and R_ARM_COPY.
+Once LD.SO supports those relocations, configure with
+-DPTOS_LTO_PIC_WORKAROUND=OFF. Keep the existing compile-time -fPIC for
+the shared graphics build. See https://github.com/kelihlodversson/pTOS/issues/1162
+
 Both executables have PT_LOAD segments starting at 0x41000000, above 1 GiB.
 Relocations are retained for the native pTOS ELF loader; this does not
 authorize relocating the native program into guest RAM.

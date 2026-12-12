@@ -29,6 +29,7 @@ add_compile_definitions(
 	M68K_THREADED_DISPATCH=$<BOOL:${M68K_THREADED_DISPATCH}>)
 
 if(PARATOS_PTOS)
+	option(CMAKE_INTERPROCEDURAL_OPTIMIZATION "Use link-time optimization in the native pTOS build" ON)
 	add_compile_definitions(PARATOS_PTOS=1)
 endif()
 add_subdirectory (mushashi)
