@@ -243,6 +243,13 @@ static uint32_t callback_stack_top(const task *t)
 	       PTOS_AES_CALLBACK_SLOT_BYTES;
 }
 
+uint32_t ptos_task_aes_stack_top_for(const void *owner, unsigned index)
+{
+	const task *t = owner;
+	return t && index < t->callback_depth ?
+		callback_stack_top(t) - index * PTOS_AES_CALLBACK_SLOT_BYTES : 0;
+}
+
 uint32_t ptos_task_aes_stack_bytes(const void *owner, uint32_t address)
 {
 	const task *t = owner;
