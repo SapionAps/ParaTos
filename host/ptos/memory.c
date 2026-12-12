@@ -7,6 +7,7 @@
 #define IKBD_ACIA_STATUS UINT32_C(0xfffffc00)
 #define IKBD_ACIA_DATA UINT32_C(0xfffffc02)
 
+const uint32_t ptos_direct_ram_start = PTOS_ALLOC_START;
 static uint8_t low[PTOS_RAM_START];
 static int mapped;
 
@@ -237,7 +238,7 @@ static void write_value(uint32_t address, unsigned int width, uint32_t value)
 }
 
 unsigned int m68k_read_memory_8(unsigned int a) { return read_value(a, 1); }
-unsigned int m68k_read_memory_16(unsigned int a) { return read_value(a, 2); }
+unsigned int ptos_read_memory_16_slow(unsigned int a) { return read_value(a, 2); }
 unsigned int m68k_read_memory_32(unsigned int a) { return read_value(a, 4); }
 uint64_t m68k_read_memory_64(unsigned int a)
 {

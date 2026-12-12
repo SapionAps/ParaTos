@@ -506,6 +506,11 @@ static void test_memory(void)
 	m68k_write_memory_32(0x12345, 0x12345678);
 	assert(m68k_read_memory_16(0x12346) == 0x3456);
 	assert(*(uint8_t *)(uintptr_t)0x12345 == 0x12);
+	m68k_write_memory_32(PTOS_ALLOC_START, 0x8192a3b4);
+	assert(m68k_read_memory_16(PTOS_ALLOC_START) == 0x8192);
+	assert(m68k_read_memory_16(PTOS_ALLOC_START + 1) == 0x92a3);
+	m68k_write_memory_16(PTOS_RAM_END - 2, 0xe7f8);
+	assert(m68k_read_memory_16(PTOS_RAM_END - 2) == 0xe7f8);
 	assert(m68k_read_memory_32(0x4ba) == 0x11223344);
 	assert(m68k_read_memory_8(0x4bb) == 0x22);
 	assert(m68k_read_memory_16(0x4bd) == 0x4400);
@@ -1155,6 +1160,14 @@ static void test_fault(void)
 	reset();
 	unsigned char code[] = {0x23,0xfc,0,0,0,1, 0x41,0,0,0};
 	uint32_t bp = load_fixture(code, sizeof(code));
+	assert(ptos_run_program(bp) == 255);
+
+	reset();
+	/* MOVE.W at the last byte of guest RAM, followed by Pterm0. */
+	unsigned char boundary_read[] = {
+		0x30,0x39,0x00,0xff,0xff,0xff, 0x42,0x67,0x4e,0x41
+	};
+	bp = load_fixture(boundary_read, sizeof(boundary_read));
 	assert(ptos_run_program(bp) == 255);
 }
 

@@ -62,8 +62,8 @@ static int in_slice;
 static void (*pending_trap)(void);
 
 static void finish(task *t);
-#ifdef PARATOS_NATIVE_AES
 uint32_t ptos_aes_callback_stack_top;
+#ifdef PARATOS_NATIVE_AES
 static uint32_t callback_stack_top(const task *t);
 #endif
 
