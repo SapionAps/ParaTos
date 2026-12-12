@@ -166,7 +166,7 @@ int32_t ptos_low_write(uint32_t address, unsigned int width, uint32_t value)
 	return 0;
 }
 
-static uint32_t read_value(uint32_t address, unsigned int width)
+uint32_t ptos_read_memory_slow(uint32_t address, unsigned int width)
 {
 #ifdef PARATOS_NATIVE_AES
 	if (ptos_aes_callback_stack_top) ptos_task_aes_check_sp();
@@ -204,7 +204,7 @@ static uint32_t read_value(uint32_t address, unsigned int width)
 	return result;
 }
 
-static void write_value(uint32_t address, unsigned int width, uint32_t value)
+void ptos_write_memory_slow(uint32_t address, unsigned int width, uint32_t value)
 {
 #ifdef PARATOS_NATIVE_AES
 	if (ptos_aes_callback_stack_top) ptos_task_aes_check_sp();
@@ -237,25 +237,30 @@ static void write_value(uint32_t address, unsigned int width, uint32_t value)
 		p[i] = value >> ((width - i - 1) * 8);
 }
 
-/* Emit an external definition for the shared VDI memory interface. */
+/* Emit external definitions for callers of the memory interface. */
+extern unsigned int m68k_read_memory_8(unsigned int address);
 extern unsigned int m68k_read_memory_16(unsigned int address);
+extern unsigned int m68k_read_memory_32(unsigned int address);
+extern uint64_t m68k_read_memory_64(unsigned int address);
+extern void m68k_write_memory_8(unsigned int address, unsigned int value);
+extern void m68k_write_memory_16(unsigned int address, unsigned int value);
+extern void m68k_write_memory_32(unsigned int address, unsigned int value);
+extern void m68k_write_memory_64(unsigned int address, uint64_t value);
 
-unsigned int m68k_read_memory_8(unsigned int a) { return read_value(a, 1); }
-unsigned int ptos_read_memory_16_slow(unsigned int a) { return read_value(a, 2); }
-unsigned int m68k_read_memory_32(unsigned int a) { return read_value(a, 4); }
-uint64_t m68k_read_memory_64(unsigned int a)
+uint64_t ptos_read_memory_64_slow(uint32_t address)
 {
-	if (a > UINT32_MAX - 7) ptos_fault(a, "wrapping guest read");
-	return ((uint64_t)read_value(a, 4) << 32) | read_value(a + 4, 4);
+	if (address > UINT32_MAX - 7) ptos_fault(address, "wrapping guest read");
+	return ((uint64_t)ptos_read_memory_slow(address, 4) << 32) |
+		ptos_read_memory_slow(address + 4, 4);
 }
-void m68k_write_memory_8(unsigned int a, unsigned int v) { write_value(a, 1, v); }
-void m68k_write_memory_16(unsigned int a, unsigned int v) { write_value(a, 2, v); }
-void m68k_write_memory_32(unsigned int a, unsigned int v) { write_value(a, 4, v); }
-void m68k_write_memory_64(unsigned int a, uint64_t v)
+
+void ptos_write_memory_64_slow(uint32_t address, uint64_t value)
 {
-	if (a > UINT32_MAX - 7) ptos_fault(a, "wrapping guest write");
-	write_value(a, 4, v >> 32); write_value(a + 4, 4, v);
+	if (address > UINT32_MAX - 7) ptos_fault(address, "wrapping guest write");
+	ptos_write_memory_slow(address, 4, value >> 32);
+	ptos_write_memory_slow(address + 4, 4, value);
 }
-unsigned int m68k_read_disassembler_8(unsigned int a) { return read_value(a, 1); }
-unsigned int m68k_read_disassembler_16(unsigned int a) { return read_value(a, 2); }
-unsigned int m68k_read_disassembler_32(unsigned int a) { return read_value(a, 4); }
+
+unsigned int m68k_read_disassembler_8(unsigned int a) { return m68k_read_memory_8(a); }
+unsigned int m68k_read_disassembler_16(unsigned int a) { return m68k_read_memory_16(a); }
+unsigned int m68k_read_disassembler_32(unsigned int a) { return m68k_read_memory_32(a); }
