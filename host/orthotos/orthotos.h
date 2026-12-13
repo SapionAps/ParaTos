@@ -19,6 +19,7 @@ struct ortho_stage {
 	AES_PRG_LAUNCH aes;
 	char command[PEXECVE_PATH_MAX];
 	char tail[128];
+	uint32_t virtual_vbr;
 	struct {
 		uint32_t vectors[0x103];
 		uint32_t bounds[3], jar, cookies[6];

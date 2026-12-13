@@ -199,7 +199,9 @@ Native resume restores only the guest condition codes to the physical
 CPU status register. The kernel retains physical supervisor privileges.
 
 Exception vectors, the cookie jar and selected low-memory fields are
-guest data. The 200 Hz tick is read through the host's checked Ssystem call.
+guest data. The virtual VBR persists across supervisor intervals for each
+loaded PRG. Native and emulated Ssystem cookie queries use the same per-image
+jar. The 200 Hz tick is read through the host's checked Ssystem call.
 The idle IKBD model and the external FPU bus-error probe are supported.
 68020 short bus-error frames support a handler that unwinds the frame or
 changes the saved PC. Hardware restart cycles, additional MMIO devices,

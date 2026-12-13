@@ -6,6 +6,7 @@
 static volatile unsigned long virtual_super_value;
 static unsigned long virtual_super_stack[256];
 static unsigned long virtual_vectors[3];
+static unsigned long virtual_cookies[] = {0x5f435055, 42, 0, 2};
 
 static long virtual_super_callback(void)
 {
@@ -41,7 +42,7 @@ static long virtual_bus_probe(void)
 	return virtual_bus_probe_at((unsigned long *)8L);
 }
 
-static long virtual_relocated_bus_probe(void)
+static long virtual_install_vbr(void)
 {
 	unsigned long previous;
 	/* MOVEC is a 68020 guest instruction. The classic fixtures target 68000. */
@@ -49,9 +50,17 @@ static long virtual_relocated_bus_probe(void)
 		".word 0x4e7a,0x1801,0x4e7b,0x0801\n\t" /* vbr,d1; d0,vbr */
 		"move.l %%d1,%0"
 		: "=d"(previous) : "a"(virtual_vectors) : "d0", "d1", "cc", "memory");
-	long missing = virtual_bus_probe_at(virtual_vectors + 2);
-	__asm__ volatile ("move.l %0,%%d1\n\t.word 0x4e7b,0x1801" /* d1,vbr */
-		: : "d"(previous) : "d1", "cc", "memory");
+	return previous;
+}
+
+static long virtual_relocated_bus_probe(void)
+{
+	unsigned long vbr;
+	__asm__ volatile (".word 0x4e7a,0x1801\n\tmove.l %%d1,%0" /* vbr,d1 */
+		: "=d"(vbr) : : "d1", "cc", "memory");
+	long missing = vbr == (unsigned long)virtual_vectors ? virtual_bus_probe_at(virtual_vectors + 2) : 0;
+	__asm__ volatile ("moveq #0,%%d1\n\t.word 0x4e7b,0x1801" /* d1,vbr */
+		: : : "d1", "cc", "memory");
 	return missing;
 }
 
@@ -59,17 +68,25 @@ static long virtual_cookie_test(void)
 {
 	const unsigned long jar_address = 0x5a0;
 	const unsigned long cpu = 0x5f435055;
-	static unsigned long changed_jar[] = {0x5f435055, 42, 0, 2};
 	volatile unsigned long *slot = (volatile unsigned long *)jar_address;
 	unsigned long original = (unsigned long)Setexc(jar_address / 4, (void *)-1L);
 	unsigned long value = 0;
 	if (!original || original != *slot || Ssystem(S_GETCOOKIE, cpu, &value) || value != 20)
 		return 0;
-	if (Ssystem(S_SETLVAL, jar_address, changed_jar) || *slot != (unsigned long)changed_jar)
+	if (Ssystem(S_SETLVAL, jar_address, virtual_cookies) || *slot != (unsigned long)virtual_cookies)
 		return 0;
-	long ok = Ssystem(S_GETLVAL, jar_address, 0L) == (long)changed_jar &&
+	long ok = Ssystem(S_GETLVAL, jar_address, 0L) == (long)virtual_cookies &&
 		Ssystem(S_GETCOOKIE, cpu, &value) == 0 && value == 42;
-	return (unsigned long)Setexc(jar_address / 4, (void *)original) == (unsigned long)changed_jar && ok;
+	return (unsigned long)Setexc(jar_address / 4, (void *)original) == (unsigned long)virtual_cookies && ok;
+}
+
+static int virtual_user_cookie_test(void)
+{
+	const unsigned long jar_vector = 0x5a0 / 4;
+	unsigned long original = (unsigned long)Setexc(jar_vector, (void *)virtual_cookies);
+	unsigned long value = 0;
+	int ok = original && Ssystem(S_GETCOOKIE, 0x5f435055L, &value) == 0 && value == 42;
+	return (unsigned long)Setexc(jar_vector, (void *)original) == (unsigned long)virtual_cookies && ok;
 }
 
 static int virtual_alternate_stack(void)
@@ -135,7 +152,8 @@ static int virtual_super_test(void)
 	}
 	if (!virtual_alternate_stack()) return 5;
 	if (!virtual_preserves_caller()) return 6;
-	if (Supexec(virtual_relocated_bus_probe) != 1) return 7;
+	if (Supexec(virtual_install_vbr) != 0 || Supexec(virtual_relocated_bus_probe) != 1) return 7;
 	if (Supexec(virtual_cookie_test) != 1) return 8;
+	if (!virtual_user_cookie_test()) return 9;
 	return 0;
 }

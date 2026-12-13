@@ -59,7 +59,7 @@ static bool app_range(const struct bridge *vm, uint32_t address, unsigned int by
 {
 	uintptr_t base = (uintptr_t)vm;
 	uint64_t end = (uint64_t)address + bytes;
-	if (address < base + VIRTUAL_REGION_BYTES && end > base &&
+	if (vm && address < base + VIRTUAL_REGION_BYTES && end > base &&
 		(address < base + VIRTUAL_STACK_FIRST || end > base + VIRTUAL_STACK_TOP))
 		return false;
 	return native_range(address, bytes, mode);
@@ -68,6 +68,7 @@ static bool app_range(const struct bridge *vm, uint32_t address, unsigned int by
 void ortho_virtual_init(BASEPAGE *bp)
 {
 	struct ortho_stage *stage = ortho_stage(bp);
+	stage->virtual_vbr = 0;
 	stage->virtual_low.bounds[0] = (uintptr_t)bp->p_hitpa;
 	stage->virtual_low.bounds[1] = (uintptr_t)bp->p_tbase;
 	stage->virtual_low.bounds[2] = (uintptr_t)bp->p_hitpa;
@@ -94,9 +95,9 @@ static long vector_access(BASEPAGE *bp, unsigned short vector, uint32_t replacem
 	return old;
 }
 
-static unsigned char *low_memory(uint32_t address, unsigned int width)
+static unsigned char *low_memory(BASEPAGE *bp, uint32_t address, unsigned int width)
 {
-	struct ortho_stage *stage = ortho_stage(active->bp);
+	struct ortho_stage *stage = ortho_stage(bp);
 	struct {
 		uint32_t address, bytes;
 		void *storage;
@@ -122,7 +123,7 @@ static bool tick_range(uint32_t address, unsigned int width)
 static uint64_t read_memory(uint32_t address, unsigned int width)
 {
 	uint32_t scalar;
-	const unsigned char *source = low_memory(address, width);
+	const unsigned char *source = low_memory(active->bp, address, width);
 	if (!source) {
 		if (tick_range(address, width)) {
 			scalar = Ssystem(S_GETLVAL, LOW_HZ_200, 0);
@@ -147,7 +148,7 @@ static uint64_t read_memory(uint32_t address, unsigned int width)
 
 static void write_memory(uint32_t address, unsigned int width, uint64_t value)
 {
-	unsigned char *target = low_memory(address, width);
+	unsigned char *target = low_memory(active->bp, address, width);
 	if (!target && guest_ikbd_write(address, width, value) &&
 		(m68k_get_reg(NULL, M68K_REG_SR) & GUEST_SR_SUPERVISOR))
 		return;
@@ -161,43 +162,63 @@ static void write_memory(uint32_t address, unsigned int width, uint64_t value)
 		target[--i] = value;
 }
 
-static bool guest_read_long(uint32_t address, uint32_t *value)
+struct cookie_memory {
+	BASEPAGE *bp;
+	const struct bridge *vm;
+};
+
+static bool guest_read_long(const void *context, uint32_t address, uint32_t *value)
 {
-	const unsigned char *source = low_memory(address, sizeof(*value));
-	if (!source && app_range(active, address, sizeof(*value), 1))
+	const struct cookie_memory *memory = context;
+	const unsigned char *source = low_memory(memory->bp, address, sizeof(*value));
+	if (!source && app_range(memory->vm, address, sizeof(*value), 1))
 		source = (const unsigned char *)(uintptr_t)address;
 	if (!source) return false;
 	memcpy(value, source, sizeof(*value));
 	return true;
 }
 
+static bool cookie_mode(uint32_t mode)
+{
+	return mode == S_GETCOOKIE || mode == S_SETCOOKIE || mode == S_DELCOOKIE;
+}
+
+static long cookie_service(BASEPAGE *bp, const struct bridge *vm, uint16_t mode, uint32_t a, uint32_t b)
+{
+	if (mode == (uint16_t)S_INQUIRE) return a == S_GETCOOKIE ? 0 : TOS_ENOSYS;
+	if (mode != S_GETCOOKIE) return TOS_ENOSYS;
+	struct cookie_memory memory = {bp, vm};
+	uint32_t value;
+	if (!guest_cookie_lookup(guest_read_long, &memory, a, &value)) return -1;
+	if (!b) return value;
+	unsigned char *target = low_memory(bp, b, sizeof(value));
+	if (!target && app_range(vm, b, sizeof(value), 0))
+		target = (unsigned char *)(uintptr_t)b;
+	if (!target) return TOS_EIMBA;
+	memcpy(target, &value, sizeof(value));
+	return 0;
+}
+
 static bool virtual_ssystem_mode(uint32_t mode)
 {
-	return (mode >= S_GETCOOKIE && mode <= S_SETBVAL) || mode == S_DELCOOKIE;
+	return cookie_mode(mode) || (mode >= S_GETLVAL && mode <= S_SETBVAL);
 }
 
 static long virtual_ssystem(uint16_t mode, uint32_t a, uint32_t b)
 {
+	if (cookie_mode(mode) || (mode == (uint16_t)S_INQUIRE && cookie_mode(a)))
+		return cookie_service(active->bp, active, mode, a, b);
 	if (mode == (uint16_t)S_INQUIRE)
-		return a == S_SETCOOKIE || a == S_DELCOOKIE ? TOS_ENOSYS : 0;
-	if (mode == S_GETCOOKIE) {
-		uint32_t value;
-		if (!guest_cookie_lookup(guest_read_long, a, &value)) return -1;
-		if (!b) return value;
-		if (!low_memory(b, sizeof(value)) && !app_range(active, b, sizeof(value), 0))
-			return TOS_EIMBA;
-		write_memory(b, sizeof(value), value);
 		return 0;
-	}
 	if (mode >= S_GETLVAL && mode <= S_GETBVAL) {
 		unsigned int width = 4 >> (mode - S_GETLVAL);
-		if (low_memory(a, width) || tick_range(a, width)) return read_memory(a, width);
+		if (low_memory(active->bp, a, width) || tick_range(a, width)) return read_memory(a, width);
 		return TOS_EINVAL;
 	}
 	if (mode >= S_SETLVAL && mode <= S_SETBVAL) {
 		unsigned int width = 4 >> (mode - S_SETLVAL);
 		if (width == 4 && a == LOW_HZ_200) return TOS_EACCDN;
-		if (!low_memory(a, width)) return TOS_EINVAL;
+		if (!low_memory(active->bp, a, width)) return TOS_EINVAL;
 		write_memory(a, width, b);
 		return 0;
 	}
@@ -268,6 +289,11 @@ struct bridge *__CDECL ortho_virtual_prepare(BASEPAGE *bp, struct virtual_entry 
 	uint32_t arg = long_arg(words + 1);
 	if (trap == BIOS_TRAP && words[0] == 5 && native_range(sp, 8, 1)) {
 		entry->regs[0] = vector_access(bp, words[1], long_arg(words + 2));
+		return NULL;
+	}
+	if (trap == GEMDOS_TRAP && words[0] == 0x154) {
+		entry->regs[0] = native_range(sp, 12, 1) ?
+			cookie_service(bp, NULL, words[1], long_arg(words + 2), long_arg(words + 4)) : TOS_EIMBA;
 		return NULL;
 	}
 	bool supexec = trap == XBIOS_TRAP && words[0] == 38;
@@ -396,6 +422,7 @@ static void initialize_cpu(struct bridge *vm)
 	m68k_init();
 	m68k_set_cpu_type(M68K_CPU_TYPE_68020);
 	m68k_pulse_reset();
+	m68k_set_reg(M68K_REG_VBR, ortho_stage(vm->bp)->virtual_vbr);
 	m68k_set_instr_hook_callback(native_boundary);
 	m68k_set_reg(M68K_REG_SR, vm->entry.ccr & 31);
 	m68k_set_reg(M68K_REG_ISP, (uintptr_t)vm + VIRTUAL_STACK_TOP);
@@ -468,6 +495,7 @@ struct virtual_entry *__CDECL ortho_virtual_run(struct bridge *vm)
 				}
 				target->regs[0] = m68k_get_reg(NULL, M68K_REG_D0);
 				target->pc = pc;
+				ortho_stage(vm->bp)->virtual_vbr = m68k_get_reg(NULL, M68K_REG_VBR);
 			}
 		} else {
 			vm->trap = 0;

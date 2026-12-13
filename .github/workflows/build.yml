@@ -25,8 +25,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          # Includes the userspace virtual supervisor trap binding.
-          ref: 223823e8d738c299bae9087458793b52315b0d56
+          # Includes the userspace virtual supervisor and cookie trap routing.
+          ref: 0340d7465176cd2062856d7cdd331629ad773836
           submodules: recursive
       - uses: actions/checkout@v4
         with:

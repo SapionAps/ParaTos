@@ -25,8 +25,9 @@ static intptr_t path(uint32_t address, char *buffer)
 	return (intptr_t)buffer;
 }
 
-static bool guest_read_long(uint32_t address, uint32_t *value)
+static bool guest_read_long(const void *context, uint32_t address, uint32_t *value)
 {
+	(void)context;
 	*value = m68k_read_memory_32(address);
 	return true;
 }
@@ -43,7 +44,7 @@ static int32_t guest_ssystem(uint16_t mode, uint32_t a, uint32_t b)
 		return ptos_low_write(a, mode == SSYSTEM_OP_SETLVAL ? 4 : mode == SSYSTEM_OP_SETWVAL ? 2 : 1, b);
 	if (mode == SSYSTEM_OP_GETCOOKIE) /* guest cookie jar, never native pointers or CPU identity */
 	{
-		if (!guest_cookie_lookup(guest_read_long, a, &value)) return -1;
+		if (!guest_cookie_lookup(guest_read_long, NULL, a, &value)) return -1;
 		if (!b) return value;
 		m68k_write_memory_32(b, value);
 		return 0;
