@@ -1,4 +1,5 @@
 #include "keytbl.h"
+#include "virtual_entry.h"
 
 	.text
 	.even
@@ -53,8 +54,14 @@ ortho_gem_stub:
 	movem.l %d1-%d2/%a0-%a2,-(%sp)
 	lea (0xf00- (. - ortho_stub) - 2)(%pc),%a0
 	jmp ortho_gem_trap.l
+	.globl ortho_virtual_stub
+ortho_virtual_stub:
+	move.w %ccr,-(%sp)
+	movem.l %d0-%d7/%a0-%a6,-(%sp)
+	lea (0xf00- (. - ortho_stub) - 2)(%pc),%a0
+	jmp ortho_virtual_trap.l
 ortho_stub_end:
-	.if (ortho_stub_end-ortho_stub)>64
+	.if (ortho_stub_end-ortho_stub)>ORTHO_STUB_BYTES
 	.error "PRG trap entries overlap the per-image metadata"
 	.endif
 ortho_trap:
@@ -93,6 +100,59 @@ ortho_xbios_trap:
 	move.w (%sp)+,%ccr
 	rts
 	.size ortho_xbios_trap,.-ortho_xbios_trap
+
+	| Stop using the guest stack before entering Musashi. The restore block
+	| is written just below the resulting USP before this bridge unmaps itself.
+ortho_virtual_trap:
+	move.l %sp,%a1
+	move.l %a1,-(%sp)
+	move.l %a0,-(%sp)
+	jsr ortho_virtual_prepare
+	addq.l #8,%sp
+	tst.l %d0
+	beq.s .Lvirtual_restore
+	move.l %d0,%a0
+	lea VIRTUAL_REGION_BYTES(%a0),%sp
+	move.l %a0,-(%sp)
+	jsr ortho_virtual_run
+	move.l (%sp),%a0
+	move.l %d0,%sp
+	move.l #VIRTUAL_REGION_BYTES,-(%sp)
+	move.l %a0,-(%sp)
+	move.w #0x17f,-(%sp)	| Munmap
+	trap #1
+	lea 10(%sp),%sp
+.Lvirtual_restore:
+	movem.l (%sp)+,%d0-%d7/%a0-%a6
+	move.w (%sp)+,%ccr
+	rts
+
+	| Reissue packed virtual system calls on the real user stack. The kernel
+	| checks caller permissions exactly as for an original native trap.
+	.globl ortho_virtual_host_trap
+	.type ortho_virtual_host_trap,@function
+ortho_virtual_host_trap:
+	move.l 4(%sp),%d0	| class
+	move.l 8(%sp),%a0	| 16 argument words
+	lea 32(%a0),%a0
+	.rept 8
+	move.l -(%a0),-(%sp)
+	.endr
+	cmpi.w #13,%d0
+	beq.s .Lvirtual_bios
+	cmpi.w #14,%d0
+	beq.s .Lvirtual_xbios
+	trap #1
+	bra.s .Lvirtual_host_return
+.Lvirtual_bios:
+	trap #13
+	bra.s .Lvirtual_host_return
+.Lvirtual_xbios:
+	trap #14
+.Lvirtual_host_return:
+	lea 32(%sp),%sp
+	rts
+	.size ortho_virtual_host_trap,.-ortho_virtual_host_trap
 	| Registers on entry are the original PRG registers. Decode the word
 	| preceding the continuation installed by the generic A-line vector.
 ortho_linea_trap:

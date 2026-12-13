@@ -16,6 +16,7 @@
 
 static char interpreter[PEXECVE_PATH_MAX];
 extern const unsigned char ortho_stub[], ortho_stub_end[];
+extern const unsigned char ortho_virtual_stub[];
 extern void ortho_xbios_trap(void);
 
 long ortho_absolute_path(const char *path, char destination[PEXECVE_PATH_MAX])
@@ -54,6 +55,10 @@ long ortho_register(BASEPAGE *bp)
 	if (rc < 0) return rc;
 	rc = (long)Psetunimpl(14, ortho_xbios_trap);
 	if (rc < 0) return rc;
+	uintptr_t page = (uintptr_t)bp & ~(ORTHO_PAGE - 1);
+	rc = (long)Psetunimpl(PTOS_TRAP_VIRTUAL_SUPER,
+		(ptos_trap_handler)(page + ((uintptr_t)ortho_virtual_stub - (uintptr_t)ortho_stub)));
+	if (rc < 0 && rc != TOS_EINVAL) return rc;
 	rc = ortho_register_gem(bp);
 	return rc < 0 ? rc : ortho_register_linea(bp);
 }
@@ -135,9 +140,9 @@ static long go(BASEPAGE *parent, BASEPAGE *bp, int consume, int async)
 			code_page += ORTHO_PAGE;
 		}
 	}
-	/* The startup stack is in the padding before the public TPA. Its clone
-	 * lease spans the last page of the separate environment and the first
-	 * page of the image. Both remain independently freeable after exit. */
+	/* The startup stack grows into the padding above the image state. Its
+	 * clone lease spans the last page of the separate environment and the
+	 * first page of the image, so neither block can be freed during entry. */
 	stage->entry = (void *)entry;
 	stage->top = (void *)top;
 	stage->linea_fd = ortho_surface_fd(env, env_size);

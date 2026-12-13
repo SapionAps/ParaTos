@@ -4,12 +4,20 @@
 #include "tasks.h"
 #include "m68k.h"
 
-#define IKBD_ACIA_STATUS UINT32_C(0xfffffc00)
-#define IKBD_ACIA_DATA UINT32_C(0xfffffc02)
+#include "../../guest_hardware.h"
 
 const uint32_t ptos_direct_ram_start = PTOS_ALLOC_START;
 static uint8_t low[PTOS_RAM_START];
 static int mapped;
+
+static void fault_on_unmapped_io(uint32_t address)
+{
+	if (address >= 0xffff8000u &&
+		(m68k_get_reg(NULL, M68K_REG_SR) & 0x2000) &&
+		m68k_get_reg(NULL, M68K_REG_VBR) == 0 &&
+		(low[8] || low[9] || low[10] || low[11]))
+		m68k_virtual_bus_error(address);
+}
 
 /* Only scalar system variables with a guest-compatible meaning are live.
  * Pointer-bearing fields and vectors stay in the guest-local shadow. */
@@ -175,10 +183,11 @@ uint32_t ptos_read_memory_slow(uint32_t address, unsigned int width)
 #endif
 	/* GEMBench drains the receive register and polls for transmitter ready.
 	 * Present an idle IKBD. Normal input remains on the host's AES/BIOS path. */
-	if (width == 1 && (address == IKBD_ACIA_STATUS || address == IKBD_ACIA_DATA) &&
-		(m68k_get_reg(NULL, M68K_REG_SR) & 0x2000))
-		return address == IKBD_ACIA_STATUS ? 2 : 0;
 	uint32_t result = 0;
+	if (guest_ikbd_read(address, width, &result) &&
+		(m68k_get_reg(NULL, M68K_REG_SR) & GUEST_SR_SUPERVISOR))
+		return result;
+	fault_on_unmapped_io(address);
 	if (address < sizeof(low) && width <= sizeof(low) - address)
 	{
 		if (ptos_low_read(address, width, &result) < 0)
@@ -211,26 +220,16 @@ void ptos_write_memory_slow(uint32_t address, unsigned int width, uint32_t value
 	if (address < PTOS_ALLOC_START && address >= PTOS_SUPER_STACK_END - 7)
 		ptos_task_aes_check_span(address, width);
 #endif
-	if (width == 1 && address == IKBD_ACIA_DATA &&
-		(m68k_get_reg(NULL, M68K_REG_SR) & 0x2000))
-	{
-		switch ((uint8_t)value)
-		{
-		case 0x08: /* Relative mouse mode */
-		case 0x11: /* Resume output */
-		case 0x12: /* Disable mouse */
-		case 0x13: /* Pause output */
-		case 0x14: /* Joystick event mode */
-		case 0x1a: /* Disable joysticks */
-			return;
-		}
-	}
+	if (guest_ikbd_write(address, width, value) &&
+		(m68k_get_reg(NULL, M68K_REG_SR) & GUEST_SR_SUPERVISOR))
+		return;
 	if (address < sizeof(low))
 	{
 		if (width > sizeof(low) - address || ptos_low_write(address, width, value) < 0)
 			ptos_fault(address, "unsupported low-memory write");
 		return;
 	}
+	fault_on_unmapped_io(address);
 	uint8_t *p;
 	p = ptos_guest_buffer(address, width);
 	for (unsigned int i = 0; i < width; i++)

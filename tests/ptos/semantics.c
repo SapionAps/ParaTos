@@ -5,6 +5,7 @@
 #include <mint/mintbind.h>
 #include <mint/basepage.h>
 #include "../../tos_errors.h"
+#include "virtual_super.h"
 #ifdef PTOS_TEST_MINT_CALLS
 #include "mint_calls.h"
 #include "../socket_traps.h"
@@ -187,6 +188,9 @@ int main(void)
 	if (allocation) { printf("guest Mxalloc compatibility check: %d\n", allocation); return 31; }
 	if (Dcreate("C:/OVLTEST")) return 16;
 	if (Supexec(supervisor) != 23 || Super(1L) != 0) return 11;
+	int virtual_super = virtual_super_test();
+	if (virtual_super) { printf("virtual supervisor check: %d\n", virtual_super); return 32; }
+	puts("ParaTOS virtual supervisor and external FPU probe: PASS");
 	for (int i = 0; i < 3; i++)
 		if (overlay(4) || overlay(6)) return 12;
 	if (Ddelete("C:/OVLTEST")) return 17;

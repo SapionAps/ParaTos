@@ -649,6 +649,41 @@ void m68k_set_cpu_type(unsigned int cpu_type)
 	}
 }
 
+#ifdef PARATOS_PTOS
+#include <setjmp.h>
+
+static jmp_buf virtual_bus_trap;
+static unsigned int virtual_bus_address;
+static int virtual_bus_active, virtual_bus_delivering;
+
+int m68k_virtual_bus_error(unsigned int address)
+{
+	if (virtual_bus_active && CPU_TYPE == CPU_TYPE_020) {
+		virtual_bus_address = address;
+		longjmp(virtual_bus_trap, 1);
+	}
+	return 0;
+}
+#else
+int m68k_virtual_bus_error(unsigned int address)
+{
+	(void)address;
+	return 0;
+}
+#endif
+
+void m68k_abandon_slice(void)
+{
+#ifdef PARATOS_PTOS
+	virtual_bus_active = 0;
+#endif
+}
+
+int m68k_is_stopped(void)
+{
+	return CPU_STOPPED != 0;
+}
+
 /* Keep instruction boundaries identical for both dispatch methods. */
 INLINE int m68ki_fetch_opcode(void)
 {
@@ -698,6 +733,29 @@ int m68k_execute(int budget)
 	if(CPU_STOPPED) goto halted;
 
 	M68K_TIMING_ONLY(USE_CYCLES(CPU_INT_CYCLES); CPU_INT_CYCLES = 0;)
+#ifdef PARATOS_PTOS
+	virtual_bus_active = 1;
+	virtual_bus_delivering = 0;
+	if (setjmp(virtual_bus_trap) != 0) {
+		if (virtual_bus_delivering) {
+			CPU_STOPPED = STOP_LEVEL_HALT;
+			goto halted;
+		}
+		virtual_bus_delivering = 1;
+		uint handler = m68ki_read_32(REG_VBR + EXCEPTION_BUS_ERROR * 4);
+		if (!handler || (handler & 1)) {
+			CPU_STOPPED = STOP_LEVEL_HALT;
+			goto halted;
+		}
+		uint sr = m68ki_init_exception();
+		/* Software probes can unwind this short frame or advance its PC.
+		 * Restarting an interrupted bus cycle is outside this model. */
+		m68ki_stack_frame_1010(sr, EXCEPTION_BUS_ERROR, REG_PPC, virtual_bus_address);
+		m68ki_jump(handler);
+		virtual_bus_delivering = 0;
+		M68K_TIMING_ONLY(USE_CYCLES(CYC_EXCEPTION[EXCEPTION_BUS_ERROR]);)
+	}
+#endif
 #if M68K_EMULATE_ADDRESS_ERROR
 	if(setjmp(m68ki_aerr_trap) != 0)
 	{
@@ -739,10 +797,16 @@ int m68k_execute(int budget)
 done:
 #endif
 	REG_PPC = REG_PC;
+#ifdef PARATOS_PTOS
+	virtual_bus_active = 0;
+#endif
 	M68K_TIMING_ONLY(USE_CYCLES(CPU_INT_CYCLES); CPU_INT_CYCLES = 0;)
 	return m68k_cycles_run();
 
 halted:
+#ifdef PARATOS_PTOS
+	virtual_bus_active = 0;
+#endif
 	M68K_TIMING_ONLY(CPU_INT_CYCLES = 0;)
 #if M68K_EMULATE_TIMING
 	m68ki_remaining_budget = 0;

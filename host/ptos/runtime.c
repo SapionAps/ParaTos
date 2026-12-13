@@ -113,6 +113,7 @@ static void unlock_cpu(void)
 
 _Noreturn void ptos_fault(uint32_t address, const char *reason)
 {
+	m68k_abandon_slice();
 	fprintf(stderr, "Paratos: %s at guest address %08lx\n", reason, (unsigned long)address);
 #ifdef PARATOS_NATIVE_AES
 	if (active && active->callback_fault) {

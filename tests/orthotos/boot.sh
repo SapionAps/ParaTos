@@ -2,7 +2,7 @@
 # Boot a raw PRG as the disk shell. The kernel selects the interpreter by magic.
 set -eu
 kernel=${1:?pTOS build tree}
-interpreter=${2:?ortho.tos}
+interpreter=${2:?para.tos}
 library=${3:?m68k libcmpt.so}
 libc=${4:?matching m68k libc.so}
 vdi=${5:-}
@@ -27,7 +27,7 @@ case "$(basename "$library")" in
 esac
 cp "$library" "$work/GEMSYS/LIB/M68K/$(printf '%s' "$soname" | tr '[:lower:]' '[:upper:]')"
 cp "$libc" "$work/GEMSYS/LIB/M68K/$(printf '%s' "$libc_name" | tr '[:lower:]' '[:upper:]')"
-cp "$interpreter" "$work/BIN/ortho.tos"
+cp "$interpreter" "$work/BIN/para.tos"
 vdi_define=
 if [ -n "$vdi" ]; then
 	case "$soname" in
@@ -74,7 +74,7 @@ fi
 cat > "$work/PTOS.INI" <<'INI'
 [binfmt.tos68k]
 magic=601a
-interpreter=/BIN/ortho.tos
+interpreter=/BIN/para.tos
 INI
 sh "$kernel/tools/mkhdisk.sh" "$work/disk.img" 33554432 "$work/BIN" "$work/GEMSYS" "$work/EMUCON.TOS" "$work/STAGED.PRG" "$work/RETURN.PRG" "$work/PTOS.INI" "$@" >/dev/null
 set --
@@ -104,6 +104,7 @@ for i in $(seq 1 40); do
 		grep -Fq 'OrthoTOS raw directory traps through libcmpt: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS raw libcmpt traps: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -F 'OrthoTOS read-only XBIOS Keytbl: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+		grep -F 'ParaTOS virtual supervisor and external FPU probe: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -E 'OrthoTOS (raw Pfork wildcard inheritance|unavailable Pfork preserves wildcard search): PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -F 'OrthoTOS staged Pexec with descriptor pressure and active Fsfirst: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS native staged Pexec: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }

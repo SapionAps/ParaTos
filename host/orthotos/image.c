@@ -156,6 +156,7 @@ long ortho_image(const char *path, uint32_t flags, int initial, BASEPAGE *parent
 	if (path) strcpy(stage->command, command);
 	memcpy(stage->tail, tail, sizeof(stage->tail));
 	stage->aes = (AES_PRG_LAUNCH){stage->command, stage->tail, environment, env_size, 0};
+	ortho_virtual_init(bp);
 	memcpy((void *)start, ortho_stub, (uintptr_t)ortho_stub_end - (uintptr_t)ortho_stub);
 	rc = trap_1_wlll(GEMDOS_MPROT, start, PAGE, PROT_M68K_TEXTDATA);
 	if (rc < 0) goto failed;

@@ -12,7 +12,7 @@
 int main(int argc, char **argv, char **envp)
 {
 	if (argc < 2) {
-		fputs("Usage: ortho.tos program [arguments]\n", stderr);
+		fputs("Usage: para.tos program [arguments]\n", stderr);
 		return 2;
 	}
 	const char *path = argv[1], *executable = argv[0];
@@ -75,6 +75,6 @@ int main(int argc, char **argv, char **envp)
 		orthotos_enter(bp, bp->p_tbase, bp->p_hitpa, accessory);
 	}
 failed:
-	fprintf(stderr, "OrthoTOS: %s: launch failed (%ld)\n", path, rc);
+	fprintf(stderr, "ParaTOS: %s: launch failed (%ld)\n", path, rc);
 	return 1;
 }

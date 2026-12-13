@@ -967,7 +967,7 @@ INLINE void m68ki_stack_frame_0000(uint pc, uint sr, uint vector);
 INLINE void m68ki_stack_frame_0001(uint pc, uint sr, uint vector);
 INLINE void m68ki_stack_frame_0010(uint sr, uint vector);
 INLINE void m68ki_stack_frame_1000(uint pc, uint sr, uint vector);
-INLINE void m68ki_stack_frame_1010(uint sr, uint vector, uint pc);
+INLINE void m68ki_stack_frame_1010(uint sr, uint vector, uint pc, uint address);
 INLINE void m68ki_stack_frame_1011(uint sr, uint vector, uint pc);
 
 INLINE void m68ki_exception_trap(uint vector);
@@ -1607,7 +1607,7 @@ void m68ki_stack_frame_1000(uint pc, uint sr, uint vector)
  * if the error happens at an instruction boundary.
  * PC stacked is address of next instruction.
  */
-void m68ki_stack_frame_1010(uint sr, uint vector, uint pc)
+void m68ki_stack_frame_1010(uint sr, uint vector, uint pc, uint address)
 {
 	/* INTERNAL REGISTER */
 	m68ki_push_16(0);
@@ -1625,7 +1625,7 @@ void m68ki_stack_frame_1010(uint sr, uint vector, uint pc)
 	m68ki_push_16(0);
 
 	/* DATA CYCLE FAULT ADDRESS (2 words) */
-	m68ki_push_32(0);
+	m68ki_push_32(address);
 
 	/* INSTRUCTION PIPE STAGE B */
 	m68ki_push_16(0);

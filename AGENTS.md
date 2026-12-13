@@ -8,7 +8,7 @@ This repository is a C11 project built with CMake.
 - Binary: `para.tos` (userspace Atari TOS/MiNT emulator)
 - Root build script: `CMakeLists.txt`
 - POSIX backend: `host/posix/` (Linux/macOS startup and native adapters)
-- Native pTOS backend: `host/ptos/` (ARM/x32)
+- pTOS backends: `host/ptos/` (ARM/x32) and `host/orthotos/` (native m68k)
 - Guest ABI/runtime: `gemdos/`, `memory.c`, `memory.i`, `byteorder.h`, `runtime.c`
 - Bundled dependency: `mushashi/` (68k CPU emulator)
 

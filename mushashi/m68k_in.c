@@ -9053,8 +9053,17 @@ rte_loop:
 				CPU_INSTR_MODE = INSTRUCTION_YES;
 				CPU_RUN_MODE = RUN_MODE_NORMAL;
 				return;
+			case 0xa: /* Non-restartable virtual short bus fault */
+				new_sr = m68ki_pull_16();
+				new_pc = m68ki_pull_32();
+				REG_SP += 26;
+				m68ki_jump(new_pc);
+				m68ki_set_sr(new_sr);
+				CPU_INSTR_MODE = INSTRUCTION_YES;
+				CPU_RUN_MODE = RUN_MODE_NORMAL;
+				return;
 		}
-		/* Not handling long or short bus fault */
+		/* Other bus frames require restart state. */
 		CPU_INSTR_MODE = INSTRUCTION_YES;
 		CPU_RUN_MODE = RUN_MODE_NORMAL;
 		m68ki_exception_format_error();

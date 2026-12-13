@@ -1,7 +1,8 @@
 # Musashi build options
 
-These CMake options apply to the POSIX and native pTOS interpreters. OrthoTOS
-runs instructions directly on the native m68k CPU.
+These CMake options apply to the POSIX and pTOS interpreters. On native m68k
+pTOS they select how Musashi runs virtual supervisor code. Ordinary legacy
+instructions run directly on the CPU in user mode.
 
 | Option | Default | Effect |
 | --- | --- | --- |
