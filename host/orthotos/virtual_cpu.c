@@ -12,13 +12,13 @@
 #include "mman.h"
 #include "orthotos.h"
 #include "tos_errors.h"
+#include "virtual_traps.h"
 #include "vdi_linea.h"
 
 enum {
 	LOW_COOKIE = 0x600, LOW_RETURN = 0x620,
 	LOW_HZ_200 = 0x4ba, PID_MASK = 0xffff,
-	VIRTUAL_STACK_FIRST = 4096, VIRTUAL_STACK_TOP = 16384,
-	GEMDOS_TRAP = 1, GEM_TRAP = 2, LINE_A = 10, LINE_F = 11, BIOS_TRAP = 13, XBIOS_TRAP = 14
+	VIRTUAL_STACK_FIRST = 4096, VIRTUAL_STACK_TOP = 16384
 };
 
 struct bridge {
@@ -32,7 +32,7 @@ struct bridge {
 
 struct service {
 	unsigned int trap;
-	uint16_t words[16];
+	uint16_t words[TRAP_FRAME_WORDS];
 	uint32_t d0, d1;
 	struct vdi_linea_regs linea;
 };
@@ -325,6 +325,31 @@ struct bridge *__CDECL ortho_virtual_prepare(BASEPAGE *bp, struct virtual_entry 
 	return vm;
 }
 
+static bool copy_trap_words(const struct bridge *vm, unsigned int trap, uint32_t sp,
+	uint16_t words[TRAP_FRAME_WORDS])
+{
+	if ((sp & 1) || !app_range(vm, sp, 2, 1)) return false;
+	const uint16_t *stack = (const uint16_t *)(uintptr_t)sp;
+	uint16_t opcode = stack[0];
+	unsigned int required = trap_words(trap, opcode);
+	if (!app_range(vm, sp, required * 2, 1)) return false;
+	memset(words, 0, TRAP_FRAME_WORDS * sizeof(*words));
+	memcpy(words, stack, required * sizeof(*words));
+	words[0] = opcode;
+	/* Rwabs uses a LONG record number after the legacy arguments when
+	 * recno is -1. Falcon Setscreen adds a mode WORD for resolution 3. */
+	unsigned int extension = 0;
+	if (trap == BIOS_TRAP && opcode == 4 && words[5] == UINT16_MAX)
+		extension = 2;
+	if (trap == XBIOS_TRAP && opcode == 5 && words[5] == 3)
+		extension = 1;
+	if (extension) {
+		if (!app_range(vm, sp, (required + extension) * 2, 1)) return false;
+		memcpy(words + required, stack + required, extension * sizeof(*words));
+	}
+	return true;
+}
+
 static void capture_service(struct bridge *vm, struct service *service)
 {
 	unsigned int trap = vm->trap;
@@ -358,34 +383,26 @@ static void capture_service(struct bridge *vm, struct service *service)
 		return;
 	}
 
-	unsigned int count = 0;
-	memset(service->words, 0, sizeof(service->words));
-	while (count < sizeof(service->words) / sizeof(*service->words) &&
-		app_range(vm, sp, (count + 1) * 2, 1))
-		count++;
-	if (count && !(sp & 1))
-		memcpy(service->words, (const void *)(uintptr_t)sp, count * 2);
-	else
-		count = 0;
+	if (!copy_trap_words(vm, trap, sp, service->words)) {
+		m68k_set_reg(M68K_REG_D0, TOS_EIMBA);
+		return;
+	}
 	uint16_t opcode = service->words[0];
-	if (!count) {
-		result = TOS_EIMBA;
-	} else if (trap == GEMDOS_TRAP && opcode == 0x20) {
+	if (trap == GEMDOS_TRAP && opcode == 0x20) {
 		uint32_t stack = long_arg(service->words + 1);
 		unsigned int sr = m68k_get_reg(NULL, M68K_REG_SR);
 		bool changing_stack = stack > 1 && !(sr & GUEST_SR_SUPERVISOR);
-		result = count < 3 || (changing_stack && ((stack & 1) || stack < 4 ||
-			!app_range(vm, stack - 4, 4, 0))) ? TOS_EIMBA : guest_supervisor_switch(stack);
+		result = changing_stack && ((stack & 1) || stack < 4 ||
+			!app_range(vm, stack - 4, 4, 0)) ? TOS_EIMBA : guest_supervisor_switch(stack);
 	} else if (trap == XBIOS_TRAP && opcode == 38) {
-		result = count < 3 ? TOS_EIMBA : begin_call(vm, long_arg(service->words + 1));
+		result = begin_call(vm, long_arg(service->words + 1));
 		if ((int32_t)result >= 0) return;
 	} else if (trap == BIOS_TRAP && opcode == 5) {
-		result = count < 4 ? TOS_EIMBA : vector_access(vm->bp, service->words[1], long_arg(service->words + 2));
-	} else if (trap == GEMDOS_TRAP && opcode == 0x154 && count >= 2 &&
+		result = vector_access(vm->bp, service->words[1], long_arg(service->words + 2));
+	} else if (trap == GEMDOS_TRAP && opcode == 0x154 &&
 		(virtual_ssystem_mode(service->words[1]) || (service->words[1] == (uint16_t)S_INQUIRE &&
-		count >= 4 && virtual_ssystem_mode(service->words[3])))) {
-		result = count < 6 ? TOS_EIMBA : virtual_ssystem(service->words[1], long_arg(service->words + 2),
-			long_arg(service->words + 4));
+		virtual_ssystem_mode(service->words[3])))) {
+		result = virtual_ssystem(service->words[1], long_arg(service->words + 2), long_arg(service->words + 4));
 	} else {
 		service->trap = trap;
 		return;

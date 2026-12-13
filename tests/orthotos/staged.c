@@ -13,6 +13,7 @@
 #include "../ptos/virtual_super.h"
 #define CHECK(expr) do { if (!(expr)) { Cconws("OrthoTOS Pexec FAIL line " STR(__LINE__) "\r\n"); Pterm(1); } } while (0)
 extern const unsigned char child_code[], child_end[];
+extern long staged_trap_span(void);
 __asm__(".text\n"
 	"child_code:\n"
 	" move.l 4(%sp),%a1\n"
@@ -330,6 +331,7 @@ void staged_test(BASEPAGE *bp, BASEPAGE *entry_basepage)
 	CHECK(Supexec(virtual_super_callback) == TOS_EACCDN);
 	CHECK(Psetunimpl(PTOS_TRAP_VIRTUAL_SUPER, virtual_handler) == 0);
 	CHECK(!virtual_super_test());
+	CHECK(Supexec(staged_trap_span) == 1);
 	Cconws("ParaTOS virtual supervisor and external FPU probe: PASS\r\n");
 	/* Socket traps are implemented in GEMDOS. The native PRG calls
 	 * directly, with no redirection through OrthoTOS's fallback hook. */
