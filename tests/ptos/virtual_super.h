@@ -59,7 +59,7 @@ static long virtual_cookie_test(void)
 {
 	const unsigned long jar_address = 0x5a0;
 	const unsigned long cpu = 0x5f435055;
-	unsigned long changed_jar[] = {cpu, 42, 0, 2};
+	static unsigned long changed_jar[] = {0x5f435055, 42, 0, 2};
 	volatile unsigned long *slot = (volatile unsigned long *)jar_address;
 	unsigned long original = (unsigned long)Setexc(jar_address / 4, (void *)-1L);
 	unsigned long value = 0;
