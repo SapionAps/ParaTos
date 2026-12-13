@@ -684,6 +684,11 @@ int m68k_is_stopped(void)
 	return CPU_STOPPED != 0;
 }
 
+int m68k_is_halted(void)
+{
+	return (CPU_STOPPED & STOP_LEVEL_HALT) != 0;
+}
+
 /* Keep instruction boundaries identical for both dispatch methods. */
 INLINE int m68ki_fetch_opcode(void)
 {
@@ -752,6 +757,8 @@ int m68k_execute(int budget)
 		 * Restarting an interrupted bus cycle is outside this model. */
 		m68ki_stack_frame_1010(sr, EXCEPTION_BUS_ERROR, REG_PPC, virtual_bus_address);
 		m68ki_jump(handler);
+		/* An inaccessible handler also faults during exception delivery. */
+		(void)m68ki_read_program_16(handler);
 		virtual_bus_delivering = 0;
 		M68K_TIMING_ONLY(USE_CYCLES(CYC_EXCEPTION[EXCEPTION_BUS_ERROR]);)
 	}

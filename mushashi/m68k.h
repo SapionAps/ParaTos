@@ -327,6 +327,7 @@ int m68k_virtual_bus_error(unsigned int address);
 /* Clear the bus-fault boundary before a host leaves m68k_execute via longjmp. */
 void m68k_abandon_slice(void);
 int m68k_is_stopped(void);
+int m68k_is_halted(void);
 
 
 /* Context switching to allow multiple CPUs */

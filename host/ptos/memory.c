@@ -13,9 +13,7 @@ static int mapped;
 static void fault_on_unmapped_io(uint32_t address)
 {
 	if (address >= 0xffff8000u &&
-		(m68k_get_reg(NULL, M68K_REG_SR) & 0x2000) &&
-		m68k_get_reg(NULL, M68K_REG_VBR) == 0 &&
-		(low[8] || low[9] || low[10] || low[11]))
+		(m68k_get_reg(NULL, M68K_REG_SR) & GUEST_SR_SUPERVISOR))
 		m68k_virtual_bus_error(address);
 }
 

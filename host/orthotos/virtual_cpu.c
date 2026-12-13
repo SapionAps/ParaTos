@@ -4,6 +4,7 @@
 #include <string.h>
 #include <mint/mintbind.h>
 
+#include "guest_cookie.h"
 #include "guest_cpu.h"
 #include "guest_hardware.h"
 #include "guest_supervisor.h"
@@ -15,6 +16,7 @@
 
 enum {
 	LOW_COOKIE = 0x600, LOW_RETURN = 0x620,
+	LOW_HZ_200 = 0x4ba, PID_MASK = 0xffff,
 	VIRTUAL_STACK_FIRST = 4096, VIRTUAL_STACK_TOP = 16384,
 	GEMDOS_TRAP = 1, GEM_TRAP = 2, LINE_A = 10, LINE_F = 11, BIOS_TRAP = 13, XBIOS_TRAP = 14
 };
@@ -42,7 +44,7 @@ _Static_assert(sizeof(struct bridge) <= VIRTUAL_STACK_FIRST, "virtual bridge and
 /* A CLONE_VM peer can use the engine on a different native stack. No guest
  * service, callback or process launch is dispatched while the engine is held. */
 static struct bridge *active;
-static unsigned char cpu_busy;
+static uint32_t cpu_owner, cpu_generation;
 
 extern long __CDECL ortho_virtual_host_trap(unsigned int trap, const uint16_t *words);
 extern void __CDECL ortho_linea(BASEPAGE *bp, struct vdi_linea_regs *regs, unsigned int opcode);
@@ -78,8 +80,14 @@ void ortho_virtual_init(BASEPAGE *bp)
 
 static long vector_access(BASEPAGE *bp, unsigned short vector, uint32_t replacement)
 {
-	if (vector > 0x102) return TOS_ERANGE;
-	uint32_t *slot = &ortho_stage(bp)->virtual_low.vectors[vector];
+	struct ortho_stage *stage = ortho_stage(bp);
+	uint32_t *slot;
+	if (vector == GUEST_COOKIE_JAR / 4)
+		slot = &stage->virtual_low.jar;
+	else if (vector < sizeof(stage->virtual_low.vectors) / sizeof(*stage->virtual_low.vectors))
+		slot = &stage->virtual_low.vectors[vector];
+	else
+		return TOS_ERANGE;
 	uint32_t old = *slot;
 	if (replacement != UINT32_MAX)
 		*slot = replacement;
@@ -95,7 +103,7 @@ static unsigned char *low_memory(uint32_t address, unsigned int width)
 	} ranges[] = {
 		{0, sizeof(stage->virtual_low.vectors), stage->virtual_low.vectors},
 		{0x42e, sizeof(stage->virtual_low.bounds), stage->virtual_low.bounds},
-		{0x5a0, sizeof(stage->virtual_low.jar), &stage->virtual_low.jar},
+		{GUEST_COOKIE_JAR, sizeof(stage->virtual_low.jar), &stage->virtual_low.jar},
 		{LOW_COOKIE, sizeof(stage->virtual_low.cookies), stage->virtual_low.cookies}
 	};
 	for (unsigned int i = 0; i < sizeof(ranges) / sizeof(*ranges); i++) {
@@ -106,14 +114,19 @@ static unsigned char *low_memory(uint32_t address, unsigned int width)
 	return NULL;
 }
 
+static bool tick_range(uint32_t address, unsigned int width)
+{
+	return width <= 4 && address - LOW_HZ_200 <= 4 - width;
+}
+
 static uint64_t read_memory(uint32_t address, unsigned int width)
 {
 	uint32_t scalar;
 	const unsigned char *source = low_memory(address, width);
 	if (!source) {
-		if (address >= 0x4ba && width <= 4 && address - 0x4ba <= 4 - width) {
-			scalar = Ssystem(0x0a, 0x4ba, 0); /* _hz_200 */
-			source = (const unsigned char *)&scalar + (address - 0x4ba);
+		if (tick_range(address, width)) {
+			scalar = Ssystem(S_GETLVAL, LOW_HZ_200, 0);
+			source = (const unsigned char *)&scalar + (address - LOW_HZ_200);
 		} else if (address == LOW_RETURN && width == 2) {
 			return 0x4e4e; /* virtual TRAP #14 return gate */
 		} else if (guest_ikbd_read(address, width, &scalar) &&
@@ -146,6 +159,49 @@ static void write_memory(uint32_t address, unsigned int width, uint64_t value)
 	}
 	for (unsigned int i = width; i; value >>= 8)
 		target[--i] = value;
+}
+
+static bool guest_read_long(uint32_t address, uint32_t *value)
+{
+	const unsigned char *source = low_memory(address, sizeof(*value));
+	if (!source && app_range(active, address, sizeof(*value), 1))
+		source = (const unsigned char *)(uintptr_t)address;
+	if (!source) return false;
+	memcpy(value, source, sizeof(*value));
+	return true;
+}
+
+static bool virtual_ssystem_mode(uint32_t mode)
+{
+	return (mode >= S_GETCOOKIE && mode <= S_SETBVAL) || mode == S_DELCOOKIE;
+}
+
+static long virtual_ssystem(uint16_t mode, uint32_t a, uint32_t b)
+{
+	if (mode == (uint16_t)S_INQUIRE)
+		return a == S_SETCOOKIE || a == S_DELCOOKIE ? TOS_ENOSYS : 0;
+	if (mode == S_GETCOOKIE) {
+		uint32_t value;
+		if (!guest_cookie_lookup(guest_read_long, a, &value)) return -1;
+		if (!b) return value;
+		if (!low_memory(b, sizeof(value)) && !app_range(active, b, sizeof(value), 0))
+			return TOS_EIMBA;
+		write_memory(b, sizeof(value), value);
+		return 0;
+	}
+	if (mode >= S_GETLVAL && mode <= S_GETBVAL) {
+		unsigned int width = 4 >> (mode - S_GETLVAL);
+		if (low_memory(a, width) || tick_range(a, width)) return read_memory(a, width);
+		return TOS_EINVAL;
+	}
+	if (mode >= S_SETLVAL && mode <= S_SETBVAL) {
+		unsigned int width = 4 >> (mode - S_SETLVAL);
+		if (width == 4 && a == LOW_HZ_200) return TOS_EACCDN;
+		if (!low_memory(a, width)) return TOS_EINVAL;
+		write_memory(a, width, b);
+		return 0;
+	}
+	return TOS_ENOSYS;
 }
 
 unsigned int m68k_read_memory_8(unsigned int a) { return read_memory(a, 1); }
@@ -299,6 +355,11 @@ static void capture_service(struct bridge *vm, struct service *service)
 		if ((int32_t)result >= 0) return;
 	} else if (trap == BIOS_TRAP && opcode == 5) {
 		result = count < 4 ? TOS_EIMBA : vector_access(vm->bp, service->words[1], long_arg(service->words + 2));
+	} else if (trap == GEMDOS_TRAP && opcode == 0x154 && count >= 2 &&
+		(virtual_ssystem_mode(service->words[1]) || (service->words[1] == (uint16_t)S_INQUIRE &&
+		count >= 4 && virtual_ssystem_mode(long_arg(service->words + 2))))) {
+		result = count < 6 ? TOS_EIMBA : virtual_ssystem(service->words[1], long_arg(service->words + 2),
+			long_arg(service->words + 4));
 	} else {
 		service->trap = trap;
 		return;
@@ -345,6 +406,24 @@ static void initialize_cpu(struct bridge *vm)
 	m68k_set_reg(M68K_REG_D0, vm->supexec ? begin_call(vm, vm->argument) : guest_supervisor_switch(vm->argument));
 }
 
+static void lock_cpu(uint32_t owner)
+{
+	for (;;) {
+		uint32_t held = 0;
+		if (__atomic_compare_exchange_n(&cpu_owner, &held, owner, false,
+			__ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
+		/* SIGKILL can still interrupt a peer here. Use the complete launch
+		 * token in the exchange so a stale check cannot evict a new owner. */
+		if (Pkill(held & PID_MASK, 0) == TOS_EFILNF &&
+			__atomic_compare_exchange_n(&cpu_owner, &held, owner, false,
+				__ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+			m68k_abandon_slice();
+			return;
+		}
+		Syield();
+	}
+}
+
 struct virtual_entry *__CDECL ortho_virtual_run(struct bridge *vm)
 {
 	unsigned int size = m68k_context_size();
@@ -353,16 +432,15 @@ struct virtual_entry *__CDECL ortho_virtual_run(struct bridge *vm)
 	long result = 0;
 	bool starting = true;
 	struct virtual_entry *target = NULL;
+	long pid = Pgetpid();
+	if (pid <= 0 || pid > PID_MASK) Pterm(TOS_EACCDN);
+	uint32_t owner = (__atomic_add_fetch(&cpu_generation, 1, __ATOMIC_RELAXED) << 16) | (uint32_t)pid;
 
 	/* Suspend only the emulated CPU state across native syscalls. A scoped
 	 * bridge mapping is reclaimed by the kernel on exit or image replacement. */
 	for (;;) {
 		long signals = Psigblock(-1L);
-		unsigned int waits = 0;
-		while (__atomic_test_and_set(&cpu_busy, __ATOMIC_ACQUIRE)) {
-			if (++waits == 1024) Pterm(TOS_EACCDN);
-			Syield();
-		}
+		lock_cpu(owner);
 		active = vm;
 		if (starting) {
 			memset(context, 0, size);
@@ -399,7 +477,7 @@ struct virtual_entry *__CDECL ortho_virtual_run(struct bridge *vm)
 		}
 		bool stopped = m68k_is_stopped();
 		active = NULL;
-		__atomic_clear(&cpu_busy, __ATOMIC_RELEASE);
+		__atomic_store_n(&cpu_owner, 0, __ATOMIC_RELEASE);
 		Psigsetmask(signals);
 		if (target) return target;
 		if (done || stopped) Pterm(TOS_EXCPT);
