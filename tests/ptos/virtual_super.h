@@ -85,7 +85,9 @@ static int virtual_user_cookie_test(void)
 	const unsigned long jar_vector = 0x5a0 / 4;
 	unsigned long original = (unsigned long)Setexc(jar_vector, (void *)virtual_cookies);
 	unsigned long value = 0;
-	int ok = original && Ssystem(S_GETCOOKIE, 0x5f435055L, &value) == 0 && value == 42;
+	int ok = original && Ssystem(S_GETCOOKIE, 0x5f435055L, &value) == 0 && value == 42 &&
+		Ssystem(S_INQUIRE, 0x10000L | S_GETCOOKIE, 0L) == 0 &&
+		Ssystem(S_INQUIRE, 0x10000L | S_SETCOOKIE, 0L) == TOS_ENOSYS;
 	return (unsigned long)Setexc(jar_vector, (void *)original) == (unsigned long)virtual_cookies && ok;
 }
 

@@ -178,14 +178,14 @@ static bool guest_read_long(const void *context, uint32_t address, uint32_t *val
 	return true;
 }
 
-static bool cookie_mode(uint32_t mode)
+static bool cookie_mode(uint16_t mode)
 {
 	return mode == S_GETCOOKIE || mode == S_SETCOOKIE || mode == S_DELCOOKIE;
 }
 
 static long cookie_service(BASEPAGE *bp, const struct bridge *vm, uint16_t mode, uint32_t a, uint32_t b)
 {
-	if (mode == (uint16_t)S_INQUIRE) return a == S_GETCOOKIE ? 0 : TOS_ENOSYS;
+	if (mode == (uint16_t)S_INQUIRE) return (uint16_t)a == S_GETCOOKIE ? 0 : TOS_ENOSYS;
 	if (mode != S_GETCOOKIE) return TOS_ENOSYS;
 	struct cookie_memory memory = {bp, vm};
 	uint32_t value;
@@ -199,14 +199,14 @@ static long cookie_service(BASEPAGE *bp, const struct bridge *vm, uint16_t mode,
 	return 0;
 }
 
-static bool virtual_ssystem_mode(uint32_t mode)
+static bool virtual_ssystem_mode(uint16_t mode)
 {
 	return cookie_mode(mode) || (mode >= S_GETLVAL && mode <= S_SETBVAL);
 }
 
 static long virtual_ssystem(uint16_t mode, uint32_t a, uint32_t b)
 {
-	if (cookie_mode(mode) || (mode == (uint16_t)S_INQUIRE && cookie_mode(a)))
+	if (cookie_mode(mode) || (mode == (uint16_t)S_INQUIRE && cookie_mode((uint16_t)a)))
 		return cookie_service(active->bp, active, mode, a, b);
 	if (mode == (uint16_t)S_INQUIRE)
 		return 0;
@@ -383,7 +383,7 @@ static void capture_service(struct bridge *vm, struct service *service)
 		result = count < 4 ? TOS_EIMBA : vector_access(vm->bp, service->words[1], long_arg(service->words + 2));
 	} else if (trap == GEMDOS_TRAP && opcode == 0x154 && count >= 2 &&
 		(virtual_ssystem_mode(service->words[1]) || (service->words[1] == (uint16_t)S_INQUIRE &&
-		count >= 4 && virtual_ssystem_mode(long_arg(service->words + 2))))) {
+		count >= 4 && virtual_ssystem_mode(service->words[3])))) {
 		result = count < 6 ? TOS_EIMBA : virtual_ssystem(service->words[1], long_arg(service->words + 2),
 			long_arg(service->words + 4));
 	} else {
