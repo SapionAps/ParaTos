@@ -297,18 +297,20 @@ void m68k_init(void);
  */
 void m68k_pulse_reset(void);
 
-/* execute num_cycles worth of instructions.  returns number of cycles used */
-int m68k_execute(int num_cycles);
+/* Execute with a positive budget. The argument and return value are CPU
+ * cycles with M68K_EMULATE_TIMING, or dispatched opcodes otherwise.
+ * Timed slices can overrun by an instruction and count time while stopped.
+ * Instruction slices count each opcode dispatched, including one that traps.
+ * A nonpositive budget dispatches nothing. */
+int m68k_execute(int budget);
 
-/* These functions let you read/write/modify the number of cycles left to run
- * while m68k_execute() is running.
- * These are useful if the 68k accesses a memory-mapped port on another device
- * that requires immediate processing by another CPU.
- */
-int m68k_cycles_run(void);              /* Number of cycles run so far */
-int m68k_cycles_remaining(void);        /* Number of cycles left */
-void m68k_modify_timeslice(int cycles); /* Modify cycles left */
-void m68k_end_timeslice(void);          /* End timeslice now */
+/* These legacy API names report or adjust the current slice in the same
+ * units as m68k_execute(). Ending a slice finishes the current opcode
+ * and prevents subsequent budget adjustments until the next execute call. */
+int m68k_cycles_run(void);
+int m68k_cycles_remaining(void);
+void m68k_modify_timeslice(int budget_delta);
+void m68k_end_timeslice(void);
 
 /* Set the IPL0-IPL2 pins on the CPU (IRQ).
  * A transition from < 7 to 7 will cause a non-maskable interrupt (NMI).

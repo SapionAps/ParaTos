@@ -84,6 +84,12 @@ ARMv6 in ARM mode (Pi 1 and newer ARM targets). It uses word relocations
 rather than MOVW/MOVT relocation pairs. The GEMDOS bridge passes the function
 in r0 and up to six arguments in r1-r6 through SVC #1.
 
+Native ParaTOS builds enable GCC link-time optimization (LTO) by default.
+Use -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF to build without LTO.
+LTO builds using shared libvdi may emit R_X86_64_COPY or R_ARM_COPY.
+They require the pTOS loader with COPY relocation support from
+https://github.com/kelihlodversson/pTOS/pull/1164.
+
 Both executables have PT_LOAD segments starting at 0x41000000, above 1 GiB.
 Relocations are retained for the native pTOS ELF loader; this does not
 authorize relocating the native program into guest RAM.
@@ -105,9 +111,12 @@ CONF_WITH_CDIS_SURFACES. The binfmt rule starts ordinary classic 601A PRGs.
 Headless builds can omit the shared graphics libraries.
 
 Each guest application has a native AES context. Classic trap #2 arguments
-and returned GEM data use the 68k byte order and pointer layout. USERDEF
-routines execute as guest code on dedicated callback stacks and share the
-client's native VDI context. Callback stacks protect the application's A7
+and returned GEM data use the 68k byte order and pointer layout. The classic
+tree calls require libaes with the mt_*_68k_direct interface. ParaTOS supplies
+the identity-mapped RAM ranges, and libaes reads and writes the classic data
+with big-endian conversion. USERDEF routines execute as guest code on
+dedicated callback stacks and share the client's native VDI context.
+Callback stacks protect the application's A7
 and its temporary data. The emulator saves and restores the guest register
 state across the callback.
 

@@ -48,8 +48,9 @@
 /* ================================= DATA ================================= */
 /* ======================================================================== */
 
-M68K_THREAD_LOCAL int  m68ki_initial_cycles;
-M68K_THREAD_LOCAL int  m68ki_remaining_cycles = 0;                     /* Number of clocks remaining */
+static M68K_THREAD_LOCAL int m68ki_initial_budget;
+static M68K_THREAD_LOCAL int m68ki_slice_ended;
+M68K_THREAD_LOCAL int m68ki_remaining_budget;
 M68K_THREAD_LOCAL uint m68ki_tracing = 0;
 M68K_THREAD_LOCAL uint m68ki_address_space;
 
@@ -116,6 +117,7 @@ uint m68ki_shift_32_table[65] =
 };
 
 
+#if M68K_EMULATE_TIMING
 /* Number of clock cycles to use for exception processing.
  * I used 4 for any vectors that are undocumented for processing times.
  */
@@ -361,6 +363,7 @@ uint8 m68ki_ea_idx_cycle_table[64] =
 	13, /* ..11..11 memory indirect,    base 32,   outer 32   */
 	 0, 11, 13, 13,  0, 11, 13, 13,  0, 11, 13, 13
 };
+#endif
 
 
 
@@ -575,6 +578,7 @@ void m68k_set_cpu_type(unsigned int cpu_type)
 			CPU_TYPE         = CPU_TYPE_000;
 			CPU_ADDRESS_MASK = 0x00ffffff;
 			CPU_SR_MASK      = 0xa71f; /* T1 -- S  -- -- I2 I1 I0 -- -- -- X  N  Z  V  C  */
+#if M68K_EMULATE_TIMING
 			CYC_INSTRUCTION  = m68ki_cycles[0];
 			CYC_EXCEPTION    = m68ki_exception_cycle_table[0];
 			CYC_BCC_NOTAKE_B = -2;
@@ -586,11 +590,13 @@ void m68k_set_cpu_type(unsigned int cpu_type)
 			CYC_MOVEM_L      = 3;
 			CYC_SHIFT        = 1;
 			CYC_RESET        = 132;
+#endif
 			return;
 		case M68K_CPU_TYPE_68010:
 			CPU_TYPE         = CPU_TYPE_010;
 			CPU_ADDRESS_MASK = 0x00ffffff;
 			CPU_SR_MASK      = 0xa71f; /* T1 -- S  -- -- I2 I1 I0 -- -- -- X  N  Z  V  C  */
+#if M68K_EMULATE_TIMING
 			CYC_INSTRUCTION  = m68ki_cycles[1];
 			CYC_EXCEPTION    = m68ki_exception_cycle_table[1];
 			CYC_BCC_NOTAKE_B = -4;
@@ -602,11 +608,13 @@ void m68k_set_cpu_type(unsigned int cpu_type)
 			CYC_MOVEM_L      = 3;
 			CYC_SHIFT        = 1;
 			CYC_RESET        = 130;
+#endif
 			return;
 		case M68K_CPU_TYPE_68EC020:
 			CPU_TYPE         = CPU_TYPE_EC020;
 			CPU_ADDRESS_MASK = 0x00ffffff;
 			CPU_SR_MASK      = 0xf71f; /* T1 T0 S  M  -- I2 I1 I0 -- -- -- X  N  Z  V  C  */
+#if M68K_EMULATE_TIMING
 			CYC_INSTRUCTION  = m68ki_cycles[2];
 			CYC_EXCEPTION    = m68ki_exception_cycle_table[2];
 			CYC_BCC_NOTAKE_B = -2;
@@ -618,11 +626,13 @@ void m68k_set_cpu_type(unsigned int cpu_type)
 			CYC_MOVEM_L      = 2;
 			CYC_SHIFT        = 0;
 			CYC_RESET        = 518;
+#endif
 			return;
 		case M68K_CPU_TYPE_68020:
 			CPU_TYPE         = CPU_TYPE_020;
 			CPU_ADDRESS_MASK = 0xffffffff;
 			CPU_SR_MASK      = 0xf71f; /* T1 T0 S  M  -- I2 I1 I0 -- -- -- X  N  Z  V  C  */
+#if M68K_EMULATE_TIMING
 			CYC_INSTRUCTION  = m68ki_cycles[2];
 			CYC_EXCEPTION    = m68ki_exception_cycle_table[2];
 			CYC_BCC_NOTAKE_B = -2;
@@ -634,93 +644,153 @@ void m68k_set_cpu_type(unsigned int cpu_type)
 			CYC_MOVEM_L      = 2;
 			CYC_SHIFT        = 0;
 			CYC_RESET        = 518;
+#endif
 			return;
 	}
 }
 
-/* Execute some instructions until we use up num_cycles clock cycles */
-/* ASG: removed per-instruction interrupt checks */
-int m68k_execute(int num_cycles)
+/* Keep instruction boundaries identical for both dispatch methods. */
+INLINE int m68ki_fetch_opcode(void)
 {
-	/* Make sure we're not stopped */
-	if(!CPU_STOPPED)
-	{
-		/* Set our pool of clock cycles available */
-		SET_CYCLES(num_cycles);
-		m68ki_initial_cycles = num_cycles;
-
-		/* ASG: update cycles */
-		USE_CYCLES(CPU_INT_CYCLES);
-		CPU_INT_CYCLES = 0;
-
-		/* Return point if we had an address error */
-		m68ki_set_address_error_trap(); /* auto-disable (see m68kcpu.h) */
-
-		/* Main loop.  Keep going until we run out of clock cycles */
-		do
-		{
-			/* Set tracing accodring to T1. (T0 is done inside instruction) */
-			m68ki_trace_t1(); /* auto-disable (see m68kcpu.h) */
-
-			/* Set the address space for reads */
-			m68ki_use_data_space(); /* auto-disable (see m68kcpu.h) */
-
-			/* Call external hook to peek at CPU */
-			m68ki_instr_hook(); /* auto-disable (see m68kcpu.h) */
-
-			/* Record previous program counter */
-			REG_PPC = REG_PC;
-
-			/* Read an instruction and call its handler */
-			REG_IR = m68ki_read_imm_16();
-			m68ki_instruction_jump_table[REG_IR]();
-			USE_CYCLES(CYC_INSTRUCTION[REG_IR]);
-
-			/* Trace m68k_exception, if necessary */
-			m68ki_exception_if_trace(); /* auto-disable (see m68kcpu.h) */
-		} while(GET_CYCLES() > 0);
-
-		/* set previous PC to current PC for the next entry into the loop */
-		REG_PPC = REG_PC;
-
-		/* ASG: update cycles */
-		USE_CYCLES(CPU_INT_CYCLES);
-		CPU_INT_CYCLES = 0;
-
-		/* return how many clocks we used */
-		return m68ki_initial_cycles - GET_CYCLES();
-	}
-
-	/* We get here if the CPU is stopped or halted */
-	SET_CYCLES(0);
-	CPU_INT_CYCLES = 0;
-
-	return num_cycles;
+	m68ki_trace_t1();
+	m68ki_use_data_space();
+	m68ki_instr_hook();
+#if M68K_INSTRUCTION_HOOK
+	if(m68ki_slice_ended) return 0;
+#endif
+	REG_PPC = REG_PC;
+	REG_IR = m68ki_read_imm_16();
+#if !M68K_EMULATE_TIMING
+	--m68ki_remaining_budget;
+#endif
+	return 1;
 }
 
+INLINE int m68ki_next_opcode(void)
+{
+	USE_CYCLES(CYC_INSTRUCTION[REG_IR]);
+	m68ki_exception_if_trace();
+	return m68ki_remaining_budget > 0 && !m68ki_slice_ended;
+}
+
+#if M68K_THREADED_DISPATCH
+/* A static label initializer binds these addresses to this function even
+ * when its initialization and execution callers are optimized separately. */
+static __attribute__((noinline)) int m68ki_execute(int budget, int initialize)
+{
+	static const m68ki_opcode_target targets[] = {
+#define M68K_OPCODE_TARGET(name) &&name,
+#include "m68kdispatch.inc"
+#undef M68K_OPCODE_TARGET
+	};
+	if(initialize)
+	{
+		m68ki_build_opcode_table(targets);
+		return 0;
+	}
+#else
+int m68k_execute(int budget)
+{
+#endif
+	m68ki_slice_ended = 0;
+	m68ki_initial_budget = m68ki_remaining_budget = budget > 0 ? budget : 0;
+	if(budget <= 0) return 0;
+	if(CPU_STOPPED) goto halted;
+
+	M68K_TIMING_ONLY(USE_CYCLES(CPU_INT_CYCLES); CPU_INT_CYCLES = 0;)
+#if M68K_EMULATE_ADDRESS_ERROR
+	if(setjmp(m68ki_aerr_trap) != 0)
+	{
+		m68ki_exception_address_error();
+		if(CPU_STOPPED) goto halted;
+		if(m68ki_slice_ended) goto done;
+#if !M68K_EMULATE_TIMING
+		if(m68ki_remaining_budget <= 0) goto done;
+#endif
+	}
+#endif
+
+#if M68K_THREADED_DISPATCH
+	if(!m68ki_fetch_opcode()) goto done;
+	goto *m68ki_instruction_jump_table[REG_IR];
+
+#define M68K_HANDLER(name) name:
+#define M68K_HANDLER_RETURN(name) goto next_##name
+#define M68K_HANDLER_EPILOGUE(name) next_##name:
+#define M68K_HANDLER_NEXT() \
+	if(!m68ki_next_opcode() || !m68ki_fetch_opcode()) goto done; \
+	goto *m68ki_instruction_jump_table[REG_IR];
+#include "m68kopac.c"
+#include "m68kopdm.c"
+#include "m68kopnz.c"
+#undef M68K_HANDLER
+#undef M68K_HANDLER_RETURN
+#undef M68K_HANDLER_EPILOGUE
+#undef M68K_HANDLER_NEXT
+
+#else
+	do
+	{
+		if(!m68ki_fetch_opcode()) break;
+		m68ki_instruction_jump_table[REG_IR]();
+	} while(m68ki_next_opcode());
+#endif
+#if M68K_THREADED_DISPATCH || M68K_EMULATE_ADDRESS_ERROR
+done:
+#endif
+	REG_PPC = REG_PC;
+	M68K_TIMING_ONLY(USE_CYCLES(CPU_INT_CYCLES); CPU_INT_CYCLES = 0;)
+	return m68k_cycles_run();
+
+halted:
+	M68K_TIMING_ONLY(CPU_INT_CYCLES = 0;)
+#if M68K_EMULATE_TIMING
+	m68ki_remaining_budget = 0;
+	return m68ki_initial_budget;
+#else
+	budget = m68k_cycles_run();
+	m68ki_initial_budget = budget;
+	m68ki_remaining_budget = 0;
+	return budget;
+#endif
+}
+
+#if M68K_THREADED_DISPATCH
+int m68k_execute(int budget)
+{
+	return m68ki_execute(budget, 0);
+}
+#endif
+
+static void m68ki_initialize_opcodes(void)
+{
+#if M68K_THREADED_DISPATCH
+	(void)m68ki_execute(0, 1);
+#else
+	m68ki_build_opcode_table(NULL);
+#endif
+}
 
 int m68k_cycles_run(void)
 {
-	return m68ki_initial_cycles - GET_CYCLES();
+	return m68ki_initial_budget - m68ki_remaining_budget;
 }
 
 int m68k_cycles_remaining(void)
 {
-	return GET_CYCLES();
+	return m68ki_slice_ended ? 0 : m68ki_remaining_budget;
 }
 
-/* Change the timeslice */
-void m68k_modify_timeslice(int cycles)
+void m68k_modify_timeslice(int budget_delta)
 {
-	m68ki_initial_cycles += cycles;
-	ADD_CYCLES(cycles);
+	if(m68ki_slice_ended) return;
+	m68ki_initial_budget += budget_delta;
+	m68ki_remaining_budget += budget_delta;
 }
-
 
 void m68k_end_timeslice(void)
 {
-	m68ki_initial_cycles = GET_CYCLES();
-	SET_CYCLES(0);
+	m68ki_slice_ended = 1;
 }
 
 
@@ -745,14 +815,14 @@ void m68k_init(void)
 {
 #ifndef PARATOS_PTOS
 	static pthread_once_t initialized = PTHREAD_ONCE_INIT;
-	pthread_once(&initialized, m68ki_build_opcode_table);
+	pthread_once(&initialized, m68ki_initialize_opcodes);
 #else
 	static uint emulation_initialized = 0;
 
 	/* The first call to this function initializes the opcode handler jump table */
 	if(!emulation_initialized)
 		{
-		m68ki_build_opcode_table();
+		m68ki_initialize_opcodes();
 		emulation_initialized = 1;
 	}
 
@@ -771,7 +841,7 @@ void m68k_pulse_reset(void)
 {
 	/* Clear all stop levels and eat up all remaining cycles */
 	CPU_STOPPED = 0;
-	SET_CYCLES(0);
+	m68k_end_timeslice();
 
 	CPU_RUN_MODE = RUN_MODE_BERR_AERR_RESET;
 	CPU_INSTR_MODE = INSTRUCTION_YES;
@@ -806,6 +876,7 @@ void m68k_pulse_reset(void)
 void m68k_pulse_halt(void)
 {
 	CPU_STOPPED |= STOP_LEVEL_HALT;
+	m68k_end_timeslice();
 }
 
 
@@ -876,7 +947,7 @@ void m68k_state_register(const char *type)
 	state_save_register_UINT32(type, cpu, "CAAR"      , &REG_CAAR, 1);
 	state_save_register_UINT16(type, cpu, "SR"        , &m68k_substate.sr, 1);
 	state_save_register_UINT32(type, cpu, "INT_LEVEL" , &CPU_INT_LEVEL, 1);
-	state_save_register_UINT32(type, cpu, "INT_CYCLES", &CPU_INT_CYCLES, 1);
+	M68K_TIMING_ONLY(state_save_register_UINT32(type, cpu, "INT_CYCLES", &CPU_INT_CYCLES, 1);)
 	state_save_register_int   (type, cpu, "STOPPED"   , &m68k_substate.stopped);
 	state_save_register_int   (type, cpu, "HALTED"    , &m68k_substate.halted);
 	state_save_register_UINT32(type, cpu, "PREF_ADDR" , &CPU_PREF_ADDR, 1);

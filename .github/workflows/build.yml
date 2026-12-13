@@ -62,15 +62,20 @@ jobs:
           done
 
   posix:
-    name: POSIX (${{ matrix.os }})
+    name: POSIX (${{ matrix.os }}, timing ${{ matrix.timing }}, threaded ${{ matrix.threaded }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        timing: ['OFF', 'ON']
+        threaded: ['OFF', 'ON']
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          -DM68K_EMULATE_TIMING=${{ matrix.timing }}
+          -DM68K_THREADED_DISPATCH=${{ matrix.threaded }}
       - run: cmake --build build -j4
       - run: ctest --test-dir build --output-on-failure
 
@@ -92,11 +97,11 @@ jobs:
     steps:
       # Keep pTOS at the workspace root so its local setup actions resolve
       # there. The tested Paratos revision is a separate nested checkout.
-      - name: Check out pTOS with the shared AES and VDI sources
+      - name: Check out pTOS with direct libaes access and ELF COPY relocation support
         uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: 9d8989ff31d1ead00283ea662c63ce36767f5f35
+          ref: 84b1c3bab39dfd22369679fc6af264da44310547
           submodules: recursive
       - name: Check out the classic PRG regression disk sources (last-non-mmu)
         uses: actions/checkout@v4

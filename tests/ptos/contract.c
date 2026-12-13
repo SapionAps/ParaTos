@@ -506,6 +506,32 @@ static void test_memory(void)
 	m68k_write_memory_32(0x12345, 0x12345678);
 	assert(m68k_read_memory_16(0x12346) == 0x3456);
 	assert(*(uint8_t *)(uintptr_t)0x12345 == 0x12);
+	m68k_write_memory_32(PTOS_ALLOC_START, 0x8192a3b4);
+	assert(m68k_read_memory_16(PTOS_ALLOC_START) == 0x8192);
+	assert(m68k_read_memory_16(PTOS_ALLOC_START + 1) == 0x92a3);
+
+	const uint32_t odd = PTOS_ALLOC_START + 1;
+	const uint8_t big_endian[] = {0x81, 0x92, 0xa3, 0xb4, 0xc5, 0xd6, 0xe7, 0xf8};
+	uint8_t *bytes = ptos_guest_buffer(odd, sizeof(big_endian));
+	m68k_write_memory_8(odd, 0x181);
+	assert(bytes[0] == 0x81 && m68k_read_memory_8(odd) == 0x81);
+	m68k_write_memory_16(odd, 0x18192);
+	assert(!memcmp(bytes, big_endian, 2) && m68k_read_memory_16(odd) == 0x8192);
+	m68k_write_memory_32(odd, 0x8192a3b4);
+	assert(!memcmp(bytes, big_endian, 4) && m68k_read_memory_32(odd) == 0x8192a3b4);
+	m68k_write_memory_64(odd, UINT64_C(0x8192a3b4c5d6e7f8));
+	assert(!memcmp(bytes, big_endian, 8));
+	assert(m68k_read_memory_64(odd) == UINT64_C(0x8192a3b4c5d6e7f8));
+
+	m68k_write_memory_64(PTOS_RAM_END - 8, UINT64_C(0x8192a3b4c5d6e7f8));
+	assert(m68k_read_memory_64(PTOS_RAM_END - 8) == UINT64_C(0x8192a3b4c5d6e7f8));
+	m68k_write_memory_32(PTOS_RAM_END - 4, 0xc5d6e7f8);
+	assert(m68k_read_memory_32(PTOS_RAM_END - 4) == 0xc5d6e7f8);
+	m68k_write_memory_16(PTOS_RAM_END - 2, 0xe7f8);
+	assert(m68k_read_memory_16(PTOS_RAM_END - 2) == 0xe7f8);
+	m68k_write_memory_8(PTOS_RAM_END - 1, 0xf8);
+	assert(m68k_read_memory_8(PTOS_RAM_END - 1) == 0xf8);
+
 	assert(m68k_read_memory_32(0x4ba) == 0x11223344);
 	assert(m68k_read_memory_8(0x4bb) == 0x22);
 	assert(m68k_read_memory_16(0x4bd) == 0x4400);
@@ -1156,6 +1182,25 @@ static void test_fault(void)
 	unsigned char code[] = {0x23,0xfc,0,0,0,1, 0x41,0,0,0};
 	uint32_t bp = load_fixture(code, sizeof(code));
 	assert(ptos_run_program(bp) == 255);
+
+	reset();
+	/* MOVE.W at the last byte of guest RAM, followed by Pterm0. */
+	unsigned char boundary_read[] = {
+		0x30,0x39,0x00,0xff,0xff,0xff, 0x42,0x67,0x4e,0x41
+	};
+	bp = load_fixture(boundary_read, sizeof(boundary_read));
+	assert(ptos_run_program(bp) == 255);
+
+	reset();
+	/* Seed the last word after PRG startup sets up the stack, then try
+	 * a longword store across the end of RAM. */
+	unsigned char boundary_write[] = {
+		0x33,0xfc,0xa1,0xb2,0x00,0xff,0xff,0xfe,
+		0x23,0xfc,0x12,0x34,0x56,0x78,0x00,0xff,0xff,0xfe, 0x42,0x67,0x4e,0x41
+	};
+	bp = load_fixture(boundary_write, sizeof(boundary_write));
+	assert(ptos_run_program(bp) == 255);
+	assert(m68k_read_memory_16(PTOS_RAM_END - 2) == 0xa1b2);
 }
 
 static void test_cli(void)

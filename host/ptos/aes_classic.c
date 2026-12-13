@@ -26,17 +26,19 @@ enum {
 	AESGLOBAL_BYTES = 30,
 };
 
-static void *write_span(void *context, uint32_t address, uint32_t length)
+static libaes_classic_memory classic_memory(const void *owner)
 {
-	const uint32_t bytes = ptos_guest_bytes_for(context, address);
-	if (!bytes || length > bytes)
-		return NULL;
-	return (void *)(uintptr_t)address;
-}
-
-static const void *read_span(void *context, uint32_t address, uint32_t length)
-{
-	return write_span(context, address, length);
+	libaes_classic_memory memory = {
+		.ram = {{PTOS_ALLOC_START, PTOS_RAM_END}, {PTOS_RAM_START, PTOS_SUPER_STACK_END}},
+	};
+	_Static_assert(sizeof(memory.transient) / sizeof(memory.transient[0]) >= PTOS_AES_CALLBACK_NESTING,
+		"libaes must accept every active callback stack");
+	for (unsigned i = 0; i < PTOS_AES_CALLBACK_NESTING; ++i) {
+		const uint32_t top = ptos_task_aes_stack_top_for(owner, i);
+		if (!top) break;
+		memory.transient[i] = (libaes_classic_span){top - PTOS_AES_CALLBACK_STACK_BYTES, top};
+	}
+	return memory;
 }
 
 static int word_span(uint32_t address, uint32_t length)
@@ -161,7 +163,7 @@ typedef struct {
 	char *buffer, *selection;
 	const char *title;
 	const void *command;
-	void *owner;
+	libaes_classic_memory memory;
 } classic_wait;
 
 static void wait_multi(void *argument)
@@ -192,8 +194,8 @@ static void run_native_call(void *argument)
 		break;
 	case EVNT_MESAG: out[0] = mt_evnt_mesag(call->message, call->global); break;
 	case MENU_POPUP:
-		out[0] = mt_menu_popup_68k(call->tree, call->menu, in, call->selection_words,
-		                           call->global, read_span, write_span, call->owner);
+		out[0] = mt_menu_popup_68k_direct(call->tree, call->menu, in, call->selection_words,
+		                           call->global, &call->memory);
 		break;
 	case SHEL_WRITE: out[0] = mt_shel_write(in[0], in[1], in[2], call->command, call->title, call->global); break;
 	case FORM_ERROR: out[0] = mt_form_error(in[0], call->global); break;
@@ -217,15 +219,15 @@ static void run_native_call(void *argument)
 		break;
 	}
 	case MENU_BAR:
-		out[0] = mt_tree_install_68k(call->tree, MENU_BAR, in[0], call->global,
-		                            read_span, write_span, call->owner);
+		out[0] = mt_tree_install_68k_direct(call->tree, MENU_BAR, in[0], call->global,
+		                            &call->memory);
 		break;
 	case MENU_ICHECK:
 	case MENU_IENABLE:
 	case MENU_TNORMAL:
 	case MENU_TEXT:
-		out[0] = mt_menu_item_68k(call->tree, call->opcode, in[0], in[1], call->text,
-		                         call->global, read_span, write_span, call->owner);
+		out[0] = mt_menu_item_68k_direct(call->tree, call->opcode, in[0], in[1], call->text,
+		                         call->global, &call->memory);
 		break;
 	case WIND_CREATE: out[0] = mt_wind_create(in[0], in[1], in[2], in[3], in[4], call->global); break;
 	case WIND_OPEN: out[0] = mt_wind_open(in[0], in[1], in[2], in[3], in[4], call->global); break;
@@ -236,8 +238,8 @@ static void run_native_call(void *argument)
 		if (in[1] == WF_NAME || in[1] == WF_INFO)
 			out[0] = mt_wind_set_str(in[0], in[1], call->title, call->global);
 		else if (in[1] == WF_NEWDESK && !in[0])
-			out[0] = mt_tree_install_68k(call->tree, WIND_SET, in[4], call->global,
-			                            read_span, write_span, call->owner);
+			out[0] = mt_tree_install_68k_direct(call->tree, WIND_SET, in[4], call->global,
+			                            &call->memory);
 		else if (in[1] != WF_NEWDESK && in[1] != WF_SCREEN)
 			out[0] = mt_wind_set(in[0], in[1], in[2], in[3], in[4], in[5], call->global);
 		break;
@@ -249,7 +251,7 @@ static void run_native_call(void *argument)
 		break;
 	case OBJC_DRAW: {
 		const GRECT clip = {in[2], in[3], in[4], in[5]};
-		out[0] = mt_objc_draw_68k(call->tree, in[0], in[1], &clip, call->global, read_span, call->owner);
+		out[0] = mt_objc_draw_68k_direct(call->tree, in[0], in[1], &clip, call->global, &call->memory);
 		break;
 	}
 	case FSEL_INPUT:
@@ -301,8 +303,8 @@ static void wait_alert(void *argument)
 static void wait_form(void *argument)
 {
 	classic_wait *call = argument;
-	mt_objc_form_68k(call->tree, call->opcode, call->input, call->output,
-	                 call->global, read_span, write_span, call->owner);
+	mt_objc_form_68k_direct(call->tree, call->opcode, call->input, call->output,
+	                 call->global, &call->memory);
 }
 
 static void publish_global(const classic_client *client, uint32_t guest_global)
@@ -895,7 +897,7 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		if (!word_span(menu, MENU_BYTES) || !word_span(result, MENU_BYTES))
 			return 1;
 		classic_wait call = {.global = &client->global, .input = input, .output = output,
-		                     .opcode = opcode, .tree = m68k_read_memory_32(menu), .owner = client->owner};
+		                     .opcode = opcode, .tree = m68k_read_memory_32(menu), .memory = classic_memory(client->owner)};
 		for (unsigned i = 0; i < 4; ++i)
 			call.menu[i] = m68k_read_memory_16(menu + 4 + 2 * i);
 		++client->waiting;
@@ -946,7 +948,7 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		if (opcode == EVNT_MESAG && !word_span(message, 16))
 			return 1;
 		classic_wait call = {.global = &client->global, .input = input, .output = output,
-		                     .opcode = opcode, .owner = client->owner};
+		                     .opcode = opcode, .memory = classic_memory(client->owner)};
 		SHELW extended = {0};
 		uint16_t shell_message[8];
 		if (opcode == SHEL_WRITE) {
@@ -1054,7 +1056,7 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	case FORM_BUTTON:
 	case OBJC_EDIT: {
 		classic_wait call = {.global = &client->global, .input = input, .output = output,
-		                     .tree = m68k_read_memory_32(addrin), .opcode = opcode, .owner = client->owner};
+		                     .tree = m68k_read_memory_32(addrin), .opcode = opcode, .memory = classic_memory(client->owner)};
 		++client->waiting;
 		ptos_task_aes_wait(wait_form, &call);
 		--client->waiting;
@@ -1176,16 +1178,17 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		goto publish;
 	}
 	uint32_t tree = m68k_read_memory_32(addrin);
+	const libaes_classic_memory memory = classic_memory(client->owner);
 	if (layout) {
 		VDI_DISPLAY_METRICS display;
 		if (!vdi_display_metrics(&display)) {
 			const libaes_classic_metrics metrics = {
 				display.width, display.height, display.cell_width, display.cell_height,
 			};
-			mt_objc_layout_68k(tree, opcode, input[0], output, &metrics,
-			                   read_span, write_span, client->owner);
+			mt_objc_layout_68k_direct(tree, opcode, input[0], output, &metrics,
+			                   &memory);
 		}
-	} else if (!mt_objc_tree_68k(tree, opcode, input, output, read_span, write_span, client->owner)) {
+	} else if (!mt_objc_tree_68k_direct(tree, opcode, input, output, &memory)) {
 		return 1;
 	}
 publish:

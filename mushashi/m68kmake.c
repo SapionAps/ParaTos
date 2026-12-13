@@ -93,6 +93,7 @@ char* g_version = "3.3";
 #define FILENAME_INPUT      "m68k_in.c"
 #define FILENAME_PROTOTYPE  "m68kops.h"
 #define FILENAME_TABLE      "m68kops.c"
+#define FILENAME_DISPATCH   "m68kdispatch.inc"
 #define FILENAME_OPS_AC     "m68kopac.c"
 #define FILENAME_OPS_DM     "m68kopdm.c"
 #define FILENAME_OPS_NZ     "m68kopnz.c"
@@ -229,7 +230,7 @@ opcode_struct* find_opcode(char* name, int size, char* spec_proc, char* spec_ea)
 opcode_struct* find_illegal_opcode(void);
 int extract_opcode_info(char* src, char* name, int* size, char* spec_proc, char* spec_ea);
 void add_replace_string(replace_struct* replace, char* search_str, char* replace_str);
-void write_body(FILE* filep, body_struct* body, replace_struct* replace);
+void write_body(FILE* filep, body_struct* body, replace_struct* replace, const char* name);
 void get_base_name(char* base_name, opcode_struct* op);
 void write_prototype(FILE* filep, char* base_name);
 void write_function_name(FILE* filep, char* base_name);
@@ -258,6 +259,7 @@ char g_input_filename[M68K_MAX_PATH] = FILENAME_INPUT;
 FILE* g_input_file = NULL;
 FILE* g_prototype_file = NULL;
 FILE* g_table_file = NULL;
+FILE* g_dispatch_file = NULL;
 FILE* g_ops_ac_file = NULL;
 FILE* g_ops_dm_file = NULL;
 FILE* g_ops_nz_file = NULL;
@@ -719,7 +721,7 @@ void add_replace_string(replace_struct* replace, char* search_str, char* replace
 }
 
 /* Write a function body while replacing any selected strings */
-void write_body(FILE* filep, body_struct* body, replace_struct* replace)
+void write_body(FILE* filep, body_struct* body, replace_struct* replace, const char* name)
 {
 	int i;
 	int j;
@@ -727,10 +729,21 @@ void write_body(FILE* filep, body_struct* body, replace_struct* replace)
 	char output[MAX_LINE_LENGTH+1];
 	char temp_buff[MAX_LINE_LENGTH+1];
 	int found;
+	int has_return = 0;
 
 	for(i=0;i<body->length;i++)
 	{
 		strcpy(output, body->body[i]);
+		/* Input handlers use a standalone void return. In the threaded
+		 * interpreter it must leave the local block through its NEXT. */
+		ptr = output + strspn(output, " \t");
+		if(strcmp(ptr, "return;") == 0)
+		{
+			*ptr = '\0';
+			fprintf(filep, "%sM68K_HANDLER_RETURN(%s);\n", output, name);
+			has_return = 1;
+			continue;
+		}
 		/* Check for the base directive header */
 		if(strstr(output, ID_BASE) != NULL)
 		{
@@ -754,7 +767,9 @@ void write_body(FILE* filep, body_struct* body, replace_struct* replace)
 		}
 		fprintf(filep, "%s\n", output);
 	}
-	fprintf(filep, "\n\n");
+	if(has_return)
+		fprintf(filep, "M68K_HANDLER_EPILOGUE(%s)\n", name);
+	fprintf(filep, "M68K_HANDLER_NEXT()\n\n");
 }
 
 /* Generate a base function name from an opcode struct */
@@ -778,7 +793,7 @@ void write_prototype(FILE* filep, char* base_name)
 /* Write the name of an opcode handler function */
 void write_function_name(FILE* filep, char* base_name)
 {
-	fprintf(filep, "void %s(void)\n", base_name);
+	fprintf(filep, "M68K_HANDLER(%s)\n", base_name);
 }
 
 void add_opcode_output_table_entry(opcode_struct* op, char* name)
@@ -824,7 +839,7 @@ void write_table_entry(FILE* filep, opcode_struct* op)
 {
 	int i;
 
-	fprintf(filep, "\t{%-28s, 0x%04x, 0x%04x, {",
+	fprintf(filep, "\tM68K_OPCODE_ENTRY(%-28s, 0x%04x, 0x%04x, ",
 		op->name, op->op_mask, op->op_match);
 
 	for(i=0;i<NUM_CPUS;i++)
@@ -834,7 +849,7 @@ void write_table_entry(FILE* filep, opcode_struct* op)
 			fprintf(filep, ", ");
 	}
 
-	fprintf(filep, "}},\n");
+	fprintf(filep, ")\n");
 }
 
 /* Fill out an opcode struct with a specific addressing mode of the source opcode struct */
@@ -857,14 +872,16 @@ void set_opcode_struct(opcode_struct* src, opcode_struct* dst, int ea_mode)
 void generate_opcode_handler(FILE* filep, body_struct* body, replace_struct* replace, opcode_struct* opinfo, int ea_mode)
 {
 	char str[MAX_LINE_LENGTH+1];
+	char name[MAX_LINE_LENGTH+1];
 	opcode_struct* op = malloc(sizeof(opcode_struct));
 
 	/* Set the opcode structure and write the tables, prototypes, etc */
 	set_opcode_struct(opinfo, op, ea_mode);
-	get_base_name(str, op);
-	write_prototype(g_prototype_file, str);
-	add_opcode_output_table_entry(op, str);
-	write_function_name(filep, str);
+	get_base_name(name, op);
+	write_prototype(g_prototype_file, name);
+	fprintf(g_dispatch_file, "M68K_OPCODE_TARGET(%s)\n", name);
+	add_opcode_output_table_entry(op, name);
+	write_function_name(filep, name);
 
 	/* Add any replace strings needed */
 	if(ea_mode != EA_MODE_NONE)
@@ -884,7 +901,7 @@ void generate_opcode_handler(FILE* filep, body_struct* body, replace_struct* rep
 	}
 
 	/* Now write the function body with the selected replace strings */
-	write_body(filep, body, replace);
+	write_body(filep, body, replace, name);
 	g_num_functions++;
 	free(op);
 }
@@ -1267,6 +1284,10 @@ int main(int argc, char **argv)
 	if((g_table_file = fopen(filename, "wt")) == NULL)
 		perror_exit("Unable to create table file (%s)\n", filename);
 
+	sprintf(filename, "%s%s", output_path, FILENAME_DISPATCH);
+	if((g_dispatch_file = fopen(filename, "wt")) == NULL)
+		perror_exit("Unable to create opcode target list (%s)\n", filename);
+
 	sprintf(filename, "%s%s", output_path, FILENAME_OPS_AC);
 	if((g_ops_ac_file = fopen(filename, "wt")) == NULL)
 		perror_exit("Unable to create ops ac file (%s)\n", filename);
@@ -1413,6 +1434,7 @@ int main(int argc, char **argv)
 	/* Close all files and exit */
 	fclose(g_prototype_file);
 	fclose(g_table_file);
+	fclose(g_dispatch_file);
 	fclose(g_ops_ac_file);
 	fclose(g_ops_dm_file);
 	fclose(g_ops_nz_file);

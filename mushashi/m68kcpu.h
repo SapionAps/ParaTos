@@ -342,7 +342,6 @@ typedef unsigned int uint;
 #define FLAG_INT_MASK    m68ki_cpu.int_mask
 
 #define CPU_INT_LEVEL    m68ki_cpu.int_level /* ASG: changed from CPU_INTS_PENDING */
-#define CPU_INT_CYCLES   m68ki_cpu.int_cycles /* ASG */
 #define CPU_STOPPED      m68ki_cpu.stopped
 #define CPU_PREF_ADDR    m68ki_cpu.pref_addr
 #define CPU_PREF_DATA    m68ki_cpu.pref_data
@@ -351,6 +350,8 @@ typedef unsigned int uint;
 #define CPU_INSTR_MODE   m68ki_cpu.instr_mode
 #define CPU_RUN_MODE     m68ki_cpu.run_mode
 
+#if M68K_EMULATE_TIMING
+#define CPU_INT_CYCLES   m68ki_cpu.int_cycles
 #define CYC_INSTRUCTION  m68ki_cpu.cyc_instruction
 #define CYC_EXCEPTION    m68ki_cpu.cyc_exception
 #define CYC_BCC_NOTAKE_B m68ki_cpu.cyc_bcc_notake_b
@@ -362,6 +363,7 @@ typedef unsigned int uint;
 #define CYC_MOVEM_L      m68ki_cpu.cyc_movem_l
 #define CYC_SHIFT        m68ki_cpu.cyc_shift
 #define CYC_RESET        m68ki_cpu.cyc_reset
+#endif
 
 
 #define CALLBACK_INT_ACK     m68ki_cpu.int_ack_callback
@@ -380,28 +382,25 @@ typedef unsigned int uint;
 /* Disable certain comparisons if we're not using all CPU types */
 #if M68K_EMULATE_020
 	#define CPU_TYPE_IS_020_PLUS(A)    ((A) & CPU_TYPE_020)
-	#define CPU_TYPE_IS_020_LESS(A)    1
 #else
 	#define CPU_TYPE_IS_020_PLUS(A)    0
-	#define CPU_TYPE_IS_020_LESS(A)    1
 #endif
 
 #if M68K_EMULATE_EC020
 	#define CPU_TYPE_IS_EC020_PLUS(A)  ((A) & (CPU_TYPE_EC020 | CPU_TYPE_020))
-	#define CPU_TYPE_IS_EC020_LESS(A)  ((A) & (CPU_TYPE_000 | CPU_TYPE_010 | CPU_TYPE_EC020))
 #else
 	#define CPU_TYPE_IS_EC020_PLUS(A)  CPU_TYPE_IS_020_PLUS(A)
-	#define CPU_TYPE_IS_EC020_LESS(A)  CPU_TYPE_IS_020_LESS(A)
 #endif
+
+/* Scaled indexing and format-2 exception frames start with the 68020 family. */
+#define CPU_TYPE_IS_010_LESS(A)        (!CPU_TYPE_IS_EC020_PLUS(A))
 
 #if M68K_EMULATE_010
 	#define CPU_TYPE_IS_010(A)         ((A) == CPU_TYPE_010)
 	#define CPU_TYPE_IS_010_PLUS(A)    ((A) & (CPU_TYPE_010 | CPU_TYPE_EC020 | CPU_TYPE_020))
-	#define CPU_TYPE_IS_010_LESS(A)    ((A) & (CPU_TYPE_000 | CPU_TYPE_010))
 #else
 	#define CPU_TYPE_IS_010(A)         0
 	#define CPU_TYPE_IS_010_PLUS(A)    CPU_TYPE_IS_EC020_PLUS(A)
-	#define CPU_TYPE_IS_010_LESS(A)    CPU_TYPE_IS_EC020_LESS(A)
 #endif
 
 #if M68K_EMULATE_020 || M68K_EMULATE_EC020
@@ -522,18 +521,6 @@ typedef unsigned int uint;
 	#include <setjmp.h>
 	extern M68K_THREAD_LOCAL jmp_buf m68ki_aerr_trap;
 
-	#define m68ki_set_address_error_trap() \
-		if(setjmp(m68ki_aerr_trap) != 0) \
-		{ \
-			m68ki_exception_address_error(); \
-			if(CPU_STOPPED) \
-			{ \
-				SET_CYCLES(0); \
-				CPU_INT_CYCLES = 0; \
-				return m68ki_initial_cycles; \
-			} \
-		}
-
 	#define m68ki_check_address_error(ADDR, WRITE_MODE, FC) \
 		if((ADDR)&1) \
 		{ \
@@ -543,7 +530,6 @@ typedef unsigned int uint;
 			longjmp(m68ki_aerr_trap, 1); \
 		}
 #else
-	#define m68ki_set_address_error_trap()
 	#define m68ki_check_address_error(ADDR, WRITE_MODE, FC)
 #endif /* M68K_ADDRESS_ERROR */
 
@@ -750,11 +736,17 @@ typedef unsigned int uint;
 
 /* ---------------------------- Cycle Counting ---------------------------- */
 
-#define ADD_CYCLES(A)    m68ki_remaining_cycles += (A)
-#define USE_CYCLES(A)    m68ki_remaining_cycles -= (A)
-#define SET_CYCLES(A)    m68ki_remaining_cycles = A
-#define GET_CYCLES()     m68ki_remaining_cycles
-#define USE_ALL_CYCLES() m68ki_remaining_cycles %= CYC_INSTRUCTION[REG_IR]
+#if M68K_EMULATE_TIMING
+#define M68K_TIMING_ONLY(...) __VA_ARGS__
+#define USE_CYCLES(A)    (m68ki_remaining_budget -= (A))
+#define FAST_FORWARD_IDLE_LOOP() do { \
+	if (REG_PC == REG_PPC) m68ki_remaining_budget %= CYC_INSTRUCTION[REG_IR]; \
+} while (0)
+#else
+#define M68K_TIMING_ONLY(...)
+#define USE_CYCLES(A)    ((void)0)
+#define FAST_FORWARD_IDLE_LOOP() ((void)0)
+#endif
 
 
 
@@ -824,7 +816,6 @@ typedef struct
 	uint c_flag;       /* Carry */
 	uint int_mask;     /* I0-I2 */
 	uint int_level;    /* State of interrupt pins IPL0-IPL2 -- ASG: changed from ints_pending */
-	uint int_cycles;   /* ASG: extra cycles from generated interrupts */
 	uint stopped;      /* Stopped state */
 	uint pref_addr;    /* Last prefetch address */
 	uint pref_data;    /* Data in the prefetch queue */
@@ -834,6 +825,8 @@ typedef struct
 	uint run_mode;     /* Stores whether we are processing a reset, bus error, address error, or something else */
 
 	/* Clocks required for instructions / exceptions */
+#if M68K_EMULATE_TIMING
+	uint int_cycles;   /* extra cycles from generated interrupts */
 	uint cyc_bcc_notake_b;
 	uint cyc_bcc_notake_w;
 	uint cyc_dbcc_f_noexp;
@@ -845,6 +838,7 @@ typedef struct
 	uint cyc_reset;
 	uint8* cyc_instruction;
 	uint8* cyc_exception;
+#endif
 
 	/* Callbacks to host */
 	int  (*int_ack_callback)(int int_line);           /* Interrupt Acknowledge */
@@ -858,15 +852,15 @@ typedef struct
 
 
 extern M68K_THREAD_LOCAL m68ki_cpu_core m68ki_cpu;
-extern M68K_THREAD_LOCAL int            m68ki_initial_cycles;
-extern M68K_THREAD_LOCAL sint           m68ki_remaining_cycles;
+extern M68K_THREAD_LOCAL int            m68ki_remaining_budget;
 extern M68K_THREAD_LOCAL uint           m68ki_tracing;
 extern uint8          m68ki_shift_8_table[];
 extern uint16         m68ki_shift_16_table[];
 extern uint           m68ki_shift_32_table[];
-extern uint8          m68ki_exception_cycle_table[][256];
 extern M68K_THREAD_LOCAL uint           m68ki_address_space;
+#if M68K_EMULATE_TIMING
 extern uint8          m68ki_ea_idx_cycle_table[];
+#endif
 
 extern M68K_THREAD_LOCAL uint           m68ki_aerr_address;
 extern M68K_THREAD_LOCAL uint           m68ki_aerr_write_mode;
@@ -1998,7 +1992,7 @@ void m68ki_exception_interrupt(uint int_level)
 	m68ki_jump(new_pc);
 
 	/* Defer cycle counting until later */
-	CPU_INT_CYCLES += CYC_EXCEPTION[vector];
+	M68K_TIMING_ONLY(CPU_INT_CYCLES += CYC_EXCEPTION[vector];)
 
 #if !M68K_EMULATE_INT_ACK
 	/* Automatically clear IRQ if we are not using an acknowledge scheme */

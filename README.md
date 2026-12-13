@@ -40,11 +40,19 @@ and the CPU interface without POSIX headers. `mushashi/` contains the CPU.
 The default build selects the POSIX backend and produces `build/para.tos`.
 `PARATOS_PTOS=ON` selects `host/ptos` through the ARM or x32 toolchain file.
 
+ParaTOS uses a 2,500-opcode interpreter slice by default. Configure with
+`-DM68K_EMULATE_TIMING=ON` to use Musashi's cycle accounting and a
+10,000-cycle slice. `-DM68K_THREADED_DISPATCH=ON` selects computed-goto dispatch
+with GCC or Clang. It is independent of timing and defaults to `OFF`.
+See [Musashi build options and measurements](docs/mushashi.md) for the slice
+API and benchmark results. Native m68k OrthoTOS executes directly on the CPU.
+
 Run all CTest checks, or one POSIX integration check:
 
 ```sh
 ctest --test-dir build --output-on-failure
 ctest --test-dir build -R '^posix_launch$' --output-on-failure
+ctest --test-dir build -R '^mushashi_execution$' --output-on-failure
 ```
 
 The POSIX tests cover guest byte order and basepage state. With Python 3
