@@ -106,6 +106,7 @@ foreach(fixture IN LISTS PTOS_FIXTURES)
 			${PROJECT_SOURCE_DIR}/tests/ptos/${fixture}.c
 			${PTOS_GUEST_LIBCMINI_DIR}/libc.a -lgcc -o ${output}
 		DEPENDS ${PROJECT_SOURCE_DIR}/tests/ptos/${fixture}.c
+			${PROJECT_SOURCE_DIR}/tests/ptos/virtual_super.h
 			${PROJECT_SOURCE_DIR}/tests/ptos/vdi_fixture.h
 			${PROJECT_SOURCE_DIR}/tests/ptos/mint_calls.h
 			${PROJECT_SOURCE_DIR}/tests/socket_traps.h

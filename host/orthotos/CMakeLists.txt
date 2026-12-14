@@ -23,16 +23,23 @@ foreach(file "${PTOS_LDSO}" "${CMPT_LIBRARY}" "${PTOS_KERNEL_DIR}/include/mman.h
 		message(FATAL_ERROR "Missing native pTOS build input: ${file}")
 	endif()
 endforeach()
-add_executable(orthotos graphics.c main.c image.c pexec.c gemdos.c entry.S ${PROJECT_SOURCE_DIR}/prg_image.c
+add_executable(paratos graphics.c main.c image.c pexec.c gemdos.c entry.S virtual_cpu.c ${PROJECT_SOURCE_DIR}/prg_image.c
 	${PROJECT_SOURCE_DIR}/keytbl.c
 	${PROJECT_SOURCE_DIR}/guest_launch.c ${PROJECT_SOURCE_DIR}/guest_launch_options.c "${ortho_libdir}/objs/elfcrt0.o")
-target_compile_features(orthotos PRIVATE c_std_11)
-target_include_directories(orthotos PRIVATE "${PTOS_KERNEL_DIR}/lib/ldso" "${PROJECT_SOURCE_DIR}"
+target_compile_features(paratos PRIVATE c_std_11)
+target_include_directories(paratos PRIVATE "${PTOS_KERNEL_DIR}/lib/ldso" "${PROJECT_SOURCE_DIR}"
 	"${PTOS_KERNEL_DIR}/lib/gemlib"
 	"${PTOS_KERNEL_DIR}/lib/vdi/include" "${PTOS_KERNEL_DIR}/lib/pt-libc/include")
-target_compile_options(orthotos PRIVATE "-iquote${PTOS_KERNEL_DIR}/include" -m68020 -msoft-float ${ortho_abi_flag} -mlra
+target_compile_options(paratos PRIVATE "-iquote${PTOS_KERNEL_DIR}/include" -m68020 -msoft-float ${ortho_abi_flag} -mlra
 	$<$<COMPILE_LANGUAGE:C>:-fPIC> -ffunction-sections -fdata-sections -Wall -Wextra -Werror)
-target_link_options(orthotos PRIVATE -m68020 -msoft-float ${ortho_abi_flag} -nostdlib -no-pie
+target_link_options(paratos PRIVATE -m68020 -msoft-float ${ortho_abi_flag} -nostdlib -no-pie
 	-Wl,-m,m68kelf,-e,_start,--dynamic-linker,/GEMSYS/LIB/M68K/LD.SO,--hash-style=sysv,-z,now,--gc-sections,--build-id=none,-z,noexecstack,-z,max-page-size=4096,-Ttext-segment=0x401000)
-target_link_libraries(orthotos PRIVATE "${CMPT_LIBRARY}" "${libc_library}" "${PTOS_LDSO}" gcc)
-set_target_properties(orthotos PROPERTIES OUTPUT_NAME "ortho" SUFFIX ".tos")
+target_compile_options(mushashi PRIVATE -m68020 -msoft-float ${ortho_abi_flag} -mlra -fPIC)
+target_include_directories(mushashi PRIVATE "${PTOS_KERNEL_DIR}/lib/pt-libc/include")
+target_link_libraries(paratos PRIVATE mushashi "${CMPT_LIBRARY}" "${libc_library}" "${PTOS_LDSO}" gcc)
+set_target_properties(paratos PROPERTIES OUTPUT_NAME "para" SUFFIX ".tos")
+
+# Older pTOS build rules still expect this target and filename.
+add_custom_target(orthotos
+	COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:paratos>" "$<TARGET_FILE_DIR:paratos>/ortho.tos"
+	DEPENDS paratos)

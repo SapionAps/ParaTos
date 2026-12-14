@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  orthotos:
-    name: OrthoTOS native m68k PRG (${{ matrix.kernel }})
+  native-m68k:
+    name: ParaTOS native m68k PRG (${{ matrix.kernel }})
     strategy:
       fail-fast: false
       matrix:
@@ -25,8 +25,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          # Includes the legacy and native descriptor opcode split.
-          ref: 4555121daa4441a8811a40c6fcf7c827871711f0
+          # Includes the userspace virtual supervisor and cookie trap routing.
+          ref: a4b34f794f09e4f792837ad0b5f97821f589c755
           submodules: recursive
       - uses: actions/checkout@v4
         with:

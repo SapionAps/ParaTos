@@ -1,6 +1,6 @@
 # ParaTos
 
-Userspace Tos (and MiNT) emulator for Linux and macOS, with a native pTOS backend.
+Userspace TOS and MiNT compatibility runtime for Linux, macOS and pTOS.
 
 This is an emulator that instead of emulating ST hardware, it translates system calls into native OS calls.
 
@@ -38,14 +38,16 @@ access, endian conversion and CPU setup/diagnostics. These use standard C
 and the CPU interface without POSIX headers. `mushashi/` contains the CPU.
 
 The default build selects the POSIX backend and produces `build/para.tos`.
-`PARATOS_PTOS=ON` selects `host/ptos` through the ARM or x32 toolchain file.
+The pTOS toolchain file selects the ARM, x32 or native m68k backend. All three
+produce `para.tos`.
 
 ParaTOS uses a 2,500-opcode interpreter slice by default. Configure with
 `-DM68K_EMULATE_TIMING=ON` to use Musashi's cycle accounting and a
 10,000-cycle slice. `-DM68K_THREADED_DISPATCH=ON` selects computed-goto dispatch
 with GCC or Clang. It is independent of timing and defaults to `OFF`.
 See [Musashi build options and measurements](docs/mushashi.md) for the slice
-API and benchmark results. Native m68k OrthoTOS executes directly on the CPU.
+API and benchmark results. On native m68k, this interpreter runs during virtual
+supervisor intervals. Ordinary PRG instructions execute directly in user mode.
 
 Run all CTest checks, or one POSIX integration check:
 
@@ -68,10 +70,8 @@ test_programs/run_syscalls.sh --no-build
 
 # pTOS port
 
-The native pTOS CLI backend runs on ARM and x32. Build commands,
-real-kernel integration tests and current limitations are documented in
-[host/ptos/README.txt](host/ptos/README.txt). It is separate from the POSIX
-backend described above; GEM/AES and VDI are not part of its first milestone.
+ARM and x32 use Musashi with the native pTOS GEMDOS and graphics adapters.
+Build commands and real-kernel tests are in [host/ptos/README.txt](host/ptos/README.txt).
 
 # License
 
@@ -81,26 +81,26 @@ a MIT-like license.
 The function definitions for the emulated system calls contain documentation comments extracted from
 http://toshyp.atari.org/en/index.html, which is also licensed under the GNU GPL.
 
-## OrthoTOS on native m68k pTOS
+## Native m68k pTOS
 
-OrthoTOS runs classic PRG code on the m68k CPU inside the interpreter's own
+The former OrthoTOS backend runs classic PRG code on the m68k CPU inside its
 process. Build the first-stage ELF with the pTOS SDK and the matched m68k
 pt/libc build and ELF interpreter from the kernel tree. Build the m68k
-`obj/ldso/ld.so` target before configuring OrthoTOS. An out-of-tree interpreter
+`obj/ldso/ld.so` target before configuring ParaTOS. An out-of-tree interpreter
 can be selected with `-DPTOS_LDSO=/path/to/ld.so`. The kernel must provide the low-address
 mapping changes in [pTOS #1109](https://github.com/kelihlodversson/pTOS/pull/1109).
 
 ```sh
-cmake -S . -B build-orthotos -DCMAKE_TOOLCHAIN_FILE=cmake/ptos-m68k.cmake \
+cmake -S . -B build-m68k -DCMAKE_TOOLCHAIN_FILE=cmake/ptos-m68k.cmake \
     -DPTOS_KERNEL_DIR=/path/to/ptos \
     -DPTOS_LIBC_BUILD_DIR=/path/to/ptos/obj/pt-libc-build
-cmake --build build-orthotos --target orthotos
-tests/orthotos/boot.sh /path/to/ptos build-orthotos/host/orthotos/ortho.tos \
+cmake --build build-m68k --target paratos
+tests/orthotos/boot.sh /path/to/ptos build-m68k/host/orthotos/para.tos \
     /path/to/ptos/obj/pt-libc-build/cmpt/m68k-unknown-ptos-prgelf/libcmpt.so \
     /path/to/ptos/obj/pt-libc-build/shared/m68k-unknown-ptos-prgelf/libc.so
 ```
 
-By default OrthoTOS calls C functions with stack arguments and links
+The m68k backend defaults to the stack-based C ABI and links
 `libc.so` and `libcmpt.so`. Set `-DORTHOTOS_FASTCALL=ON` to compile with register arguments.
 That build links `libcf.so` and `libcmptf.so` with the SDK's matching fastcall
 startup object. The pTOS target builds and boots either pair
@@ -108,14 +108,14 @@ with `make ORTHOTOS_FASTCALL=OFF orthotos-boot-test` or
 `make ORTHOTOS_FASTCALL=ON orthotos-boot-test`. Both work on either kernel ABI.
 PRGs use the same WORD-aligned GEMDOS stack in all four combinations.
 
-Install the ELF as `BIN/ortho.tos` and put `LD.SO` and its required
+Install the ELF as `BIN/para.tos` and put `LD.SO` and its required
 `LIBC.SO` and `LIBCMPT.SO` (fastcall builds use `LIBCF.SO` and `LIBCMPTF.SO`) in `GEMSYS/LIB/M68K`. Put this rule in
 `PTOS.INI` on the boot drive.
 
 ```ini
 [binfmt.tos68k]
 magic=601a
-interpreter=/BIN/ortho.tos
+interpreter=/BIN/para.tos
 ```
 
 The interpreter reserves the page at 0x6000, places the basepage at 0x6f00
@@ -128,7 +128,7 @@ stays writable. The stack is separately writable.
 Arguments use the original binfmt vectors when supplied. Loader errors after
 ELF startup terminate the interpreter process with a diagnostic.
 
-OrthoTOS registers the GEMDOS fallback with `Psetunimpl` before entering
+ParaTOS registers the GEMDOS fallback with `Psetunimpl` before entering
 the guest. The retired directory traps reach this handler through the ordinary missing-call path. The handler runs in the calling PRG's address space and reads
 arguments directly from its WORD-aligned user stack. It dispatches `Fsetdta`,
 `Fgetdta`, `Fsfirst`, `Fsnext`, `Dopendir`, `Dreaddir`, `Dxreaddir`,
@@ -143,12 +143,12 @@ userspace runtime record for DTA selection and subsequent searches. Directory
 results are written directly to the PRG’s buffers. An inaccessible destination
 faults in the calling process, as it would in an ordinary library call.
 
-When the kernel provides typed callbacks and libvdi is installed, OrthoTOS
+When the kernel provides typed callbacks and libvdi is installed, ParaTOS
 registers a process-owned callback stack before starting the PRG. VDI timer
 and pointer vectors keep the classic register and packed-stack conventions.
 An image replacement retires the old callback stack and registrations.
 
-Native OrthoTOS also claims the Atari A0 instruction group when the matching
+The native m68k backend also claims the Atari A0 instruction group when the matching
 libvdi is installed. A000 returns PRG-local variables, font headers and
 callable routines. A graphical launcher can grant an inherited CDIS surface
 descriptor through `PTOS_VDI_SURFACE=<fd>`. The interpreter reads the
@@ -159,7 +159,7 @@ scope. A001/A002 read and write RGB565 pixels and A003–A005 draw clipped
 lines and fills there. Unbound drawing returns EACCDN. Scoped GEM desktop
 integration, sprites and additional historical operations are still pending.
 
-OrthoTOS handles the following historical `Pexec` modes locally. Launch
+ParaTOS handles the following historical `Pexec` modes locally. Launch
 and staging modes accept a null command tail or the full 128-byte GEMDOS
 tail buffer, including bytes after the declared command length.
 
@@ -179,3 +179,38 @@ page, and PID preservation on replacement. Companion CI runs the fixture
 on standard and fastcall virt-m68k kernels.
 
 Accessory entry and release-image qualification are tracked in [pTOS #1104](https://github.com/kelihlodversson/pTOS/issues/1104).
+
+### Virtual supervisor mode
+
+The pTOS kernel must support the `PTOS_TRAP_VIRTUAL_SUPER` binding to run
+`Super()` and `Supexec()` under Musashi on native m68k. Entering a virtual
+supervisor interval transfers the saved integer registers, stack pointer,
+condition codes and continuation PC into a 68020 CPU context. The same
+application mappings remain visible. GEMDOS and BIOS calls are reissued
+from the runtime's user stack, where the normal kernel permissions apply.
+The native AES, VDI and Line-A adapters continue to use the PRG's original
+buffers.
+
+`Super(1)` reports the virtual mode. `Super(0)` enters on the current stack,
+and `Super(old)` ends the interval and restores a native continuation.
+`Supexec()` uses a virtual return gate, preserves the caller context, and
+returns the callback's D0. Nested callbacks may use up to 16 return frames.
+Native resume restores only the guest condition codes to the physical
+CPU status register. The kernel retains physical supervisor privileges.
+
+Exception vectors, the cookie jar and selected low-memory fields are
+guest data. The virtual VBR persists across supervisor intervals for each
+loaded PRG. Native and emulated Ssystem cookie queries use the same per-image
+jar. The 200 Hz tick is read through the host's checked Ssystem call.
+The idle IKBD model and the external FPU bus-error probe are supported.
+68020 short bus-error frames support a handler that unwinds the frame or
+changes the saved PC. Hardware restart cycles, additional MMIO devices,
+FPU instructions and hardware interrupts are outside the current model.
+Native signal handlers and host graphics callbacks run in user mode.
+While Musashi owns its CPU context, native signal delivery is deferred.
+The scope for a supervisor interval is reclaimed on normal return, process
+termination or image replacement.
+
+CI boots the same supervisor and missing-device regression on native m68k
+and on emulated x32 and ARM. The native m68k matrix also exercises staged
+PRG launches, GEMDOS, AES/VDI and Line-A on the standard and fastcall ABIs.

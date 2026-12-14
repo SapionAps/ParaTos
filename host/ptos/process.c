@@ -212,34 +212,21 @@ void ptos_terminate(uint16_t status)
 int32_t ptos_super(uint32_t stack)
 {
 	uint32_t sr = m68k_get_reg(NULL, M68K_REG_SR);
-	if (stack == 1) return sr & 0x2000 ? -1 : 0;
-	uint32_t sp = m68k_get_reg(NULL, M68K_REG_SP);
-	uint32_t old = m68k_get_reg(NULL, M68K_REG_ISP);
-	if (!(sr & 0x2000))
+	if (stack > 1 && !(sr & GUEST_SR_SUPERVISOR))
 	{
-		if (stack) ptos_guest_buffer(stack - 4, 4);
+		if (stack < 4 || (stack & 1) || !ptos_guest_range(stack - 4, 4)) return PTOS_EIMBA;
 #ifdef PARATOS_NATIVE_AES
-		if (stack) ptos_task_aes_super_stack(stack);
+		ptos_task_aes_super_stack(stack);
 #endif
-		m68k_set_reg(M68K_REG_SR, sr | 0x2000);
-		m68k_set_reg(M68K_REG_SP, stack ? stack : sp);
 	}
-	else
-	{
-		m68k_set_reg(M68K_REG_USP, sp);
-		m68k_set_reg(M68K_REG_SR, sr & ~0x2000);
-		m68k_set_reg(M68K_REG_ISP, stack ? stack : old);
-	}
-	return old;
+	return guest_supervisor_switch(stack);
 }
 
 int32_t ptos_supexec(uint32_t function)
 {
-	ptos_guest_buffer(function, 2);
+	if ((function & 1) || !ptos_guest_range(function, 2)) return PTOS_EIMBA;
 	if (super->depth == sizeof(super->frames) / sizeof(super->frames[0])) return PTOS_ENSMEM;
-	super->frames[super->depth].pc = m68k_get_reg(NULL, M68K_REG_PC);
-	super->frames[super->depth].sr = m68k_get_reg(NULL, M68K_REG_SR);
-	super->frames[super->depth].sp = m68k_get_reg(NULL, M68K_REG_SP);
+	super->frames[super->depth].cpu = guest_supervisor_save();
 #ifdef PARATOS_NATIVE_AES
 	super->frames[super->depth].callback_stack = super->callback_stack;
 #endif
@@ -264,9 +251,7 @@ int ptos_super_return(void)
 #ifdef PARATOS_NATIVE_AES
 	super->callback_stack = super->frames[super->depth].callback_stack;
 #endif
-	m68k_set_reg(M68K_REG_SR, super->frames[super->depth].sr);
-	m68k_set_reg(M68K_REG_SP, super->frames[super->depth].sp);
-	m68k_set_reg(M68K_REG_PC, super->frames[super->depth].pc);
+	guest_supervisor_restore(super->frames[super->depth].cpu);
 	return 1;
 }
 

@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.13)
 project(ParaTos LANGUAGES C)
 
-option(PARATOS_PTOS "Build the native pTOS backend (x32 or ARM)" OFF)
+option(PARATOS_PTOS "Build a pTOS backend" OFF)
 include(CTest)
 if(CMAKE_SYSTEM_NAME STREQUAL "Generic" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "m68k")
 	enable_language(ASM)
-	add_subdirectory(host/orthotos)
-	return()
+	set(PARATOS_M68K_NATIVE ON)
+	set(PARATOS_PTOS ON)
 endif()
 
 option(M68K_EMULATE_TIMING "Account for 68k cycles instead of instructions" OFF)
@@ -29,10 +29,20 @@ add_compile_definitions(
 	M68K_THREADED_DISPATCH=$<BOOL:${M68K_THREADED_DISPATCH}>)
 
 if(PARATOS_PTOS)
-	option(CMAKE_INTERPROCEDURAL_OPTIMIZATION "Use link-time optimization in the native pTOS build" ON)
+	if(NOT PARATOS_M68K_NATIVE)
+		option(CMAKE_INTERPROCEDURAL_OPTIMIZATION "Use link-time optimization in the native pTOS build" ON)
+	endif()
 	add_compile_definitions(PARATOS_PTOS=1)
 endif()
+if(PARATOS_M68K_NATIVE)
+	add_compile_definitions(PARATOS_M68K_NATIVE=1 M68K_INSTRUCTION_HOOK=1)
+endif()
 add_subdirectory (mushashi)
+
+if(PARATOS_M68K_NATIVE)
+	add_subdirectory(host/orthotos)
+	return()
+endif()
 
 if(PARATOS_PTOS)
 	add_subdirectory(host/ptos)

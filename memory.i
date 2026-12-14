@@ -1,4 +1,6 @@
-#ifdef PARATOS_PTOS
+#ifdef PARATOS_M68K_NATIVE
+#include "host/orthotos/virtual_memory.h"
+#elif defined(PARATOS_PTOS)
 #include "host/ptos/memory.h"
 #else
 #include <stdbool.h>

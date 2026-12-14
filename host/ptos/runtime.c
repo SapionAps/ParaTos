@@ -83,6 +83,7 @@ static void lock_cpu(task *t)
 			__atomic_compare_exchange_n(&cpu_lock, &held, t->lock_id,
 				0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
 		{
+			m68k_abandon_slice();
 			task *departed = active;
 			if (departed) departed->suspended = 1; /* reaping still requires kernel stack release */
 			active = NULL;
@@ -113,6 +114,7 @@ static void unlock_cpu(void)
 
 _Noreturn void ptos_fault(uint32_t address, const char *reason)
 {
+	m68k_abandon_slice();
 	fprintf(stderr, "Paratos: %s at guest address %08lx\n", reason, (unsigned long)address);
 #ifdef PARATOS_NATIVE_AES
 	if (active && active->callback_fault) {
@@ -394,6 +396,8 @@ static int16_t run_aes_userdef(task *owner, uint32_t code, const void *parmblock
 			in_slice = 1;
 			m68k_execute(PARATOS_GUEST_SLICE);
 			in_slice = 0;
+			if (m68k_is_halted())
+				ptos_fault(m68k_get_reg(NULL, M68K_REG_PC), "guest CPU halted");
 			if (pending_trap) {
 				void (*dispatch)(void) = pending_trap;
 				pending_trap = NULL;
@@ -604,6 +608,8 @@ static void run(task *t)
 			in_slice = 1;
 			m68k_execute(PARATOS_GUEST_SLICE);
 			in_slice = 0;
+			if (m68k_is_halted())
+				ptos_fault(m68k_get_reg(NULL, M68K_REG_PC), "guest CPU halted");
 			if (pending_trap)
 			{
 				void (*dispatch)(void) = pending_trap;

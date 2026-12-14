@@ -28,13 +28,15 @@ typedef struct ptos_stack_range {
 } ptos_stack_range;
 #endif
 
+#include "../../guest_supervisor.h"
+
 typedef struct ptos_super_state {
 	struct {
-		uint32_t pc, sr, sp;
+		struct guest_supervisor_frame cpu;
 #ifdef PARATOS_NATIVE_AES
 		ptos_stack_range callback_stack;
 #endif
-	} frames[16];
+	} frames[GUEST_SUPER_DEPTH];
 #ifdef PARATOS_NATIVE_AES
 	ptos_stack_range callback_stack;
 #endif

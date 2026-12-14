@@ -321,6 +321,13 @@ void m68k_set_irq(unsigned int int_level);
 
 /* Halt the CPU as if you pulsed the HALT pin. */
 void m68k_pulse_halt(void);
+/* Raise a recoverable virtual bus fault during a 68020 instruction.
+ * Returns zero when there is no active emulated instruction. */
+int m68k_virtual_bus_error(unsigned int address);
+/* Clear the bus-fault boundary before a host leaves m68k_execute via longjmp. */
+void m68k_abandon_slice(void);
+int m68k_is_stopped(void);
+int m68k_is_halted(void);
 
 
 /* Context switching to allow multiple CPUs */
