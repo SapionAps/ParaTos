@@ -108,7 +108,11 @@ def check_drag_and_slide(qmp_path, screenshot, log, deadline):
 
         receive(deadline)  # QMP greeting.
         command("qmp_capabilities")
-        command("send-key", keys=[{"type": "qcode", "data": "ret"}])
+        # READY is printed before FSLX_DO takes focus. Retry until the
+        # guest confirms selection, within the existing monitor deadline.
+        while "68k AES selector: PASS" not in log.read_text(errors="replace"):
+            command("send-key", keys=[{"type": "qcode", "data": "ret"}])
+            pause(0.5)
         while "68k AES drag: BACKDROP" not in log.read_text(errors="replace"):
             pause(0.05)
         while True:

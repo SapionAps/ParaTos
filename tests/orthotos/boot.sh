@@ -93,11 +93,12 @@ qemu-system-m68k "$@" -M virt -cpu m68040 -m 128 -nic none -display none \
 	-drive "if=none,id=disk,format=raw,file=$work/disk.img" -device virtio-blk-device,drive=disk \
 	-serial "file:$work/serial" <&3 >"$work/monitor" &
 pid=$!
-sent_key=no
 for i in $(seq 1 40); do
-	if [ "$sent_key" = no ] && grep -Fq "OrthoTOS selector modal: READY" "$work/serial" 2>/dev/null; then
+	# READY precedes the blocking trap. A key sent before the dialog has
+	# focus may be lost, so retry on the next poll until the guest confirms.
+	if [ -n "$aes" ] && grep -Fq "OrthoTOS selector modal: READY" "$work/serial" 2>/dev/null &&
+	   ! grep -Fq "OrthoTOS native selector: PASS" "$work/serial"; then
 		echo "sendkey ret" >&3
-		sent_key=yes
 	fi
 	grep -Fq "FAIL" "$work/serial" 2>/dev/null && break
 	if grep -Fq 'OrthoTOS native PRG entry and relocation: PASS' "$work/serial" 2>/dev/null; then
