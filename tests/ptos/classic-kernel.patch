@@ -1,0 +1,28 @@
+diff --git a/tests/process_calls/process_calls.c b/tests/process_calls/process_calls.c
+--- a/tests/process_calls/process_calls.c
++++ b/tests/process_calls/process_calls.c
+@@ -209,7 +209,9 @@ void test_process_calls(void)
+ #endif
+-    /* what cannot be honoured is refused: nothing to lock out, no scheduler to nice,
+-     * no permission bits to mask */
++    /* Unsupported locking and nice requests still report EINVFN. */
+     ptest_assert_msg(Dlock(1, 2) == EINVFN, "Dlock() was not refused");
+     ptest_assert_msg(Pnice(1) == EINVFN, "Pnice() was not refused");
+-    ptest_assert_msg(Pumask(022) == EINVFN, "Pumask() was not refused");
++    {
++        long mask = Pumask(027);
++        ptest_assert_msg(mask >= 0 && Pumask(mask) == 027, "Pumask returns the previous creation mask");
++    }
+
+diff --git a/tests/sysconf/sysconf.c b/tests/sysconf/sysconf.c
+--- a/tests/sysconf/sysconf.c
++++ b/tests/sysconf/sysconf.c
+@@ -52,7 +52,7 @@ void test_sysconf(void)
+     ptest_assert_msg(Sysconf(1) == 127, "Sysconf(_SC_ARG_MAX) is not 127");
+     n = Sysconf(2);
+     ptest_assert_msg(n >= 20 && n < 0x10000L, "Sysconf(_SC_OPEN_MAX) is not plausible");
+-    ptest_assert_msg(Sysconf(3) == 0, "Sysconf(_SC_NGROUPS_MAX) is not 0");
++    ptest_assert_msg(Sysconf(3) == 8, "Sysconf(_SC_NGROUPS_MAX) is not 8");
+     ptest_assert_msg(Sysconf(4) == 0x7fffffffL, "Sysconf(_SC_CHILD_MAX) is not unlimited");
+     ptest_assert_msg(Sysconf(5) == 200, "Sysconf(_SC_CLK_TCK) is not 200");
+     ptest_assert_msg(Sysconf(6) == 4096, "Sysconf(_SC_PAGE_SIZE) is not 4096");

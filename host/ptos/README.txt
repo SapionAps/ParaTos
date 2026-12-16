@@ -384,8 +384,10 @@ sequentially and finish testing one before selecting the next kernel.
 OVMF_DIR and QEMU_DATA_DIR override firmware locations when needed.
 
 They also build pTOS's actual m68k test-hd.img with a CLI selection of its
-unmodified regression sources: cookie_values, fseek_rewind,
-open_unlink, process_calls and sysconf. Full crt0.o produces a TOS PRG instead of a native m68k ELF. The
+cookie_values, fseek_rewind, open_unlink, process_calls and sysconf.
+While compiling the disk, classic-kernel.patch temporarily applies the
+current kernel's Pumask and Sysconf group limit assertions to the older
+PRG sources. The build restores both files on exit. Full crt0.o produces a TOS PRG instead of a native m68k ELF. The
 additional ptos_m68k_disk test boots a copy of that image: RUNTESTS.TOS stays
 in place, preserved byte for byte, and a native wrapper replaces EMUCON.TOS.
 It launches RUNTESTS.TOS directly through native Pexecve and the boot-configured

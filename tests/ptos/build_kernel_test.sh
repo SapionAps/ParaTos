@@ -94,9 +94,16 @@ make -C "$guest_source" atari512_defconfig
 # The guest is an Atari PRG, but its filesystem calls run on the native
 # XFS FAT provider. Build the matching stock FAT/VFAT assertions and fixtures.
 configure_xfs guest "$guest_source"
-make -C "$guest_source" CROSS_COMPILE="$guest_prefix" \
-    TEST_SUITES="cookie_values fseek_rewind open_unlink process_calls sysconf" \
-    TEST_STARTUP="$build/guest-pt-libc/objs/crt0.o" -j4 test-hd
+# Keep the classic PRG build profile but use the kernel's Pumask and
+# supplementary group assertions (ptOS 328218f36 and c88d8d66c).
+(
+    cd "$guest_source"
+    git apply "$top/tests/ptos/classic-kernel.patch"
+    trap 'git apply -R "$top/tests/ptos/classic-kernel.patch"' EXIT
+    make CROSS_COMPILE="$guest_prefix" \
+        TEST_SUITES="cookie_values fseek_rewind open_unlink process_calls sysconf" \
+        TEST_STARTUP="$build/guest-pt-libc/objs/crt0.o" -j4 test-hd
+)
 cp "$guest_source/test-hd.img" "$build/m68k-test-hd.img"
 
 # The two archives have separate build directories but share pt/libc's
