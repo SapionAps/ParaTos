@@ -122,18 +122,29 @@ Callback stacks protect the application's A7
 and its temporary data. The emulator saves and restores the guest register
 state across the callback.
 
+FSLX opcodes 190 through 195 require libaes with mt_fslx_68k_direct and
+mt_fslx_enable_68k. The adapter enables query 7 bit 3 through libaes once
+per client. It validates the AES arrays and runs the call as a classic wait.
+libaes owns the selector and writes the filter arguments into the next
+callback stack slot. The emulator calls the routine with three addresses.
+The native m68k interpreter continues to use aes_prg directly.
+
 Guest Mxalloc() accepts the MiNT global selector and ignores reserved bit
 3. The allocation belongs to the guest arena and is accessible to tasks
 sharing that arena. Preferred TT-RAM requests fall back to ordinary guest
 RAM.
 
-Run the classic AES boot test against a configured build with:
+Run the configured suite or just the classic AES boot test with
+
+  ctest --test-dir build/ptos/native --output-on-failure
 
   ctest --test-dir build/ptos/native -R '^ptos_kernel_aes_classic$' --output-on-failure
 
 The fixture exercises classic lifecycle and event waits, resources, object
 operations, editable text, USERDEF with nested AES and VDI, menu setup and
-window-zero desktop references.
+window-zero desktop references. It also checks selector filter re-entry,
+a 255-byte filename, multi-selection and repeated open and close. When the
+pointer fixture is enabled, QEMU also confirms a modal selection.
 
 Guest memory and privileges
 ---------------------------

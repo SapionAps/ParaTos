@@ -46,6 +46,79 @@ static int aes_call(int16_t op, int16_t inputs, int16_t outputs, int16_t addr_in
 }
 
 
+static volatile int filtered;
+
+static short selector_filter(char *path, char *name, XFSL_XATTR *attr)
+{
+	if (!strcmp(path, "C:\\GUEST\\Long directory name\\") && strlen(name) == 255 &&
+	    attr->size == 3 && aes_call(GRAF_HANDLE, 0, 5, 0) > 0)
+		++filtered;
+	return 1;
+}
+
+static int check_selector(void)
+{
+	char path[256] = "C:\\GUEST\\Long directory name\\", name[257] = "", mask[] = "*.txt\0";
+	int16_t in[] = {0, 0, sizeof(path), 256, SORTBYNAME, GETMULTI}, out[4];
+	int16_t open[] = {FSLX_OPEN,6,1,6,1}, event[] = {FSLX_EVNT,0,4,4,1};
+	int16_t next[] = {FSLX_GETNXTFILE,0,1,2,0}, close[] = {FSLX_CLOSE,0,1,1,0};
+	int16_t modal[] = {FSLX_DO,4,4,6,2};
+	void *start[] = {"Selector", path, name, mask, selector_filter, NULL}, *results[2];
+	void *block[] = {open,global,in,out,start,results};
+	input[0] = 7;
+	if (aes_call(APPL_GETINFO,1,5,0) != 1 || !(output[1] & 8)) return 201;
+	input[0] = input[1] = 0;
+	if (aes_call(FSLX_SET_FLAGS,2,2,0) != 1) return 202;
+	/* Reject truncated arrays before calling the guest filter or opening a dialog. */
+	open[3] = 5;
+	if (gem(200,block) >= 0 || filtered) return 211;
+	open[3] = 6;
+	block[0] = modal;
+	modal[4] = 1;
+	if (gem(200,block) >= 0 || filtered) return 212;
+	modal[4] = 2;
+	name[256] = '!';
+	for (int round = 0; round < 2; ++round) {
+		name[0] = 0;
+		block[0] = open;
+		block[4] = start;
+		if (gem(200,block) < 0 || !results[0] || out[0] <= 0) return 203;
+		if (filtered != round+1) return 204;
+		EVNT ev = {0};
+		void *args[] = {results[0], &ev, path, name};
+		block[0] = event;
+		block[4] = args;
+		for (int i = 0; i < 3; ++i) {
+			ev.mwhich = MU_KEYBD | MU_TIMER;
+			ev.key = i == 2 ? 13 : 0x5000;
+			ev.kstate = i == 1;
+			if (gem(200,block) < 0 || ev.mwhich != MU_TIMER || out[0] != (i != 2)) return 205;
+		}
+		if (!out[1] || out[2] != 1 || results[0] != mask || name[0] != 'A' ||
+		    strlen(name) != 255 || name[256] != '!') return 206;
+		block[0] = next;
+		args[1] = name;
+		if (gem(200,block) < 0 || !out[0] || strcmp(name,"Second file.txt")) return 207;
+		block[0] = close;
+		if (gem(200,block) < 0 || !out[0]) return 208;
+	}
+	long check = Fopen("C:\\MOVE.CHK",0);
+	if (check >= 0) {
+		Fclose(check);
+		block[0] = modal;
+		block[2] = in+2;
+		block[4] = start;
+		results[0] = results[1] = NULL;
+		puts("68k AES selector: READY");
+		if (gem(200,block) < 0 || !out[1] || !results[0] || results[1] != mask) return 209;
+		block[0] = close;
+		block[4] = results;
+		if (gem(200,block) < 0 || !out[0]) return 210;
+	}
+	puts("68k AES selector: PASS");
+	return 0;
+}
+
 static int check_native_object_ops(void)
 {
 	OBJECT tree[] = {
@@ -884,6 +957,8 @@ int main(int argc, char **argv)
 		status = fix_colour_resource();
 	if (!status)
 		status = check_stream_and_storage(client);
+	if (!status)
+		status = check_selector();
 	if (!status)
 		status = check_drag();
 	if (!status)

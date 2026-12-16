@@ -10,6 +10,9 @@
 #include "libaes_classic.h"
 #include "libvdi_display.h"
 #include "memory.h"
+#ifndef AES_LEGACY_API
+#define AES_LEGACY_API
+#endif
 #include "libaes.h"
 #include "sysconf.h"
 #include "pexecve.h"
@@ -329,6 +332,32 @@ static int16_t run_userdef(void *context, uint32_t code, const void *parmblock,
 	return ptos_task_aes_userdef(client->owner, client->image, code, parmblock, state, interrupted);
 }
 
+typedef struct {
+	classic_wait wait;
+	classic_client *client;
+	uint32_t addresses[6], results[2];
+	libaes_classic_span scratch;
+	int dispatched;
+} selector_wait;
+
+static int16_t run_filter(void *context, uint32_t code, uint32_t path,
+                          uint32_t name, uint32_t attr, int16_t *interrupted)
+{
+	selector_wait *call = context;
+	const uint32_t args[] = {path, name, attr};
+	return ptos_task_aes_call3(call->client->owner, call->client->image, code,
+	                           args, call->scratch.start, interrupted);
+}
+
+static void wait_selector(void *argument)
+{
+	selector_wait *call = argument;
+	classic_wait *wait = &call->wait;
+	call->dispatched = mt_fslx_68k_direct(wait->opcode, wait->input, wait->output,
+	                                      call->addresses, call->results, wait->global,
+	                                      &wait->memory, call->scratch, run_filter, call);
+}
+
 static int16_t init_client(uint32_t global, classic_client *client)
 {
 	if (client) {
@@ -362,6 +391,7 @@ static int16_t init_client(uint32_t global, classic_client *client)
 	client->guest_global = global;
 	client->owner = ptos_task_aes_owner();
 	mt_userdef_68k(run_userdef, client, &client->global);
+	mt_fslx_enable_68k(&client->global);
 	client->next = clients;
 	clients = client;
 	publish_global(client, global);
@@ -675,6 +705,18 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	case SHEL_GET:
 	case SHEL_PUT:
 		input_count = 1; break;
+	case FSLX_OPEN:
+		input_count = 6; address_count = 6; address_outputs = 1; break;
+	case FSLX_CLOSE:
+		input_count = 0; break;
+	case FSLX_GETNXTFILE:
+		input_count = 0; address_count = 2; break;
+	case FSLX_EVNT:
+		input_count = 0; output_count = 4; address_count = 4; address_outputs = 1; break;
+	case FSLX_DO:
+		input_count = 4; output_count = 4; address_count = 6; address_outputs = 2; break;
+	case FSLX_SET_FLAGS:
+		input_count = 2; output_count = 2; address_count = 0; break;
 	case FSEL_INPUT:
 	case FSEL_EXINPUT:
 		input_count = 0; output_count = 2; address_count = opcode == FSEL_INPUT ? 2 : 3; break;
@@ -782,17 +824,23 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	unsigned inputs = m68k_read_memory_16(control + 2);
 	unsigned outputs = m68k_read_memory_16(control + 4);
 	unsigned addresses = m68k_read_memory_16(control + 6);
+	unsigned declared_results = m68k_read_memory_16(control + 8);
+	const int selector = opcode >= FSLX_OPEN && opcode <= FSLX_SET_FLAGS;
+	/* Traditional rsrc_gaddr bindings sometimes declare zero results. */
+	if (opcode == RSRC_GADDR && !declared_results) declared_results = 1;
 	if (inputs < input_count || inputs > 16 || outputs < output_count || outputs > 7 ||
-	    addresses < address_count || addresses > 3 || m68k_read_memory_16(control + 8) > address_outputs) {
+	    addresses < address_count || addresses > (selector ? address_count : 3) ||
+	    declared_results != address_outputs) {
 		*status = PTOS_ENOSYS;
 		return 1;
 	}
 	if (!word_span(global, AESGLOBAL_BYTES) || (inputs ? !word_span(intin, inputs * 2) : (intin & 1)) ||
 	    (outputs ? !word_span(intout, outputs * 2) : (intout & 1)) ||
 	    (addresses ? !word_span(addrin, addresses * 4) : (addrin & 1)) ||
-	    (address_outputs ? !word_span(addrout, 4) : (addrout & 1)))
+	    (address_outputs ? !word_span(addrout, address_outputs * 4) : (addrout & 1)))
 		return 1;
 
+	uint32_t results[2] = {0};
 	int16_t input[16] = {0};
 	int16_t output[7] = {0};
 	for (unsigned i = 0; i < input_count; ++i)
@@ -807,6 +855,37 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	    (opcode == APPL_EXIT && ptos_task_aes_in_callback())) {
 		*status = PTOS_ENOSYS;
 		return 1;
+	}
+	if (selector) {
+		selector_wait call = {
+			.wait = {.global = &client->global, .input = input, .output = output,
+			         .opcode = opcode, .memory = classic_memory(client->owner)},
+			.client = client,
+		};
+		for (unsigned i = 0; i < address_count; ++i)
+			call.addresses[i] = m68k_read_memory_32(addrin + i * 4);
+		/* libaes owns the payload. Reserve the high end of the next
+		 * callback slot so nesting cannot overwrite live arguments. */
+		_Static_assert(LIBAES_FSLX_SCRATCH + 18 < PTOS_AES_CALLBACK_STACK_BYTES, "callback frame");
+		uint32_t top = ptos_task_aes_next_stack_top(client->owner);
+		if (top) {
+			call.scratch = (libaes_classic_span){top - LIBAES_FSLX_SCRATCH, top};
+			for (unsigned i = 0; i < PTOS_AES_CALLBACK_NESTING; ++i) {
+				if (call.wait.memory.transient[i].end) continue;
+				call.wait.memory.transient[i] = call.scratch;
+				break;
+			}
+		}
+		++client->waiting;
+		ptos_task_aes_wait(wait_selector, &call);
+		--client->waiting;
+		if (!client->image) {
+			ptos_aes_classic_drop(0);
+			return 1;
+		}
+		if (!call.dispatched) return 1;
+		for (unsigned i = 0; i < address_outputs; ++i) results[i] = call.results[i];
+		goto publish;
 	}
 	if (opcode >= EVNT_KEYBD && opcode <= EVNT_MULTI &&
 	    !mt_evnt_prepare_68k(&client->global))
@@ -1151,7 +1230,7 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	case RSRC_GADDR: {
 		uint32_t value = UINT32_MAX;
 		output[0] = resource_address(client, input[0], input[1], &value, 0);
-		m68k_write_memory_32(addrout, output[0] ? value : UINT32_MAX);
+		results[0] = output[0] ? value : UINT32_MAX;
 		goto publish;
 	}
 	case RSRC_SADDR: {
@@ -1192,6 +1271,8 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		return 1;
 	}
 publish:
+	for (unsigned i = 0; i < address_outputs; ++i)
+		m68k_write_memory_32(addrout + i * 4, results[i]);
 	for (unsigned i = 0; i < outputs; ++i)
 		m68k_write_memory_16(intout + i * 2, (uint16_t)output[i]);
 	*status = 0;
