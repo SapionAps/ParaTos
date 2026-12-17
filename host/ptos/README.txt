@@ -127,7 +127,7 @@ mt_fslx_enable_68k. The adapter enables query 7 bit 3 through libaes once
 per client. It validates the AES arrays and runs the call as a classic wait.
 libaes owns the selector and writes the filter arguments into the next
 callback stack slot. The emulator calls the routine with three addresses.
-The native m68k interpreter continues to use aes_prg directly.
+The native m68k interpreter uses the same dispatcher with native memory and callbacks.
 
 With FNTS support in the matching libaes headers and library, the adapter
 also exposes MagiC font selector calls 180 through 187 and enables query 7
@@ -504,13 +504,13 @@ and D1 points to the original GEM parameter block. The adapter checks array
 ranges, including the bitmap MFDB and its writable storage, then calls the
 library using its native C ABI. A successful VDI call returns zero in D0.
 Other integer registers and CCR are preserved across the adapter. D0=200
-uses the legacy AES parameter block in D1. The per-image handler calls
-aes_prg() in libaes.so (libaesf.so for fastcall) with the parameter block
-and that PRG's command, tail, environment and entry role. The library
-checks the arrays and executes the AES operation in the caller's address
-space. A staged PRG supplies its own startup data even when it shares its
-parent's address space. Unsupported
-selectors and calls without the corresponding graphics library return -1.
+uses the legacy AES parameter block in D1. The shared classic dispatcher
+checks the arrays and routes to typed functions from libaes.so or libaesf.so
+for the interpreter's ABI. OrthoTOS supplies native mapping checks, invokes
+classic callbacks on the PRG stack and passes the image's command, tail,
+environment and entry role at appl_init. A staged PRG supplies its own
+startup data even when it shares its parent's address space. Calls without
+the corresponding graphics library return -1.
 A redirected accessory retains the ELF launch role and receives its classic
 basepage in A0. Ordinary PRGs receive the basepage at 4(SP) with A0 cleared.
 ParaTOS emulated guest traps use their own guest-memory interface. ARM and

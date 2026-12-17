@@ -336,7 +336,7 @@ static short __CDECL selector_filter(char *path, char *name, void *attr)
 	return 1;
 }
 
-/* The native interpreter passes the original PRG parameter block to aes_prg. */
+/* Classic parameter block passed through the shared dispatcher. */
 static int native_selector(short *global)
 {
 	static char path[256] = "C:\\APPS\\", name[256], mask[] = "*.txt\0";
@@ -380,6 +380,71 @@ static int native_selector(short *global)
 	return !gem(200,&pb) && out[0];
 }
 
+/* MagiC stacks its coordinates as words even when the native ABI would
+ * promote scalar parameters. A by-value record builds the classic frame. */
+struct font_frame {
+	short x, y;
+	const short *clip;
+	int32_t id, size, ratio;
+	const char *sample;
+};
+struct font_item {
+	const void *next;
+	void (__CDECL *display)(struct font_frame);
+	int32_t id;
+	short index;
+	char mono, outline;
+	short count;
+	const char *full, *family, *style, *sizes;
+	uint32_t reserved[4];
+};
+_Static_assert(sizeof(struct font_frame) == 24, "MagiC display arguments");
+_Static_assert(sizeof(struct font_item) == 50, "MagiC font item");
+
+static short *font_global;
+static volatile unsigned font_previews;
+
+static void __CDECL font_preview(struct font_frame frame)
+{
+	short control[5] = {77,0,5,0,0}, out[5];
+	AESPB pb = {control, font_global, NULL, out, NULL, NULL};
+	if (frame.clip && frame.x >= frame.clip[0] && frame.x <= frame.clip[2] &&
+	    frame.y >= frame.clip[1] && frame.y <= frame.clip[3] &&
+	    frame.id == 0x12345678L && frame.size == 0x000c8000L && frame.ratio == 0x00018000L &&
+	    frame.sample && equal_text(frame.sample, "Preview") && !gem(200, &pb) && out[0] > 0)
+		++font_previews;
+}
+
+static int native_font_selector(short *global)
+{
+	short control[5] = {77,0,5,0,0}, in[9] = {0}, out[9];
+	static const struct font_item font = {
+		.display = font_preview, .id = 0x12345678L, .outline = 1,
+		.full = "Custom Regular", .family = "Custom", .style = "Regular"
+	};
+	intptr_t args[2] = {(intptr_t)"Preview", 0}, dialog = 0;
+	AESPB pb = {control, global, in, out, args, &dialog};
+
+	if (gem(200, &pb) || out[0] <= 0) return 0;
+	in[0] = out[0]; in[1] = 1; in[2] = 15; /* all font categories */
+	control[0] = 180; control[1] = 4; control[2] = 0; control[3] = 2; control[4] = 1;
+	if (gem(200, &pb) || !dialog) return 0;
+	control[0] = 185; control[1] = control[2] = 1; control[4] = 0; /* add */
+	args[0] = dialog; args[1] = (intptr_t)&font; in[0] = 0;
+	if (gem(200, &pb) || !out[0]) return 0;
+	control[0] = 182; control[1] = 9; control[3] = 1; /* open */
+	in[0] = 0x1000; in[1] = in[2] = -1; /* FNTS_RATIO, centered */
+	in[3] = 0x1234; in[4] = 0x5678; in[5] = 12; in[6] = (short)0x8000;
+	in[7] = 1; in[8] = (short)0x8000;
+	font_global = global;
+	if (gem(200, &pb) || out[0] <= 0 || font_previews != 1) return 0;
+	control[0] = 183; control[1] = 0; control[2] = 3; /* close */
+	if (gem(200, &pb) || !out[0]) return 0;
+	control[0] = 181; control[1] = control[2] = 1; /* delete */
+	in[0] = 0;
+	return !gem(200, &pb) && out[0];
+}
+
 static int legacy_aes_test(void)
 {
 	static short control[5], global[15], in[16], out[7];
@@ -405,6 +470,8 @@ static int legacy_aes_test(void)
 	if (!legacy_shell_buffer(&pb, in, addresses)) return 0;
 	if (!native_selector(global)) return 0;
 	(void)Cconws("OrthoTOS native selector: PASS\r\n");
+	if (!native_font_selector(global)) return 0;
+	(void)Cconws("OrthoTOS native font selector callback: PASS\r\n");
 	control[0] = 77; control[1] = control[3] = 0; control[2] = 5; /* graf_handle */
 	if (gem(200, &pb) || (workstation = out[0]) <= 0 || !out[1] || !out[2]) return 0;
 	vcontrol[0] = 100; vcontrol[3] = 11; vcontrol[6] = workstation;

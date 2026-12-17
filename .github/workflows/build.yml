@@ -25,8 +25,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          # Includes native aes_prg FSLX support from ptOS #1185.
-          ref: d2ca613c3bbfccf427d116f05de326c98839e89a
+          # Provides the classic libaes adapters on native m68k.
+          ref: 5fdf92b93f79f7b3f905088729350f9a5b77938a
           submodules: recursive
       - uses: actions/checkout@v4
         with:
@@ -101,7 +101,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: d2ca613c3bbfccf427d116f05de326c98839e89a
+          ref: 5fdf92b93f79f7b3f905088729350f9a5b77938a
           submodules: recursive
       - name: Check out the classic PRG regression disk sources (last-non-mmu)
         uses: actions/checkout@v4

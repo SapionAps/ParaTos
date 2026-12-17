@@ -3,21 +3,34 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "aes_classic.h"
 #include "aesopcodes.h"
-#include "../../byteorder.h"
-#include "guest.h"
-#include "host.h"
+#include "../byteorder.h"
 #include "libaes_classic.h"
 #include "libvdi_display.h"
-#include "memory.h"
 #ifndef AES_LEGACY_API
 #define AES_LEGACY_API
 #endif
 #include "libaes.h"
 #include "sysconf.h"
 #include "pexecve.h"
-#include "tasks.h"
+#ifdef PARATOS_ORTHOTOS
+#include "orthotos/aes_native.h"
+#else
+#include "ptos/aes_classic.h"
+#include "ptos/guest.h"
+#include "ptos/host.h"
+#include "ptos/memory.h"
+#include "ptos/tasks.h"
+#define AES(function) function
+#define classic_new(bytes) calloc(1, bytes)
+#define classic_delete(pointer) free(pointer)
+#define classic_open(path) ptos_call(GEMDOS_OP_FOPEN, (intptr_t)(path), 0, 0, 0)
+#define classic_seek(fd, offset, mode) ptos_call(GEMDOS_OP_FSEEK, offset, fd, mode, 0)
+#define classic_read(fd, address, bytes) ptos_call(GEMDOS_OP_FREAD, fd, bytes, address, 0)
+#define classic_close(fd) ptos_call(GEMDOS_OP_FCLOSE, fd, 0, 0, 0)
+#define CLASSIC_RESOURCE_LIMIT (PTOS_RAM_END - PTOS_ALLOC_START)
+static int writable(uint32_t address, uint32_t length) { return ptos_guest_range(address, length); }
+#endif
 
 enum {
 	AESPB_CONTROL = 0,
@@ -32,6 +45,10 @@ enum {
 
 static libaes_classic_memory classic_memory(const void *owner)
 {
+#ifdef PARATOS_ORTHOTOS
+	(void)owner;
+	return (libaes_classic_memory){.access = ortho_aes_access};
+#else
 	libaes_classic_memory memory = {
 		.ram = {{PTOS_ALLOC_START, PTOS_RAM_END}, {PTOS_RAM_START, PTOS_SUPER_STACK_END}},
 	};
@@ -43,11 +60,17 @@ static libaes_classic_memory classic_memory(const void *owner)
 		memory.transient[i] = (libaes_classic_span){top - PTOS_AES_CALLBACK_STACK_BYTES, top};
 	}
 	return memory;
+#endif
 }
 
 static int word_span(uint32_t address, uint32_t length)
 {
 	return !(address & 1) && ptos_guest_range(address, length);
+}
+
+static int writable_words(uint32_t address, uint32_t length)
+{
+	return !(address & 1) && writable(address, length);
 }
 
 enum { RSC_HEADER_BYTES = 36, RSC_TREE_OFFSET = 18, RSC_LENGTH_OFFSET = 34,
@@ -75,7 +98,9 @@ typedef struct classic_client {
 	classic_resource *resources;
 } classic_client;
 
+#ifndef PARATOS_ORTHOTOS
 static classic_client *clients;
+#endif
 
 static void free_resources(classic_client *client, int release_guest)
 {
@@ -85,10 +110,11 @@ static void free_resources(classic_client *client, int release_guest)
 		if (release_guest && resource->owned &&
 		    ptos_allocation_id(resource->image, resource->length) == resource->allocation_id)
 			ptos_free(resource->image);
-		free(resource);
+		classic_delete(resource);
 	}
 }
 
+#ifndef PARATOS_ORTHOTOS
 void ptos_aes_classic_drop(uint32_t image)
 {
 	classic_client **link = &clients;
@@ -96,13 +122,13 @@ void ptos_aes_classic_drop(uint32_t image)
 		classic_client *client = *link;
 		if (client->image == image)
 			client->image = 0;
-		if (client->image || client->waiting || !mt_appl_exit(&client->global)) {
+		if (client->image || client->waiting || !AES(mt_appl_exit)(&client->global)) {
 			link = &client->next;
 			continue;
 		}
 		*link = client->next;
 		free_resources(client, 0);
-		free(client);
+		classic_delete(client);
 	}
 }
 
@@ -118,13 +144,13 @@ void ptos_aes_classic_abandon(void *owner)
 		client->owner = NULL;
 		client->image = 0;
 		client->waiting = 0;
-		if (!mt_appl_abandon_68k(&client->global)) {
+		if (!AES(mt_appl_abandon_68k)(&client->global)) {
 			link = &client->next;
 			continue;
 		}
 		*link = client->next;
 		free_resources(client, 0);
-		free(client);
+		classic_delete(client);
 	}
 }
 
@@ -139,7 +165,7 @@ static classic_client *find_client(void)
 int16_t ptos_aes_classic_workstation(void)
 {
 	classic_client *client = find_client();
-	return client ? mt_graf_surface_handle(&client->global) : 0;
+	return client ? AES(mt_graf_surface_handle)(&client->global) : 0;
 }
 
 int32_t ptos_aes_classic_next_fd(int32_t after)
@@ -149,10 +175,39 @@ int32_t ptos_aes_classic_next_fd(int32_t after)
 	int32_t next = PTOS_EIHNDL;
 	for (classic_client *client = clients; client; client = client->next) {
 		if (client->owner != owner) continue;
-		const int32_t fd = mt_appl_private_fd_68k(&client->global, after);
+		const int32_t fd = AES(mt_appl_private_fd_68k)(&client->global, after);
 		if (fd >= 0 && (next < 0 || fd < next)) next = fd;
 	}
 	return next;
+}
+
+#endif
+
+static int client_busy(const classic_client *client, uint16_t opcode)
+{
+#ifdef PARATOS_ORTHOTOS
+	return client->waiting && opcode == APPL_EXIT;
+#else
+	const int callback = ptos_task_aes_in_callback();
+	return (client->waiting && !callback) || (callback && opcode == APPL_EXIT);
+#endif
+}
+
+static int call_classic(classic_client *client, void (*operation)(void *), void *argument)
+{
+	++client->waiting;
+#ifdef PARATOS_ORTHOTOS
+	operation(argument);
+	--client->waiting;
+#else
+	ptos_task_aes_wait(operation, argument);
+	--client->waiting;
+	if (!client->image) {
+		ptos_aes_classic_drop(0);
+		return 0;
+	}
+#endif
+	return 1;
 }
 
 typedef struct {
@@ -176,7 +231,7 @@ static void wait_multi(void *argument)
 	const int16_t *in = call->input;
 	int16_t *out = call->output;
 	const uint32_t interval = (uint16_t)in[14] | ((uint32_t)(uint16_t)in[15] << 16);
-	out[0] = mt_evnt_multi(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7],
+	out[0] = AES(mt_evnt_multi)(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7],
 	                       in[8], in[9], in[10], in[11], in[12], in[13], call->message,
 	                       interval, out + 1, out + 2, out + 3, out + 4, out + 5,
 	                       out + 6, call->global);
@@ -188,85 +243,85 @@ static void run_native_call(void *argument)
 	const int16_t *in = call->input;
 	int16_t *out = call->output;
 	switch (call->opcode) {
-	case EVNT_KEYBD: out[0] = mt_evnt_keybd(call->global); break;
+	case EVNT_KEYBD: out[0] = AES(mt_evnt_keybd)(call->global); break;
 	case EVNT_BUTTON:
-		out[0] = mt_evnt_button(in[0], in[1], in[2], out + 1, out + 2, out + 3, out + 4, call->global);
+		out[0] = AES(mt_evnt_button)(in[0], in[1], in[2], out + 1, out + 2, out + 3, out + 4, call->global);
 		break;
 	case EVNT_MOUSE:
-		out[0] = mt_evnt_mouse(in[0], in[1], in[2], in[3], in[4], out + 1, out + 2, out + 3,
+		out[0] = AES(mt_evnt_mouse)(in[0], in[1], in[2], in[3], in[4], out + 1, out + 2, out + 3,
 		                      out + 4, call->global);
 		break;
-	case EVNT_MESAG: out[0] = mt_evnt_mesag(call->message, call->global); break;
+	case EVNT_MESAG: out[0] = AES(mt_evnt_mesag)(call->message, call->global); break;
 	case MENU_POPUP:
-		out[0] = mt_menu_popup_68k_direct(call->tree, call->menu, in, call->selection_words,
+		out[0] = AES(mt_menu_popup_68k_direct)(call->tree, call->menu, in, call->selection_words,
 		                           call->global, &call->memory);
 		break;
-	case SHEL_WRITE: out[0] = mt_shel_write(in[0], in[1], in[2], call->command, call->title, call->global); break;
-	case FORM_ERROR: out[0] = mt_form_error(in[0], call->global); break;
+	case SHEL_WRITE: out[0] = AES(mt_shel_write)(in[0], in[1], in[2], call->command, call->title, call->global); break;
+	case FORM_ERROR: out[0] = AES(mt_form_error)(in[0], call->global); break;
 	case APPL_READ:
 	case APPL_WRITE:
-		out[0] = call->opcode == APPL_READ ? mt_appl_read(in[0], in[1], call->buffer, call->global) :
-		                                    mt_appl_write(in[0], in[1], call->buffer, call->global);
+		out[0] = call->opcode == APPL_READ ? AES(mt_appl_read)(in[0], in[1], call->buffer, call->global) :
+		                                    AES(mt_appl_write)(in[0], in[1], call->buffer, call->global);
 		break;
 	case WIND_UPDATE:
-		out[0] = mt_wind_update(in[0], call->global);
+		out[0] = AES(mt_wind_update)(in[0], call->global);
 		break;
 	case GRAF_MBOX:
-		out[0] = mt_graf_mbox(in[0], in[1], in[2], in[3], in[4], in[5], call->global);
+		out[0] = AES(mt_graf_mbox)(in[0], in[1], in[2], in[3], in[4], in[5], call->global);
 		break;
 	case GRAF_GROWBOX:
 	case GRAF_SHRINKBOX: {
 		const GRECT small = {in[0], in[1], in[2], in[3]};
 		const GRECT large = {in[4], in[5], in[6], in[7]};
-		out[0] = call->opcode == GRAF_GROWBOX ? mt_graf_growbox_grect(&small, &large, call->global) :
-		                                       mt_graf_shrinkbox_grect(&small, &large, call->global);
+		out[0] = call->opcode == GRAF_GROWBOX ? AES(mt_graf_growbox_grect)(&small, &large, call->global) :
+		                                       AES(mt_graf_shrinkbox_grect)(&small, &large, call->global);
 		break;
 	}
 	case MENU_BAR:
-		out[0] = mt_tree_install_68k_direct(call->tree, MENU_BAR, in[0], call->global,
+		out[0] = AES(mt_tree_install_68k_direct)(call->tree, MENU_BAR, in[0], call->global,
 		                            &call->memory);
 		break;
 	case MENU_ICHECK:
 	case MENU_IENABLE:
 	case MENU_TNORMAL:
 	case MENU_TEXT:
-		out[0] = mt_menu_item_68k_direct(call->tree, call->opcode, in[0], in[1], call->text,
+		out[0] = AES(mt_menu_item_68k_direct)(call->tree, call->opcode, in[0], in[1], call->text,
 		                         call->global, &call->memory);
 		break;
-	case WIND_CREATE: out[0] = mt_wind_create(in[0], in[1], in[2], in[3], in[4], call->global); break;
-	case WIND_OPEN: out[0] = mt_wind_open(in[0], in[1], in[2], in[3], in[4], call->global); break;
-	case WIND_CLOSE: out[0] = mt_wind_close(in[0], call->global); break;
-	case WIND_DELETE: out[0] = mt_wind_delete(in[0], call->global); break;
-	case WIND_NEW: out[0] = mt_wind_new(call->global); break;
+	case WIND_CREATE: out[0] = AES(mt_wind_create)(in[0], in[1], in[2], in[3], in[4], call->global); break;
+	case WIND_OPEN: out[0] = AES(mt_wind_open)(in[0], in[1], in[2], in[3], in[4], call->global); break;
+	case WIND_CLOSE: out[0] = AES(mt_wind_close)(in[0], call->global); break;
+	case WIND_DELETE: out[0] = AES(mt_wind_delete)(in[0], call->global); break;
+	case WIND_NEW: out[0] = AES(mt_wind_new)(call->global); break;
 	case WIND_SET:
 		if (in[1] == WF_NAME || in[1] == WF_INFO)
-			out[0] = mt_wind_set_str(in[0], in[1], call->title, call->global);
+			out[0] = AES(mt_wind_set_str)(in[0], in[1], call->title, call->global);
 		else if (in[1] == WF_NEWDESK && !in[0])
-			out[0] = mt_tree_install_68k_direct(call->tree, WIND_SET, in[4], call->global,
+			out[0] = AES(mt_tree_install_68k_direct)(call->tree, WIND_SET, in[4], call->global,
 			                            &call->memory);
 		else if (in[1] != WF_NEWDESK && in[1] != WF_SCREEN)
-			out[0] = mt_wind_set(in[0], in[1], in[2], in[3], in[4], in[5], call->global);
+			out[0] = AES(mt_wind_set)(in[0], in[1], in[2], in[3], in[4], in[5], call->global);
 		break;
 	case WIND_GET:
-		out[0] = mt_wind_get(in[0], in[1], out + 1, out + 2, out + 3, out + 4, call->global);
+		out[0] = AES(mt_wind_get)(in[0], in[1], out + 1, out + 2, out + 3, out + 4, call->global);
 		break;
 	case FORM_DIAL:
-		out[0] = mt_form_dial(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], call->global);
+		out[0] = AES(mt_form_dial)(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], call->global);
 		break;
 	case OBJC_DRAW: {
 		const GRECT clip = {in[2], in[3], in[4], in[5]};
-		out[0] = mt_objc_draw_68k_direct(call->tree, in[0], in[1], &clip, call->global, &call->memory);
+		out[0] = AES(mt_objc_draw_68k_direct)(call->tree, in[0], in[1], &clip, call->global, &call->memory);
 		break;
 	}
 	case FSEL_INPUT:
 	case FSEL_EXINPUT:
-		out[0] = mt_fsel_exinput(call->buffer, call->selection, out + 1, call->title, call->global);
+		out[0] = AES(mt_fsel_exinput)(call->buffer, call->selection, out + 1, call->title, call->global);
 		break;
 	case GRAF_RUBBOX:
-		out[0] = mt_graf_rubberbox(in[0], in[1], in[2], in[3], out + 1, out + 2, call->global);
+		out[0] = AES(mt_graf_rubberbox)(in[0], in[1], in[2], in[3], out + 1, out + 2, call->global);
 		break;
 	case GRAF_DRAGBOX:
-		out[0] = mt_graf_dragbox(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7],
+		out[0] = AES(mt_graf_dragbox)(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7],
 		                        out + 1, out + 2, call->global);
 		break;
 	}
@@ -276,11 +331,11 @@ static void publish_message(uint32_t address, classic_wait *call)
 {
 	if (call->message[0] == MN_SELECTED) {
 		uint32_t native = ((uint32_t)(uint16_t)call->message[5] << 16) | (uint16_t)call->message[6];
-		uint32_t tree = mt_tree_address_68k(MENU_BAR, (const OBJECT *)(uintptr_t)native, call->global);
+		uint32_t tree = AES(mt_tree_address_68k)(MENU_BAR, (const OBJECT *)(uintptr_t)native, call->global);
 		call->message[5] = tree >> 16;
 		call->message[6] = tree;
 		const int16_t title = call->message[3];
-		if (tree && title > 0 && word_span(tree, ((uint32_t)title + 1) * 24)) {
+		if (tree && title > 0 && writable(tree, ((uint32_t)title + 1) * 24)) {
 			/* The native menu has selected this title in its retained tree. */
 			const uint32_t state = tree + (uint32_t)title * 24 + 10;
 			m68k_write_memory_16(state, m68k_read_memory_16(state) | SELECTED);
@@ -295,19 +350,19 @@ static void wait_timer(void *argument)
 	classic_wait *call = argument;
 	const uint32_t interval = (uint16_t)call->input[0] |
 	                         ((uint32_t)(uint16_t)call->input[1] << 16);
-	call->output[0] = mt_evnt_timer(interval, call->global);
+	call->output[0] = AES(mt_evnt_timer)(interval, call->global);
 }
 
 static void wait_alert(void *argument)
 {
 	classic_wait *call = argument;
-	call->output[0] = mt_form_alert(call->input[0], call->alert, call->global);
+	call->output[0] = AES(mt_form_alert)(call->input[0], call->alert, call->global);
 }
 
 static void wait_form(void *argument)
 {
 	classic_wait *call = argument;
-	mt_objc_form_68k_direct(call->tree, call->opcode, call->input, call->output,
+	AES(mt_objc_form_68k_direct)(call->tree, call->opcode, call->input, call->output,
 	                 call->global, &call->memory);
 }
 
@@ -330,7 +385,14 @@ static int16_t run_userdef(void *context, uint32_t code, const void *parmblock,
                           int16_t state, int16_t *interrupted)
 {
 	classic_client *client = context;
+	#ifdef PARATOS_ORTHOTOS
+	(void)client;
+	(void)state;
+	*interrupted = 0;
+	return ((int16_t (__CDECL *)(const void *))(uintptr_t)code)(parmblock);
+#else
 	return ptos_task_aes_userdef(client->owner, client->image, code, parmblock, state, interrupted);
+#endif
 }
 
 typedef struct {
@@ -344,21 +406,36 @@ typedef struct {
 static int16_t run_filter(void *context, uint32_t code, uint32_t path,
                           uint32_t name, uint32_t attr, int16_t *interrupted)
 {
+#ifdef PARATOS_ORTHOTOS
+	(void)context;
+	*interrupted = 0;
+	return ((int16_t (__CDECL *)(uint32_t, uint32_t, uint32_t))(uintptr_t)code)(path, name, attr);
+#else
 	selector_wait *call = context;
 	const uint32_t args[] = {paratos_htobe32(path), paratos_htobe32(name), paratos_htobe32(attr)};
 	return ptos_task_aes_call(call->client->owner, call->client->image, code,
 	                         args, sizeof(args), call->scratch.start, interrupted);
+#endif
 }
 
 #ifdef LIBAES_FNTS_ARGS
 static int16_t run_font_display(void *context, uint32_t code, uint32_t args)
 {
+#ifdef PARATOS_ORTHOTOS
+	(void)context;
+	struct font_arguments { uint8_t bytes[LIBAES_FNTS_ARGS]; };
+	struct font_arguments frame;
+	memcpy(&frame, (const void *)(uintptr_t)args, sizeof(frame));
+	((void (__CDECL *)(struct font_arguments))(uintptr_t)code)(frame);
+	return 1;
+#else
 	selector_wait *call = context;
 	int16_t interrupted = 0;
 	ptos_task_aes_call(call->client->owner, call->client->image, code,
 	                  (const void *)(uintptr_t)args, LIBAES_FNTS_ARGS,
 	                  call->scratch.start, &interrupted);
 	return !interrupted;
+#endif
 }
 
 #endif
@@ -369,18 +446,19 @@ static void wait_selector(void *argument)
 	classic_wait *wait = &call->wait;
 #ifdef LIBAES_FNTS_ARGS
 	if (wait->opcode >= FNTS_CREATE && wait->opcode <= FNTS_DO) {
-		call->dispatched = mt_fnts_68k_direct(wait->opcode, wait->input, wait->output,
+		call->dispatched = AES(mt_fnts_68k_direct)(wait->opcode, wait->input, wait->output,
 		                                      call->addresses, call->results, wait->global,
 		                                      &wait->memory, call->scratch, run_font_display, call);
 		return;
 	}
 #endif
-	call->dispatched = mt_fslx_68k_direct(wait->opcode, wait->input, wait->output,
+	call->dispatched = AES(mt_fslx_68k_direct)(wait->opcode, wait->input, wait->output,
 	                                      call->addresses, call->results, wait->global,
 	                                      &wait->memory, call->scratch, run_filter, call);
 }
 
-static int16_t init_client(uint32_t global, classic_client *client)
+static int16_t init_client(uint32_t global, classic_client *client, classic_client **head,
+                           uint32_t image, const AES_PRG_LAUNCH *native_launch)
 {
 	if (client) {
 		if (client->guest_global != global || client->waiting)
@@ -388,46 +466,52 @@ static int16_t init_client(uint32_t global, classic_client *client)
 		publish_global(client, global);
 		return client->global.ap_id;
 	}
+	const AES_PRG_LAUNCH *launch = native_launch;
+#ifndef PARATOS_ORTHOTOS
 	ptos_aes_classic_drop(0);
-	if (!ptos_guest_range(ptos_process, BP_TAIL + 128))
+	if (!ptos_guest_range(image, BP_TAIL + 128))
 		return -1;
 	uint32_t length, accessory;
-	const char *command = ptos_aes_launch_command(ptos_process, &length, &accessory);
-	uint32_t env = m68k_read_memory_32(ptos_process + BP_ENV);
+	const char *command = ptos_aes_launch_command(image, &length, &accessory);
+	uint32_t env = m68k_read_memory_32(image + BP_ENV);
 	if (!command || !ptos_guest_range(env, length))
 		return -1;
 
-	client = calloc(1, sizeof(*client));
-	if (!client)
-		return -1;
-	const AES_PRG_LAUNCH launch = {
-		command, (const char *)(uintptr_t)(ptos_process + BP_TAIL),
+	const AES_PRG_LAUNCH emulated_launch = {
+		command, (const char *)(uintptr_t)(image + BP_TAIL),
 		(const char *)(uintptr_t)env, length, accessory,
 	};
-	const int16_t id = mt_appl_init_68k(&client->global, &launch);
+	launch = &emulated_launch;
+#endif
+	client = classic_new(sizeof(*client));
+	if (!client)
+		return -1;
+	const int16_t id = AES(mt_appl_init_68k)(&client->global, launch);
 	if (id <= 0) {
-		free(client);
+		classic_delete(client);
 		return id;
 	}
-	client->image = ptos_process;
+	client->image = image;
 	client->guest_global = global;
+#ifndef PARATOS_ORTHOTOS
 	client->owner = ptos_task_aes_owner();
-	mt_userdef_68k(run_userdef, client, &client->global);
-	mt_fslx_enable_68k(&client->global);
-#ifdef LIBAES_FNTS_ARGS
-	mt_fnts_enable_68k(&client->global);
 #endif
-	client->next = clients;
-	clients = client;
+	AES(mt_userdef_68k)(run_userdef, client, &client->global);
+	AES(mt_fslx_enable_68k)(&client->global);
+#ifdef LIBAES_FNTS_ARGS
+	AES(mt_fnts_enable_68k)(&client->global);
+#endif
+	client->next = *head;
+	*head = client;
 	publish_global(client, global);
 	return id;
 }
 
-static int16_t exit_client(classic_client *client)
+static int16_t exit_client(classic_client *client, classic_client **head)
 {
-	if (!mt_appl_exit(&client->global))
+	if (!AES(mt_appl_exit)(&client->global))
 		return 0;
-	classic_client **link = &clients;
+	classic_client **link = head;
 	while (*link != client)
 		link = &(*link)->next;
 	*link = client->next;
@@ -438,7 +522,7 @@ static int16_t exit_client(classic_client *client)
 	if (client->empty_label && ptos_allocation_id(client->empty_label, 1) == client->empty_label_allocation)
 		ptos_free(client->empty_label);
 	publish_global(NULL, client->guest_global);
-	free(client);
+	classic_delete(client);
 	return 1;
 }
 static uint32_t guest_screen_buffer(classic_client *client, uint32_t bytes)
@@ -500,7 +584,7 @@ static int fix_resource(classic_client *client, uint32_t image, uint32_t file_by
 	if (file_bytes && length != file_bytes)
 		return 0;
 	const uint64_t allocation = ptos_allocation_id(image, length);
-	if (!allocation)
+	if (!allocation || length > INT32_MAX / 2)
 		return 0;
 
 	for (const classic_resource *r = client->resources; r; r = r->next)
@@ -508,16 +592,16 @@ static int fix_resource(classic_client *client, uint32_t image, uint32_t file_by
 			return 0;
 
 	VDI_DISPLAY_METRICS display;
-	if (vdi_display_metrics(&display))
+	if (AES(vdi_display_metrics)(&display))
 		return 0;
 	const libaes_classic_metrics metrics = {
 		display.width, display.height, display.cell_width, display.cell_height,
 	};
 	const void *original = (const void *)(uintptr_t)image;
-	uint8_t *scratch = malloc((size_t)length * 2);
-	classic_resource *resource = calloc(1, sizeof(*resource));
+	uint8_t *scratch = classic_new((size_t)length * 2);
+	classic_resource *resource = classic_new(sizeof(*resource));
 	int ok = scratch && resource &&
-	         mt_rsrc_fix_68k(original, scratch, scratch + length, length, image, &metrics);
+	         AES(mt_rsrc_fix_68k)(original, scratch, scratch + length, length, image, &metrics);
 	if (ok) {
 		resource->allocation_id = allocation;
 		resource->image = image;
@@ -531,9 +615,9 @@ static int fix_resource(classic_client *client, uint32_t image, uint32_t file_by
 		client->resources = resource;
 		publish_resource(client, resource);
 	} else {
-		free(resource);
+		classic_delete(resource);
 	}
-	free(scratch);
+	classic_delete(scratch);
 	return ok;
 }
 
@@ -557,28 +641,28 @@ static int load_resource(classic_client *client, uint32_t address)
 	if (!name || !*name)
 		return 0;
 	strcpy(path, name);
-	if (!mt_shel_find(path, &client->global))
+	if (!AES(mt_shel_find)(path, &client->global))
 		return 0;
-	int32_t fd = ptos_call(GEMDOS_OP_FOPEN, (intptr_t)path, 0, 0, 0);
+	int32_t fd = classic_open(path);
 	if (fd < 0)
 		return 0;
-	int32_t length = ptos_call(GEMDOS_OP_FSEEK, 0, fd, 2, 0);
+	int32_t length = classic_seek(fd, 0, 2);
 	int32_t image = 0;
 	uint32_t used = 0;
-	if (length >= RSC_HEADER_BYTES && (uint32_t)length < PTOS_RAM_END - PTOS_ALLOC_START &&
-	    ptos_call(GEMDOS_OP_FSEEK, 0, fd, 0, 0) == 0) {
+	if (length >= RSC_HEADER_BYTES && (uint32_t)length < CLASSIC_RESOURCE_LIMIT &&
+	    classic_seek(fd, 0, 0) == 0) {
 		image = ptos_alloc(length);
 		if (image > 0) {
 			while (used < (uint32_t)length) {
 				const uint32_t left = (uint32_t)length - used;
-				int32_t n = ptos_call(GEMDOS_OP_FREAD, fd, left, (uint32_t)image + used, 0);
+				int32_t n = classic_read(fd, (uint32_t)image + used, left);
 				if (n <= 0 || (uint32_t)n > left)
 					break;
 				used += n;
 			}
 		}
 	}
-	const int32_t closed = ptos_call(GEMDOS_OP_FCLOSE, fd, 0, 0, 0);
+	const int32_t closed = classic_close(fd);
 	if (image <= 0)
 		return 0;
 	if (closed >= 0 && used == (uint32_t)length &&
@@ -596,7 +680,7 @@ static classic_resource **selected_resource(classic_client *client, int tree)
 		classic_resource *r = *link;
 		if (ptos_allocation_id(r->image, r->length) != r->allocation_id) {
 			*link = r->next;
-			free(r);
+			classic_delete(r);
 		} else if (selected == (tree ? r->trees : r->image)) {
 			break;
 		} else {
@@ -615,7 +699,7 @@ static int release_resource(classic_client *client)
 	if (r->owned && ptos_free(r->image) < 0)
 		return 0;
 	*link = r->next;
-	free(r);
+	classic_delete(r);
 	publish_resource(client, NULL);
 	return 1;
 }
@@ -629,17 +713,25 @@ static int resource_address(classic_client *client, int16_t type, int16_t index,
 	const void *image = (const void *)(uintptr_t)r->image;
 	if (memcmp(image, r->header, sizeof(r->header)))
 		return 0;
-	return mt_rsrc_addr_68k(image, r->length, r->image, type, index, value, slot_only);
+	return AES(mt_rsrc_addr_68k)(image, r->length, r->image, type, index, value, slot_only);
 }
 
 static const char *guest_environment(uint32_t address)
 {
+#ifdef PARATOS_ORTHOTOS
+	const uint32_t limit = 32768;
+#else
 	const uint32_t available = ptos_guest_bytes(address);
 	const uint32_t limit = available > 32768 ? 32768 : available;
+#endif
 	const char *environment = (const char *)(uintptr_t)address;
-	for (uint32_t i = 1; i < limit; ++i)
+	for (uint32_t i = 1; i < limit; ++i) {
+#ifdef PARATOS_ORTHOTOS
+		if (!ptos_guest_range(address, i + 1)) return NULL;
+#endif
 		if (!environment[i - 1] && !environment[i])
 			return environment;
+	}
 	return NULL;
 }
 
@@ -650,7 +742,7 @@ static int shell_command(const int16_t *input, uint32_t command, uint32_t tail,
 	const uint16_t flags = (uint16_t)input[0] & 0xff00;
 	if (flags & ~(SW_DEFDIR | SW_ENVIRON))
 		return 0;
-	if (mode == SWM_AESMSG) {
+	if (mode == SWM_AESMSG || mode == SWM_BROADCAST) {
 		if (flags || !word_span(command, 16))
 			return 0;
 		for (unsigned i = 0; i < 8; ++i)
@@ -689,13 +781,15 @@ static int shell_command(const int16_t *input, uint32_t command, uint32_t tail,
 	return 1;
 }
 
-int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
+static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
+                    classic_client **head, uint32_t image, const AES_PRG_LAUNCH *launch)
 {
+	*status = PTOS_EIMBA;
 	if (!word_span(pb, AESPB_BYTES))
-		return 0;
+		return 1;
 	uint32_t control = m68k_read_memory_32(pb + AESPB_CONTROL);
 	if (!word_span(control, 10))
-		return 0;
+		return 1;
 	uint16_t opcode = m68k_read_memory_16(control);
 	unsigned input_count, output_count = 1, address_count = 1, address_outputs = 0;
 	int layout = 0;
@@ -712,6 +806,8 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	case FORM_CENTER: input_count = 0; output_count = 5; layout = 1; break;
 	case APPL_READ:
 	case APPL_WRITE:
+		input_count = 2; break;
+	case 129: /* appl_control */
 		input_count = 2; break;
 	case EVNT_DCLICK:
 		input_count = 2; address_count = 0; break;
@@ -873,10 +969,11 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		input_count = 1; output_count = 5; address_count = 0; break;
 	case GRAF_HANDLE:
 		input_count = 0; output_count = 5; address_count = 0; break;
-	default: return 0;
+	default:
+		*status = PTOS_ENOSYS;
+		return 0;
 	}
 
-	*status = PTOS_EIMBA;
 	uint32_t global = m68k_read_memory_32(pb + AESPB_GLOBAL);
 	uint32_t intin = m68k_read_memory_32(pb + AESPB_INTIN);
 	uint32_t intout = m68k_read_memory_32(pb + AESPB_INTOUT);
@@ -900,10 +997,11 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		*status = PTOS_ENOSYS;
 		return 1;
 	}
-	if (!word_span(global, AESGLOBAL_BYTES) || (inputs ? !word_span(intin, inputs * 2) : (intin & 1)) ||
-	    (outputs ? !word_span(intout, outputs * 2) : (intout & 1)) ||
+	if (!writable_words(global, AESGLOBAL_BYTES) ||
+	    (inputs ? !word_span(intin, inputs * 2) : (intin & 1)) ||
+	    (outputs ? !writable_words(intout, outputs * 2) : (intout & 1)) ||
 	    (addresses ? !word_span(addrin, addresses * 4) : (addrin & 1)) ||
-	    (address_outputs ? !word_span(addrout, address_outputs * 4) : (addrout & 1)))
+	    (address_outputs ? !writable_words(addrout, address_outputs * 4) : (addrout & 1)))
 		return 1;
 
 	uint32_t results[2] = {0};
@@ -911,14 +1009,13 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	int16_t output[9] = {0};
 	for (unsigned i = 0; i < input_count; ++i)
 		input[i] = (int16_t)m68k_read_memory_16(intin + i * 2);
-	classic_client *client = find_client();
 	if (opcode == APPL_INIT) {
-		output[0] = init_client(global, client);
+		if (!client)
+			publish_global(NULL, global);
+		output[0] = init_client(global, client, head, image, launch);
 		goto publish;
 	}
-	if (!client || client->guest_global != global ||
-	    (client->waiting && !ptos_task_aes_in_callback()) ||
-	    (opcode == APPL_EXIT && ptos_task_aes_in_callback())) {
+	if (!client || client->guest_global != global || client_busy(client, opcode)) {
 		*status = PTOS_ENOSYS;
 		return 1;
 	}
@@ -930,6 +1027,10 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		};
 		for (unsigned i = 0; i < address_count; ++i)
 			call.addresses[i] = m68k_read_memory_32(addrin + i * 4);
+#ifdef PARATOS_ORTHOTOS
+		_Alignas(2) uint8_t scratch[LIBAES_FSLX_SCRATCH];
+		call.scratch = (libaes_classic_span){(uintptr_t)scratch, (uintptr_t)scratch + sizeof(scratch)};
+#else
 		/* libaes owns the payload. Reserve the high end of the next
 		 * callback slot so nesting cannot overwrite live arguments. */
 		_Static_assert(LIBAES_FSLX_SCRATCH + 18 < PTOS_AES_CALLBACK_STACK_BYTES, "callback frame");
@@ -948,63 +1049,59 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 				break;
 			}
 		}
-		++client->waiting;
-		ptos_task_aes_wait(wait_selector, &call);
-		--client->waiting;
-		if (!client->image) {
-			ptos_aes_classic_drop(0);
+#endif
+		if (!call_classic(client, wait_selector, &call))
 			return 1;
-		}
 		if (!call.dispatched) return 1;
 		for (unsigned i = 0; i < address_outputs; ++i) results[i] = call.results[i];
 		goto publish;
 	}
 	if (opcode >= EVNT_KEYBD && opcode <= EVNT_MULTI &&
-	    !mt_evnt_prepare_68k(&client->global))
+	    !AES(mt_evnt_prepare_68k)(&client->global))
 		goto publish;
 	switch (opcode) {
 	case APPL_YIELD:
-		output[0] = mt_appl_yield(&client->global);
+		output[0] = AES(mt_appl_yield)(&client->global);
 		goto publish;
 	case EVNT_DCLICK:
-		output[0] = mt_evnt_dclick(input[0], input[1], &client->global);
+		output[0] = AES(mt_evnt_dclick)(input[0], input[1], &client->global);
 		goto publish;
 	case OBJC_SYSVAR:
-		output[0] = mt_objc_sysvar(input[0], input[1], input[2], input[3],
+		output[0] = AES(mt_objc_sysvar)(input[0], input[1], input[2], input[3],
 		                            output + 1, output + 2, &client->global);
 		goto publish;
 	case SCRP_READ: {
 		const uint32_t buffer = m68k_read_memory_32(addrin);
-		if (!ptos_guest_range(buffer, 128))
+		if (!writable(buffer, 128))
 			return 1;
-		output[0] = mt_scrp_read((char *)(uintptr_t)buffer, &client->global);
+		output[0] = AES(mt_scrp_read)((char *)(uintptr_t)buffer, &client->global);
 		goto publish;
 	}
 	case SCRP_WRITE: {
 		const char *path = guest_text(m68k_read_memory_32(addrin), 256);
 		if (!path)
 			return 1;
-		output[0] = mt_scrp_write(path, &client->global);
+		output[0] = AES(mt_scrp_write)(path, &client->global);
 		goto publish;
 	}
 	case SHEL_GET:
 	case SHEL_PUT: {
 		const uint32_t buffer = m68k_read_memory_32(addrin);
-		if (input[0] > 0 && !ptos_guest_range(buffer, input[0]))
+		if (input[0] > 0 && !(opcode == SHEL_GET ? writable(buffer, input[0]) : ptos_guest_range(buffer, input[0])))
 			return 1;
 		char *pointer = (char *)(uintptr_t)buffer;
-		output[0] = opcode == SHEL_GET ? mt_shel_get(pointer, input[0], &client->global) :
-		                               mt_shel_put(pointer, input[0], &client->global);
+		output[0] = opcode == SHEL_GET ? AES(mt_shel_get)(pointer, input[0], &client->global) :
+		                               AES(mt_shel_put)(pointer, input[0], &client->global);
 		goto publish;
 	}
 	case SHEL_FIND: {
 		char staged[260];
 		const uint32_t address = m68k_read_memory_32(addrin);
 		const char *path = guest_text(address, MAXPATHLEN);
-		if (!path || !ptos_guest_range(address, MAXPATHLEN))
+		if (!path || !writable(address, MAXPATHLEN))
 			return 1;
 		strcpy(staged, path);
-		if (mt_shel_find(staged, &client->global) && strlen(staged) < MAXPATHLEN) {
+		if (AES(mt_shel_find)(staged, &client->global) && strlen(staged) < MAXPATHLEN) {
 			strcpy((char *)(uintptr_t)address, staged);
 			output[0] = 1;
 		}
@@ -1014,9 +1111,9 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		char command[260], tail[128];
 		const uint32_t first = m68k_read_memory_32(addrin);
 		const uint32_t second = m68k_read_memory_32(addrin + 4);
-		if (!ptos_guest_range(first, MAXPATHLEN) || !ptos_guest_range(second, sizeof(tail)))
+		if (!writable(first, MAXPATHLEN) || !writable(second, sizeof(tail)))
 			return 1;
-		if (mt_shel_read(command, tail, &client->global) && strlen(command) < MAXPATHLEN) {
+		if (AES(mt_shel_read)(command, tail, &client->global) && strlen(command) < MAXPATHLEN) {
 			strcpy((char *)(uintptr_t)first, command);
 			memcpy((void *)(uintptr_t)second, tail, sizeof(tail));
 			output[0] = 1;
@@ -1028,15 +1125,15 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		const uint32_t first = m68k_read_memory_32(addrin);
 		const uint32_t second = m68k_read_memory_32(addrin + 4);
 		if (opcode == SHEL_RDEF) {
-			if (!ptos_guest_range(first, LEN_ZFNAME) || !ptos_guest_range(second, LEN_ZPATH))
+			if (!writable(first, LEN_ZFNAME) || !writable(second, LEN_ZPATH))
 				return 1;
-			mt_shel_rdef((char *)(uintptr_t)first, (char *)(uintptr_t)second, &client->global);
+			AES(mt_shel_rdef)((char *)(uintptr_t)first, (char *)(uintptr_t)second, &client->global);
 		} else {
 			const char *command = guest_text(first, LEN_ZFNAME);
 			const char *directory = guest_text(second, LEN_ZPATH);
 			if (!command || !directory)
 				return 1;
-			mt_shel_wdef(command, directory, &client->global);
+			AES(mt_shel_wdef)(command, directory, &client->global);
 		}
 		output[0] = 1;
 		goto publish;
@@ -1045,19 +1142,14 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		enum { MENU_BYTES = 12 };
 		const uint32_t menu = m68k_read_memory_32(addrin);
 		const uint32_t result = m68k_read_memory_32(addrin + 4);
-		if (!word_span(menu, MENU_BYTES) || !word_span(result, MENU_BYTES))
+		if (!word_span(menu, MENU_BYTES) || !writable_words(result, MENU_BYTES))
 			return 1;
 		classic_wait call = {.global = &client->global, .input = input, .output = output,
 		                     .opcode = opcode, .tree = m68k_read_memory_32(menu), .memory = classic_memory(client->owner)};
 		for (unsigned i = 0; i < 4; ++i)
 			call.menu[i] = m68k_read_memory_16(menu + 4 + 2 * i);
-		++client->waiting;
-		ptos_task_aes_wait(run_native_call, &call);
-		--client->waiting;
-		if (!client->image) {
-			ptos_aes_classic_drop(0);
+		if (!call_classic(client, run_native_call, &call))
 			return 1;
-		}
 		if (output[0]) {
 			m68k_write_memory_32(result, call.tree);
 			for (unsigned i = 0; i < 4; ++i)
@@ -1096,7 +1188,7 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	case GRAF_DRAGBOX:
 	case FORM_ERROR: {
 		const uint32_t message = opcode == EVNT_MESAG ? m68k_read_memory_32(addrin) : 0;
-		if (opcode == EVNT_MESAG && !word_span(message, 16))
+		if (opcode == EVNT_MESAG && !writable_words(message, 16))
 			return 1;
 		classic_wait call = {.global = &client->global, .input = input, .output = output,
 		                     .opcode = opcode, .memory = classic_memory(client->owner)};
@@ -1122,27 +1214,22 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 			output[1] = (int16_t)m68k_read_memory_16(intin + 4);
 		} else if (opcode == APPL_READ || opcode == APPL_WRITE) {
 			const uint32_t address = m68k_read_memory_32(addrin);
-			if (input[1] < 0 || (input[1] && !ptos_guest_range(address, input[1])))
+			if (input[1] < 0 || (input[1] && !(opcode == APPL_READ ? writable(address, input[1]) : ptos_guest_range(address, input[1]))))
 				return 1;
 			call.buffer = (char *)(uintptr_t)address;
 		} else if (opcode == FSEL_INPUT || opcode == FSEL_EXINPUT) {
 			const uint32_t path = m68k_read_memory_32(addrin);
 			const uint32_t selection = m68k_read_memory_32(addrin + 4);
 			const uint32_t title = opcode == FSEL_EXINPUT ? m68k_read_memory_32(addrin + 8) : 0;
-			if (!ptos_guest_range(path, MAXPATHLEN) || !ptos_guest_range(selection, LEN_ZFNAME) ||
+			if (!writable(path, MAXPATHLEN) || !writable(selection, LEN_ZFNAME) ||
 			    !guest_text(path, MAXPATHLEN) || !guest_text(selection, LEN_ZFNAME) ||
 			    (title && !(call.title = guest_text(title, 128))))
 				return 1;
 			call.buffer = (char *)(uintptr_t)path;
 			call.selection = (char *)(uintptr_t)selection;
 		}
-		++client->waiting;
-		ptos_task_aes_wait(run_native_call, &call);
-		--client->waiting;
-		if (!client->image) {
-			ptos_aes_classic_drop(0);
+		if (!call_classic(client, run_native_call, &call))
 			return 1;
-		}
 		if (opcode == EVNT_MESAG && output[0])
 			publish_message(message, &call);
 		if (opcode == WIND_GET && output[0]) {
@@ -1154,7 +1241,7 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 				output[2] = address;
 			} else if (input[1] == WF_NEWDESK) {
 				const uint32_t native = ((uint32_t)(uint16_t)output[1] << 16) | (uint16_t)output[2];
-				const uint32_t guest = mt_tree_address_68k(WIND_SET, (const OBJECT *)(uintptr_t)native,
+				const uint32_t guest = AES(mt_tree_address_68k)(WIND_SET, (const OBJECT *)(uintptr_t)native,
 				                                           &client->global);
 				output[1] = guest >> 16;
 				output[2] = guest;
@@ -1171,28 +1258,18 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	}
 	case EVNT_TIMER: {
 		classic_wait call = {.global = &client->global, .input = input, .output = output};
-		++client->waiting;
-		ptos_task_aes_wait(wait_timer, &call);
-		--client->waiting;
-		if (!client->image) {
-			ptos_aes_classic_drop(0);
+		if (!call_classic(client, wait_timer, &call))
 			return 1;
-		}
 		goto publish;
 	}
 	case EVNT_MULTI: {
 		const uint32_t message = m68k_read_memory_32(addrin);
-		if ((input[0] & MU_MESAG) && !word_span(message, 16))
+		if ((input[0] & MU_MESAG) && !writable_words(message, 16))
 			return 1;
 		classic_wait call = {.global = &client->global, .input = input, .output = output};
-		++client->waiting;
-		ptos_task_aes_wait(wait_multi, &call);
-		--client->waiting;
-		if (!client->image) {
-			ptos_aes_classic_drop(0);
+		if (!call_classic(client, wait_multi, &call))
 			return 1;
-		}
-		if ((output[0] & MU_MESAG) && word_span(message, 16))
+		if ((output[0] & MU_MESAG) && writable_words(message, 16))
 			publish_message(message, &call);
 		goto publish;
 	}
@@ -1208,13 +1285,8 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	case OBJC_EDIT: {
 		classic_wait call = {.global = &client->global, .input = input, .output = output,
 		                     .tree = m68k_read_memory_32(addrin), .opcode = opcode, .memory = classic_memory(client->owner)};
-		++client->waiting;
-		ptos_task_aes_wait(wait_form, &call);
-		--client->waiting;
-		if (!client->image) {
-			ptos_aes_classic_drop(0);
+		if (!call_classic(client, wait_form, &call))
 			return 1;
-		}
 		goto publish;
 	}
 	case FORM_ALERT: {
@@ -1223,27 +1295,32 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 			return 1;
 		classic_wait call = {.global = &client->global, .input = input, .output = output};
 		strcpy(call.alert, alert);
-		++client->waiting;
-		ptos_task_aes_wait(wait_alert, &call);
-		--client->waiting;
-		if (!client->image) {
-			ptos_aes_classic_drop(0);
+		if (!call_classic(client, wait_alert, &call))
 			return 1;
-		}
+		goto publish;
+	}
+	case 129: { /* appl_control */
+		const uint32_t destination = m68k_read_memory_32(addrin);
+		short info = 0;
+		if (destination && !writable_words(destination, 2))
+			return 1;
+		output[0] = AES(mt_appl_control)(input[0], input[1], destination ? &info : NULL, &client->global);
+		if (destination && input[1] == APC_INFO && output[0])
+			m68k_write_memory_16(destination, info);
 		goto publish;
 	}
 	case APPL_FIND: {
 		const uint32_t name = m68k_read_memory_32(addrin);
 		const char *value = !(name >> 16) || (name >> 16) >= 0xfffe
 		                   ? (const char *)(uintptr_t)name : guest_text(name, 256);
-		output[0] = !value && name ? -1 : mt_appl_find(value, &client->global);
+		output[0] = !value && name ? -1 : AES(mt_appl_find)(value, &client->global);
 		goto publish;
 	}
 	case 18: { /* appl_search */
 		const uint32_t name = m68k_read_memory_32(addrin);
-		if (!ptos_guest_range(name, 9))
+		if (!writable(name, 9))
 			return 1;
-		output[0] = mt_appl_search(input[0], (char *)(uintptr_t)name,
+		output[0] = AES(mt_appl_search)(input[0], (char *)(uintptr_t)name,
 		                           output + 1, output + 2, &client->global);
 		goto publish;
 	}
@@ -1260,33 +1337,33 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 			memcpy(&form, words, sizeof(form));
 			pointer = &form;
 		}
-		output[0] = mt_graf_mouse(input[0], pointer, &client->global);
+		output[0] = AES(mt_graf_mouse)(input[0], pointer, &client->global);
 		goto publish;
 	}
 	case MENU_REGISTER:
-		output[0] = mt_menu_register(input[0], guest_text(m68k_read_memory_32(addrin), 256),
+		output[0] = AES(mt_menu_register)(input[0], guest_text(m68k_read_memory_32(addrin), 256),
 		                             &client->global);
 		goto publish;
 	case SHEL_ENVRN: {
 		const uint32_t destination = m68k_read_memory_32(addrin);
 		const char *prefix = guest_text(m68k_read_memory_32(addrin + 4), 256);
-		if (!word_span(destination, 4) || !prefix)
+		if (!writable_words(destination, 4) || !prefix)
 			return 1;
 		char *value = NULL;
-		output[0] = mt_shel_envrn(&value, prefix, &client->global);
+		output[0] = AES(mt_shel_envrn)(&value, prefix, &client->global);
 		m68k_write_memory_32(destination, value && ptos_guest_range((uintptr_t)value, 1)
 		                                  ? (uintptr_t)value : 0);
 		goto publish;
 	}
 	case WIND_FIND:
-		output[0] = mt_wind_find(input[0], input[1], &client->global);
+		output[0] = AES(mt_wind_find)(input[0], input[1], &client->global);
 		goto publish;
 	case GRAF_MKSTATE:
-		output[0] = mt_graf_mkstate(output + 1, output + 2, output + 3, output + 4,
+		output[0] = AES(mt_graf_mkstate)(output + 1, output + 2, output + 3, output + 4,
 		                            &client->global);
 		goto publish;
 	case WIND_CALC:
-		output[0] = mt_wind_calc(input[0], input[1], input[2], input[3], input[4],
+		output[0] = AES(mt_wind_calc)(input[0], input[1], input[2], input[3], input[4],
 		                         input[5], output + 1, output + 2, output + 3, output + 4,
 		                         &client->global);
 		goto publish;
@@ -1309,7 +1386,7 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		uint32_t slot;
 		uint32_t value = m68k_read_memory_32(addrin);
 		output[0] = resource_address(client, input[0], input[1], &slot, 1) &&
-		            word_span(slot, 4) &&
+		            writable_words(slot, 4) &&
 		            (input[0] == R_OBSPEC || !value || value == UINT32_MAX ||
 		             ptos_guest_range(value, 1));
 		if (output[0])
@@ -1317,14 +1394,14 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		goto publish;
 	}
 	case APPL_EXIT:
-		output[0] = exit_client(client);
+		output[0] = exit_client(client, head);
 		goto publish;
 	case APPL_GETINFO:
-		output[0] = mt_appl_getinfo(input[0], output + 1, output + 2,
+		output[0] = AES(mt_appl_getinfo)(input[0], output + 1, output + 2,
 		                           output + 3, output + 4, &client->global);
 		goto publish;
 	case GRAF_HANDLE:
-		output[0] = mt_graf_handle(output + 1, output + 2,
+		output[0] = AES(mt_graf_handle)(output + 1, output + 2,
 		                           output + 3, output + 4, &client->global);
 		goto publish;
 	}
@@ -1332,14 +1409,14 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	const libaes_classic_memory memory = classic_memory(client->owner);
 	if (layout) {
 		VDI_DISPLAY_METRICS display;
-		if (!vdi_display_metrics(&display)) {
+		if (!AES(vdi_display_metrics)(&display)) {
 			const libaes_classic_metrics metrics = {
 				display.width, display.height, display.cell_width, display.cell_height,
 			};
-			mt_objc_layout_68k_direct(tree, opcode, input[0], output, &metrics,
+			AES(mt_objc_layout_68k_direct)(tree, opcode, input[0], output, &metrics,
 			                   &memory);
 		}
-	} else if (!mt_objc_tree_68k_direct(tree, opcode, input, output, &memory)) {
+	} else if (!AES(mt_objc_tree_68k_direct)(tree, opcode, input, output, &memory)) {
 		return 1;
 	}
 publish:
@@ -1350,3 +1427,20 @@ publish:
 	*status = 0;
 	return 1;
 }
+
+#ifdef PARATOS_ORTHOTOS
+long ortho_aes_dispatch(void *pb, BASEPAGE *bp)
+{
+	if (!ortho_aes_available()) return -1;
+	struct ortho_stage *stage = ortho_stage(bp);
+	int32_t status = PTOS_ENOSYS;
+	dispatch((uintptr_t)pb, &status, stage->aes_client, &stage->aes_client,
+	         (uintptr_t)bp, &stage->aes);
+	return status;
+}
+#else
+int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
+{
+	return dispatch(pb, status, find_client(), &clients, ptos_process, NULL);
+}
+#endif
