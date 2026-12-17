@@ -129,6 +129,12 @@ libaes owns the selector and writes the filter arguments into the next
 callback stack slot. The emulator calls the routine with three addresses.
 The native m68k interpreter continues to use aes_prg directly.
 
+With FNTS support in the matching libaes headers and library, the adapter
+also exposes MagiC font selector calls 180 through 187 and enables query 7
+bit 2. libaes handles the classic font records, events and preview argument
+encoding. ParaTOS executes preview routines with the encoded 24-byte
+argument frame on the same callback stack mechanism as FSLX.
+
 Guest Mxalloc() accepts the MiNT global selector and ignores reserved bit
 3. The allocation belongs to the guest arena and is accessible to tasks
 sharing that arena. Preferred TT-RAM requests fall back to ordinary guest

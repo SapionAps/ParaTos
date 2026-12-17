@@ -5,6 +5,7 @@
 
 #include "aes_classic.h"
 #include "aesopcodes.h"
+#include "../../byteorder.h"
 #include "guest.h"
 #include "host.h"
 #include "libaes_classic.h"
@@ -344,15 +345,36 @@ static int16_t run_filter(void *context, uint32_t code, uint32_t path,
                           uint32_t name, uint32_t attr, int16_t *interrupted)
 {
 	selector_wait *call = context;
-	const uint32_t args[] = {path, name, attr};
-	return ptos_task_aes_call3(call->client->owner, call->client->image, code,
-	                           args, call->scratch.start, interrupted);
+	const uint32_t args[] = {paratos_htobe32(path), paratos_htobe32(name), paratos_htobe32(attr)};
+	return ptos_task_aes_call(call->client->owner, call->client->image, code,
+	                         args, sizeof(args), call->scratch.start, interrupted);
 }
+
+#ifdef LIBAES_FNTS_ARGS
+static int16_t run_font_display(void *context, uint32_t code, uint32_t args)
+{
+	selector_wait *call = context;
+	int16_t interrupted = 0;
+	ptos_task_aes_call(call->client->owner, call->client->image, code,
+	                  (const void *)(uintptr_t)args, LIBAES_FNTS_ARGS,
+	                  call->scratch.start, &interrupted);
+	return !interrupted;
+}
+
+#endif
 
 static void wait_selector(void *argument)
 {
 	selector_wait *call = argument;
 	classic_wait *wait = &call->wait;
+#ifdef LIBAES_FNTS_ARGS
+	if (wait->opcode >= FNTS_CREATE && wait->opcode <= FNTS_DO) {
+		call->dispatched = mt_fnts_68k_direct(wait->opcode, wait->input, wait->output,
+		                                      call->addresses, call->results, wait->global,
+		                                      &wait->memory, call->scratch, run_font_display, call);
+		return;
+	}
+#endif
 	call->dispatched = mt_fslx_68k_direct(wait->opcode, wait->input, wait->output,
 	                                      call->addresses, call->results, wait->global,
 	                                      &wait->memory, call->scratch, run_filter, call);
@@ -392,6 +414,9 @@ static int16_t init_client(uint32_t global, classic_client *client)
 	client->owner = ptos_task_aes_owner();
 	mt_userdef_68k(run_userdef, client, &client->global);
 	mt_fslx_enable_68k(&client->global);
+#ifdef LIBAES_FNTS_ARGS
+	mt_fnts_enable_68k(&client->global);
+#endif
 	client->next = clients;
 	clients = client;
 	publish_global(client, global);
@@ -705,6 +730,42 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	case SHEL_GET:
 	case SHEL_PUT:
 		input_count = 1; break;
+#ifdef LIBAES_FNTS_ARGS
+	case FNTS_CREATE:
+		input_count = 4; output_count = 0; address_count = 2; address_outputs = 1; break;
+	case FNTS_DELETE:
+		input_count = 1; break;
+	case FNTS_OPEN:
+		input_count = 9; break;
+	case FNTS_CLOSE:
+		input_count = 0; output_count = 3; break;
+	case FNTS_GET:
+	case FNTS_SET_OP: {
+		const uint32_t sub_in = m68k_read_memory_32(pb + AESPB_INTIN);
+		if (!m68k_read_memory_16(control + 2) || !word_span(sub_in, 2)) {
+			*status = PTOS_EIMBA;
+			return 1;
+		}
+		const uint16_t sub = m68k_read_memory_16(sub_in);
+		if (opcode == FNTS_GET && sub <= 3) {
+			input_count = sub == 1 ? 4 : 3;
+			output_count = sub == 1 ? 2 : sub == 3 ? 3 : 1;
+			address_count = sub == 2 ? 4 : 1;
+		} else if (opcode == FNTS_SET_OP && sub <= 2) {
+			input_count = sub == 2 ? 8 : 1;
+			output_count = sub == 1 ? 0 : 1;
+			address_count = sub == 0 ? 2 : 1;
+		} else {
+			*status = PTOS_ENOSYS;
+			return 1;
+		}
+		break;
+	}
+	case FNTS_EVNT:
+		input_count = 0; output_count = 9; address_count = 2; break;
+	case FNTS_DO:
+		input_count = 7; output_count = 8; break;
+#endif
 	case FSLX_OPEN:
 		input_count = 6; address_count = 6; address_outputs = 1; break;
 	case FSLX_CLOSE:
@@ -825,10 +886,15 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 	unsigned outputs = m68k_read_memory_16(control + 4);
 	unsigned addresses = m68k_read_memory_16(control + 6);
 	unsigned declared_results = m68k_read_memory_16(control + 8);
-	const int selector = opcode >= FSLX_OPEN && opcode <= FSLX_SET_FLAGS;
+#ifdef LIBAES_FNTS_ARGS
+	const int font = opcode >= FNTS_CREATE && opcode <= FNTS_DO;
+#else
+	const int font = 0;
+#endif
+	const int selector = font || (opcode >= FSLX_OPEN && opcode <= FSLX_SET_FLAGS);
 	/* Traditional rsrc_gaddr bindings sometimes declare zero results. */
 	if (opcode == RSRC_GADDR && !declared_results) declared_results = 1;
-	if (inputs < input_count || inputs > 16 || outputs < output_count || outputs > 7 ||
+	if (inputs < input_count || inputs > 16 || outputs < output_count || outputs > (font ? output_count : 7) ||
 	    addresses < address_count || addresses > (selector ? address_count : 3) ||
 	    declared_results != address_outputs) {
 		*status = PTOS_ENOSYS;
@@ -842,7 +908,7 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 
 	uint32_t results[2] = {0};
 	int16_t input[16] = {0};
-	int16_t output[7] = {0};
+	int16_t output[9] = {0};
 	for (unsigned i = 0; i < input_count; ++i)
 		input[i] = (int16_t)m68k_read_memory_16(intin + i * 2);
 	classic_client *client = find_client();
@@ -867,9 +933,15 @@ int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 		/* libaes owns the payload. Reserve the high end of the next
 		 * callback slot so nesting cannot overwrite live arguments. */
 		_Static_assert(LIBAES_FSLX_SCRATCH + 18 < PTOS_AES_CALLBACK_STACK_BYTES, "callback frame");
+		uint32_t scratch_bytes = LIBAES_FSLX_SCRATCH;
+#ifdef LIBAES_FNTS_ARGS
+		_Static_assert(LIBAES_FNTS_SCRATCH + LIBAES_FNTS_ARGS + 6 < PTOS_AES_CALLBACK_STACK_BYTES,
+		               "font callback frame");
+		if (font) scratch_bytes = LIBAES_FNTS_SCRATCH;
+#endif
 		uint32_t top = ptos_task_aes_next_stack_top(client->owner);
 		if (top) {
-			call.scratch = (libaes_classic_span){top - LIBAES_FSLX_SCRATCH, top};
+			call.scratch = (libaes_classic_span){top - scratch_bytes, top};
 			for (unsigned i = 0; i < PTOS_AES_CALLBACK_NESTING; ++i) {
 				if (call.wait.memory.transient[i].end) continue;
 				call.wait.memory.transient[i] = call.scratch;
