@@ -406,7 +406,7 @@ static volatile unsigned font_previews;
 
 static void __CDECL font_preview(struct font_frame frame)
 {
-	short control[5] = {77,0,5,0,0}, out[5];
+	static short control[5] = {77,0,5,0,0}, out[5];
 	AESPB pb = {control, font_global, NULL, out, NULL, NULL};
 	if (frame.clip && frame.x >= frame.clip[0] && frame.x <= frame.clip[2] &&
 	    frame.y >= frame.clip[1] && frame.y <= frame.clip[3] &&
@@ -417,12 +417,12 @@ static void __CDECL font_preview(struct font_frame frame)
 
 static int native_font_selector(short *global)
 {
-	short control[5] = {77,0,5,0,0}, in[9] = {0}, out[9];
+	static short control[5] = {77,0,5,0,0}, in[9], out[9];
 	static const struct font_item font = {
 		.display = font_preview, .id = 0x12345678L, .outline = 1,
 		.full = "Custom Regular", .family = "Custom", .style = "Regular"
 	};
-	intptr_t args[2] = {(intptr_t)"Preview", 0}, dialog = 0;
+	static intptr_t args[2] = {(intptr_t)"Preview", 0}, dialog;
 	AESPB pb = {control, global, in, out, args, &dialog};
 
 	if (gem(200, &pb) || out[0] <= 0) return 0;
