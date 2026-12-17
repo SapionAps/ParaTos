@@ -108,6 +108,13 @@ def check_drag_and_slide(qmp_path, screenshot, log, deadline):
 
         receive(deadline)  # QMP greeting.
         command("qmp_capabilities")
+        # READY is printed before FSLX_DO takes focus. Retry until the
+        # guest confirms selection, within the existing monitor deadline.
+        while "68k AES selector: PASS" not in log.read_text(errors="replace"):
+            command("send-key", keys=[{"type": "qcode", "data": "ret"}])
+            pause(0.5)
+        while "68k AES drag: BACKDROP" not in log.read_text(errors="replace"):
+            pause(0.05)
         while True:
             original_backdrop, left_backdrop, *destination_backdrops, marker = sample()
             if marker == b"\x00\xff\x00":
@@ -249,6 +256,10 @@ def run(args):
             guest = stage / "GUEST"
             guest.mkdir()
             shutil.copyfile(args.fixtures / "aes_classic.tos", guest / "AES.TOS")
+            folder = guest / "Long directory name"
+            folder.mkdir()
+            (folder / ("A" + "x"*250 + ".txt")).write_bytes(b"abc")
+            (folder / "Second file.txt").write_bytes(b"def")
             (guest / "AES.FND").write_bytes(b"resource directory marker")
         elif args.pclone:
             prg = args.fixtures / "pclone_guest.tos"
@@ -334,7 +345,7 @@ def run(args):
                         body = text.split(begin, 1)[1]
                         if failed in body or "process fault:" in body:
                             raise RuntimeError("native launch, guest semantics or containment failed")
-                        if preview and not checked_pointer and "68k AES drag: BACKDROP" in body:
+                        if preview and not checked_pointer and "68k AES selector: READY" in body:
                             check_drag_and_slide(qmp_path, output / "drag.ppm", log,
                                                  min(deadline, time.monotonic() + 10))
                             checked_pointer = True

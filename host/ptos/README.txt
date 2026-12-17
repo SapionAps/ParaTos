@@ -122,18 +122,29 @@ Callback stacks protect the application's A7
 and its temporary data. The emulator saves and restores the guest register
 state across the callback.
 
+FSLX opcodes 190 through 195 require libaes with mt_fslx_68k_direct and
+mt_fslx_enable_68k. The adapter enables query 7 bit 3 through libaes once
+per client. It validates the AES arrays and runs the call as a classic wait.
+libaes owns the selector and writes the filter arguments into the next
+callback stack slot. The emulator calls the routine with three addresses.
+The native m68k interpreter continues to use aes_prg directly.
+
 Guest Mxalloc() accepts the MiNT global selector and ignores reserved bit
 3. The allocation belongs to the guest arena and is accessible to tasks
 sharing that arena. Preferred TT-RAM requests fall back to ordinary guest
 RAM.
 
-Run the classic AES boot test against a configured build with:
+Run the configured suite or just the classic AES boot test with
+
+  ctest --test-dir build/ptos/native --output-on-failure
 
   ctest --test-dir build/ptos/native -R '^ptos_kernel_aes_classic$' --output-on-failure
 
 The fixture exercises classic lifecycle and event waits, resources, object
 operations, editable text, USERDEF with nested AES and VDI, menu setup and
-window-zero desktop references.
+window-zero desktop references. It also checks selector filter re-entry,
+a 255-byte filename, multi-selection and repeated open and close. When the
+pointer fixture is enabled, QEMU also confirms a modal selection.
 
 Guest memory and privileges
 ---------------------------
@@ -373,8 +384,10 @@ sequentially and finish testing one before selecting the next kernel.
 OVMF_DIR and QEMU_DATA_DIR override firmware locations when needed.
 
 They also build pTOS's actual m68k test-hd.img with a CLI selection of its
-unmodified regression sources: cookie_values, fseek_rewind,
-open_unlink, process_calls and sysconf. Full crt0.o produces a TOS PRG instead of a native m68k ELF. The
+cookie_values, fseek_rewind, open_unlink, process_calls and sysconf.
+While compiling the disk, classic-kernel.patch temporarily applies the
+current kernel's Pumask and Sysconf group limit assertions to the older
+PRG sources. The build restores both files on exit. Full crt0.o produces a TOS PRG instead of a native m68k ELF. The
 additional ptos_m68k_disk test boots a copy of that image: RUNTESTS.TOS stays
 in place, preserved byte for byte, and a native wrapper replaces EMUCON.TOS.
 It launches RUNTESTS.TOS directly through native Pexecve and the boot-configured

@@ -65,6 +65,7 @@ src=$(dirname "$0")
 set --
 if [ -n "$aes" ]; then
 	mkdir -p "$work/APPS"
+	touch "$work/APPS/First long name.txt" "$work/APPS/Second long name.txt"
 	cp "$work/STAGED.PRG" "$work/APPS/AESCHILD.PRG"
 	cp "$work/STAGED.PRG" "$work/APPS/AESACC01.ACC"
 	set -- "$work/APPS"
@@ -79,16 +80,31 @@ INI
 sh "$kernel/tools/mkhdisk.sh" "$work/disk.img" 33554432 "$work/BIN" "$work/GEMSYS" "$work/EMUCON.TOS" "$work/STAGED.PRG" "$work/RETURN.PRG" "$work/PTOS.INI" "$@" >/dev/null
 set --
 if [ -n "$vdi" ]; then set -- -device virtio-gpu-device; fi
-qemu-system-m68k "$@" -M virt -cpu m68040 -m 128 -nic none -display none -monitor none \
+if [ -n "$aes" ]; then
+	mkfifo "$work/keys"
+	exec 3<>"$work/keys"
+	set -- "$@" -device virtio-keyboard-device -monitor stdio
+else
+	exec 3</dev/null
+	set -- "$@" -monitor none
+fi
+qemu-system-m68k "$@" -M virt -cpu m68040 -m 128 -nic none -display none \
 	-kernel "$kernel/virt-m68k.elf" -global virtio-mmio.force-legacy=false \
 	-drive "if=none,id=disk,format=raw,file=$work/disk.img" -device virtio-blk-device,drive=disk \
-	-serial "file:$work/serial" &
+	-serial "file:$work/serial" <&3 >"$work/monitor" &
 pid=$!
 for i in $(seq 1 40); do
+	# READY precedes the blocking trap. A key sent before the dialog has
+	# focus may be lost, so retry on the next poll until the guest confirms.
+	if [ -n "$aes" ] && grep -Fq "OrthoTOS selector modal: READY" "$work/serial" 2>/dev/null &&
+	   ! grep -Fq "OrthoTOS native selector: PASS" "$work/serial"; then
+		echo "sendkey ret" >&3
+	fi
 	grep -Fq "FAIL" "$work/serial" 2>/dev/null && break
 	if grep -Fq 'OrthoTOS native PRG entry and relocation: PASS' "$work/serial" 2>/dev/null; then
 		if [ -n "$aes" ]; then
 			grep -Fq 'OrthoTOS legacy AES and VDI interleave: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+			grep -F 'OrthoTOS native selector: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 			echo 'OrthoTOS legacy AES and VDI interleave: PASS'
 			grep -F 'OrthoTOS staged AES launch metadata: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 			grep -F 'OrthoTOS redirected AES accessory startup: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }

@@ -58,6 +58,9 @@ void ptos_task_aes_wait(void (*operation)(void *), void *argument);
 void *ptos_task_aes_owner(void);
 int16_t ptos_task_aes_userdef(void *owner, uint32_t image, uint32_t code,
                              const void *parmblock, int16_t state, int16_t *interrupted);
+uint32_t ptos_task_aes_next_stack_top(const void *owner);
+int16_t ptos_task_aes_call3(void *owner, uint32_t image, uint32_t code,
+                            const uint32_t args[3], uint32_t stack_limit, int16_t *interrupted);
 int ptos_task_aes_callback_return(void);
 int ptos_task_aes_in_callback(void);
 void ptos_task_aes_check_span(uint32_t address, unsigned width);

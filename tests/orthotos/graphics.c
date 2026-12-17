@@ -327,6 +327,59 @@ static int accessory_aes_test(void)
 	return pid > 0 && status == 0;
 }
 
+static volatile int selector_seen;
+
+static short __CDECL selector_filter(char *path, char *name, void *attr)
+{
+	if (equal_text(path,"C:\\APPS\\") && equal_text(name,"First long name.txt") && attr)
+		selector_seen = 1;
+	return 1;
+}
+
+/* The native interpreter passes the original PRG parameter block to aes_prg. */
+static int native_selector(short *global)
+{
+	static char path[256] = "C:\\APPS\\", name[256], mask[] = "*.txt\0";
+	static short info[] = {130,1,5,0,0}, open[] = {190,6,1,6,1}, close[] = {191,0,1,1,0};
+	static short event[] = {193,0,4,4,1}, next[] = {192,0,1,2,0};
+	static short modal[] = {194,4,4,6,2}, flags[] = {195,2,2,0,0};
+	static short query = 7, in[] = {0,0,256,256,0,8}, out[5], ev[32];
+	static long start[] = {(long)"Open",(long)path,(long)name,(long)mask,(long)selector_filter,0};
+	static long args[] = {0,(long)ev,(long)path,(long)name}, result[2];
+	AESPB pb = {info,global,&query,out,start,result};
+	if (gem(200,&pb) || !out[0] || !(out[1] & 8)) return 0;
+	pb.control = flags;
+	pb.intin = in;
+	if (gem(200,&pb) || !out[0]) return 0;
+	pb.control = open;
+	if (gem(200,&pb) || !selector_seen || !result[0] || out[0] <= 0) return 0;
+	args[0] = result[0];
+	pb.addrin = args;
+	pb.control = event;
+	for (int i = 0; i < 3; ++i) {
+		ev[0] = MU_KEYBD;
+		ev[4] = i == 1;
+		ev[5] = i == 2 ? 13 : 0x5000;
+		if (gem(200,&pb) || ev[0] || out[0] != (i != 2)) return 0;
+	}
+	if (!out[1] || out[2] != 1 || result[0] != (long)mask ||
+	    !equal_text(name,"First long name.txt")) return 0;
+	pb.control = next;
+	args[1] = (long)name;
+	if (gem(200,&pb) || !out[0] || !equal_text(name,"Second long name.txt")) return 0;
+	pb.control = close;
+	if (gem(200,&pb) || !out[0]) return 0;
+	pb.control = modal;
+	pb.intin = in+2;
+	pb.addrin = start;
+	result[0] = result[1] = 0;
+	(void)Cconws("OrthoTOS selector modal: READY\r\n");
+	if (gem(200,&pb) || !out[1] || !result[0] || result[1] != (long)mask) return 0;
+	pb.control = close;
+	pb.addrin = result;
+	return !gem(200,&pb) && out[0];
+}
+
 static int legacy_aes_test(void)
 {
 	static short control[5], global[15], in[16], out[7];
@@ -350,6 +403,8 @@ static int legacy_aes_test(void)
 	if (!accessory_aes_test()) return 0;
 	(void)Cconws("OrthoTOS redirected AES accessory startup: PASS\r\n");
 	if (!legacy_shell_buffer(&pb, in, addresses)) return 0;
+	if (!native_selector(global)) return 0;
+	(void)Cconws("OrthoTOS native selector: PASS\r\n");
 	control[0] = 77; control[1] = control[3] = 0; control[2] = 5; /* graf_handle */
 	if (gem(200, &pb) || (workstation = out[0]) <= 0 || !out[1] || !out[2]) return 0;
 	vcontrol[0] = 100; vcontrol[3] = 11; vcontrol[6] = workstation;
