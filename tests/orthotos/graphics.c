@@ -480,6 +480,23 @@ static int bound_identity_test(void)
 	return !Mfree(block) && !trap_1_wll(GEMDOS_MUNMAP, tail, AES_TEST_PAGE) && ok;
 }
 
+static int split_identity_test(void)
+{
+	volatile unsigned char *block = aes_test_mapping_size(0, 2 * AES_TEST_PAGE);
+	if (!block) return 0;
+	block[0] = 1;
+	block[AES_TEST_PAGE] = 2;
+	uint32_t before[3] = {2, 0, 0}, after[3] = {2, 0, 0};
+	const volatile unsigned char *crossing = block + AES_TEST_PAGE - 1;
+	int ok = !trap_1_wlll(GEMDOS_MBINDALLOC, crossing, MBLOCK_IDENTITY, before) &&
+	         !trap_1_wlll(GEMDOS_MPROT, block, AES_TEST_PAGE, PROT_M68K_TEXTDATA) &&
+	         !trap_1_wlll(GEMDOS_MBINDALLOC, crossing, MBLOCK_IDENTITY, after) &&
+	         (before[1] || before[2]) && before[1] == after[1] && before[2] == after[2] &&
+	         !trap_1_wlll(GEMDOS_MPROT, block + AES_TEST_PAGE, AES_TEST_PAGE, PROT_READ) &&
+	         trap_1_wlll(GEMDOS_MBINDALLOC, crossing, MBLOCK_IDENTITY, after) < 0;
+	return !trap_1_wll(GEMDOS_MUNMAP, block, 2 * AES_TEST_PAGE) && ok;
+}
+
 static void __CDECL inherited_aes(void *argument)
 {
 	static short control[5] = {10,0,1,0,0}, global[15], out[1];
@@ -593,7 +610,8 @@ static int legacy_aes_test(void)
 	if (gem(200, &pb) || out[0] != app || !aes_child_status(inherited_aes, (void *)(uintptr_t)app, 0) ||
 	    gem(200, &pb) || out[0] != app) return 0;
 	(void)Cconws("OrthoTOS shared-VM AES client isolation: PASS\r\n");
-	if (!fixed_name_test(global, app) || !resource_allocation_test(global) || !bound_identity_test()) return 0;
+	if (!fixed_name_test(global, app) || !resource_allocation_test(global) ||
+	    !bound_identity_test() || !split_identity_test()) return 0;
 	(void)Cconws("OrthoTOS bounded AES names and allocation identity: PASS\r\n");
 	/* The classic word-array call must resolve the 16-bit event API. */
 	control[0] = 25; control[1] = 16; control[2] = 7; /* evnt_multi */
