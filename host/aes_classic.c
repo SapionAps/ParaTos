@@ -1308,9 +1308,21 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 	}
 	case APPL_FIND: {
 		const uint32_t name = m68k_read_memory_32(addrin);
-		const char *value = !(name >> 16) || (name >> 16) >= 0xfffe
-		                   ? (const char *)(uintptr_t)name : guest_text(name, 256);
-		output[0] = !value && name ? -1 : AES(mt_appl_find)(value, &client->global);
+		const char *value = (const char *)(uintptr_t)name;
+		char label[9] = {0};
+		if ((name >> 16) && (name >> 16) < 0xfffe) {
+			for (unsigned i = 0; i < sizeof(label) - 1; ++i) {
+				if (!ptos_guest_range(name + i, 1)) {
+					output[0] = -1;
+					goto publish;
+				}
+				const char c = m68k_read_memory_8(name + i);
+				if (!c || c == '.') break;
+				label[i] = c;
+			}
+			value = label;
+		}
+		output[0] = AES(mt_appl_find)(value, &client->global);
 		goto publish;
 	}
 	case 18: { /* appl_search */
@@ -1429,10 +1441,16 @@ publish:
 long ortho_aes_dispatch(void *pb, BASEPAGE *bp)
 {
 	if (!ortho_aes_available()) return -1;
-	struct ortho_stage *stage = ortho_stage(bp);
+	long context = Pinfo(PINFO_AES_CONTEXT_GET, 0, 0);
+	if (context < 0) return context;
+	classic_client *client = (classic_client *)(uintptr_t)context;
+	if (client && (!writable(context, sizeof(*client)) || client->image != (uintptr_t)bp))
+		return PTOS_ENOSYS;
+	classic_client *head = client;
 	int32_t status = PTOS_ENOSYS;
-	dispatch((uintptr_t)pb, &status, stage->aes_client, &stage->aes_client,
-	         (uintptr_t)bp, &stage->aes);
+	dispatch((uintptr_t)pb, &status, client, &head, (uintptr_t)bp, &ortho_stage(bp)->aes);
+	if ((uintptr_t)head != (uintptr_t)context)
+		Pinfo(PINFO_AES_CONTEXT_SET, head, 0);
 	return status;
 }
 #else

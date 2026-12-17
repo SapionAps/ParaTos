@@ -2,6 +2,8 @@
 
 #include <mint/mintbind.h>
 #include "aes_loader.h"
+#include "mman.h"
+#include "threadcalls.h"
 #include "aes_symbols.h"
 #include "../ptos/host.h"
 
@@ -39,7 +41,10 @@ static inline int writable(uint32_t address, uint32_t length)
 
 static inline uint64_t ptos_allocation_id(uint32_t address, uint32_t length)
 {
-	return writable(address, length);
+	uint32_t request[3] = {length, 0, 0};
+	if (trap_1_wlll(GEMDOS_MBINDALLOC, address, MBLOCK_IDENTITY, request) != 0)
+		return 0;
+	return (uint64_t)request[1] << 32 | request[2];
 }
 
 static inline int32_t ptos_alloc(uint32_t bytes)

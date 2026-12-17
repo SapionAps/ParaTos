@@ -105,6 +105,9 @@ for i in $(seq 1 40); do
 		if [ -n "$aes" ]; then
 			grep -Fq 'OrthoTOS legacy AES and VDI interleave: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 			grep -F 'OrthoTOS native font selector callback: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+			grep -F 'OrthoTOS shared-VM AES client isolation: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+			grep -F 'OrthoTOS bounded AES names and allocation identity: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+			grep -F 'OrthoTOS read-only classic object trees: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 			grep -F 'OrthoTOS native selector: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 			echo 'OrthoTOS legacy AES and VDI interleave: PASS'
 			grep -F 'OrthoTOS staged AES launch metadata: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }

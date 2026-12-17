@@ -25,8 +25,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          # Provides the classic libaes adapters on native m68k.
-          ref: 870063007e7b99fabe9f92683103b3b49c6c944f
+          # Provides the classic libaes adapters and native allocation identity query.
+          ref: f8686b241b474c64fedb9dbb7713890f017171c6
           submodules: recursive
       - uses: actions/checkout@v4
         with:

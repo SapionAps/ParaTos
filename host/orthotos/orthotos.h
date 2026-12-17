@@ -8,7 +8,6 @@
 
 enum { ORTHO_PAGE = 4096, ORTHO_TEXT = 0x7000, ORTHO_ENV_MAX = 32766 };
 /* Private padding between the per-image trap entry and the clone stack. */
-struct classic_client;
 struct ortho_stage {
 	volatile unsigned char launching;
 	unsigned char manual;
@@ -18,7 +17,6 @@ struct ortho_stage {
 	void *linea;
 	int linea_fd;
 	AES_PRG_LAUNCH aes;
-	struct classic_client *aes_client;
 	char command[PEXECVE_PATH_MAX];
 	char tail[128];
 	uint32_t virtual_vbr;
