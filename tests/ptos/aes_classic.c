@@ -101,7 +101,8 @@ static int check_font_selector(void)
 	in[3] = 0x1234; in[4] = 0x5678; in[5] = 12; in[6] = (int16_t)0x8000;
 	in[7] = 1; in[8] = (int16_t)0x8000;
 	if (gem(200,block) < 0 || out[0] <= 0 || previews != 1) return 223;
-	ev.mwhich = MU_MESAG|MU_TIMER; ev.msg[0] = WM_REDRAW; ev.msg[3] = out[0];
+	int16_t window = out[0];
+	ev.mwhich = MU_MESAG|MU_TIMER; ev.msg[0] = WM_REDRAW; ev.msg[3] = window;
 	args[1] = &ev;
 	control[0] = FNTS_EVNT; control[1] = 0; control[2] = 8; control[3] = 2;
 	current_font_event = &ev;
@@ -113,6 +114,8 @@ static int check_font_selector(void)
 	    out[7] != 1 || (uint16_t)out[8] != 0x8000 || out[9] != 12345) return 225;
 	current_font_event = NULL;
 
+	input[0] = window;
+	if (aes_call(WIND_CLOSE,1,1,0) != 1) return 226;
 	control[0] = FNTS_CLOSE; control[2] = 3; control[3] = 1;
 	if (gem(200,block) < 0 || !out[0]) return 226;
 	control[0] = FNTS_SET_OP; control[1] = 1; control[2] = 0;
@@ -970,6 +973,8 @@ static int exit_from_callback(int desktop)
 }
 
 static volatile int waiting_client;
+static volatile int expect_broadcast;
+static int16_t broadcast_words[8] = {0x1234,0x2345,0,0x3456,0x4567,0x5678,0x6789,0x789a};
 
 static void wait_for_message(void)
 {
@@ -981,14 +986,19 @@ static void wait_for_message(void)
 	control[0] = EVNT_MESAG;
 	control[3] = 1;
 	waiting_client = 1;
-	gem(200, pb);
+	if (!gem(200, pb) && out[0] == 1 && expect_broadcast &&
+	    !memcmp(message,broadcast_words,sizeof(message))) {
+		control[0] = APPL_EXIT; control[3] = 0;
+		Pterm(gem(200, pb) || out[0] != 1 ? 3 : 0);
+	}
 	Pterm(2);
 }
 
-static int check_cancelled_wait(int client)
+static int check_message_wait(int client, int broadcast)
 {
 	char tail[128] = {0};
 	waiting_client = 0;
+	expect_broadcast = broadcast;
 	long address = Pexec(5, 0L, tail, 0L);
 	if (address <= 0) return 190;
 	BASEPAGE *child = (BASEPAGE *)address;
@@ -1002,8 +1012,12 @@ static int check_cancelled_wait(int client)
 	}
 	for (unsigned int turn = 0; turn < 128 && !waiting_client; turn++) Syield();
 	Syield();
-	if (Pkill((short)pid, 9) || Pwaitpid((short)pid, 0, 0L) != ((pid << 16) | (9L << 8)) ||
-	    !waiting_client) return 192;
+	if (broadcast && waiting_client) {
+		input[0] = SWM_BROADCAST; input[1] = input[2] = 0;
+		addresses[0] = broadcast_words; addresses[1] = NULL;
+		if (aes_call(SHEL_WRITE,3,1,2) != 1 || Pwaitpid((short)pid,0,0L) != (pid << 16)) return 194;
+	} else if (Pkill((short)pid, 9) || Pwaitpid((short)pid, 0, 0L) != ((pid << 16) | (9L << 8)) ||
+	           !waiting_client) return 192;
 	addresses[0] = (void *)1;
 	return aes_call(APPL_FIND, 0, 1, 1) == client ? 0 : 193;
 }
@@ -1056,7 +1070,9 @@ int main(int argc, char **argv)
 	if (!status)
 		status = check_window_edit_and_reset();
 	if (!status)
-		status = check_cancelled_wait(client);
+		status = check_message_wait(client,0);
+	if (!status)
+		status = check_message_wait(client,1);
 	if (status) {
 		printf("68k image-free AES failed: %d\n", status);
 		return status;

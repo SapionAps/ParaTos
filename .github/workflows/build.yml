@@ -26,7 +26,7 @@ jobs:
         with:
           repository: kelihlodversson/pTOS
           # Provides the classic libaes adapters and native allocation identity query.
-          ref: 945b6c3f00afe449752b92c040bdb859704f4a32
+          ref: 2726a21b1886d0b3c08b88b9a005ec5628b80307
           submodules: recursive
       - uses: actions/checkout@v4
         with:
@@ -101,7 +101,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          ref: 870063007e7b99fabe9f92683103b3b49c6c944f
+          ref: 2726a21b1886d0b3c08b88b9a005ec5628b80307
           submodules: recursive
       - name: Check out the classic PRG regression disk sources (last-non-mmu)
         uses: actions/checkout@v4

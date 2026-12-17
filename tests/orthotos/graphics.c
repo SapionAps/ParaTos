@@ -449,11 +449,35 @@ static int native_font_selector(short *global)
 
 enum { AES_TEST_PAGE = 4096 };
 
-static void *aes_test_mapping(uintptr_t address)
+static void *aes_test_mapping_size(uintptr_t address, unsigned bytes)
 {
-	long result = trap_1_wllllll(GEMDOS_MMAP, address, AES_TEST_PAGE, PROT_READ | PROT_WRITE,
+	long result = trap_1_wllllll(GEMDOS_MMAP, address, bytes, PROT_READ | PROT_WRITE,
 		MAP_PRIVATE | MAP_ANONYMOUS | (address ? MAP_FIXED_NOREPLACE : 0), -1, 0);
 	return result > 0 ? (void *)result : NULL;
+}
+
+static void *aes_test_mapping(uintptr_t address)
+{
+	return aes_test_mapping_size(address, AES_TEST_PAGE);
+}
+
+static int bound_identity_test(void)
+{
+	unsigned char *block = aes_test_mapping_size(0, 3 * AES_TEST_PAGE);
+	if (!block || trap_1_wlll(GEMDOS_MBINDALLOC, block, 3 * AES_TEST_PAGE, 0)) return 0;
+	uint32_t original[3] = {1, 0, 0}, replacement[3] = {1, 0, 0};
+	if (trap_1_wlll(GEMDOS_MBINDALLOC, block, MBLOCK_IDENTITY, original) ||
+	    trap_1_wlll(GEMDOS_MPROT, block + AES_TEST_PAGE, AES_TEST_PAGE, PROT_READ) ||
+	    Mshrink(block, 2 * AES_TEST_PAGE)) return 0;
+	void *tail = aes_test_mapping((uintptr_t)(block + 2 * AES_TEST_PAGE));
+	if (!tail || trap_1_wlll(GEMDOS_MBINDALLOC, tail, MBLOCK_IDENTITY, replacement) ||
+	    (original[1] == replacement[1] && original[2] == replacement[2])) return 0;
+	if (Mshrink(block, 32)) return 0;
+	uint32_t within[3] = {32, 0, 0}, beyond[3] = {33, 0, 0};
+	int ok = trap_1_wlll(GEMDOS_MBINDALLOC, block, MBLOCK_IDENTITY, within) == 0 &&
+	         within[1] == original[1] && within[2] == original[2] &&
+	         trap_1_wlll(GEMDOS_MBINDALLOC, block, MBLOCK_IDENTITY, beyond) < 0;
+	return !Mfree(block) && !trap_1_wll(GEMDOS_MUNMAP, tail, AES_TEST_PAGE) && ok;
 }
 
 static void __CDECL inherited_aes(void *argument)
@@ -569,7 +593,7 @@ static int legacy_aes_test(void)
 	if (gem(200, &pb) || out[0] != app || !aes_child_status(inherited_aes, (void *)(uintptr_t)app, 0) ||
 	    gem(200, &pb) || out[0] != app) return 0;
 	(void)Cconws("OrthoTOS shared-VM AES client isolation: PASS\r\n");
-	if (!fixed_name_test(global, app) || !resource_allocation_test(global)) return 0;
+	if (!fixed_name_test(global, app) || !resource_allocation_test(global) || !bound_identity_test()) return 0;
 	(void)Cconws("OrthoTOS bounded AES names and allocation identity: PASS\r\n");
 	/* The classic word-array call must resolve the 16-bit event API. */
 	control[0] = 25; control[1] = 16; control[2] = 7; /* evnt_multi */

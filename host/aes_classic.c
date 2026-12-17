@@ -736,9 +736,13 @@ static int shell_command(const int16_t *input, uint32_t command, uint32_t tail,
 	if (mode == SWM_AESMSG || mode == SWM_BROADCAST) {
 		if (flags || !word_span(command, 16))
 			return 0;
-		for (unsigned i = 0; i < 8; ++i)
-			message[i] = m68k_read_memory_16(command + i * 2);
-		call->command = message;
+		if (mode == SWM_BROADCAST) {
+			call->command = (const void *)(uintptr_t)command;
+		} else {
+			for (unsigned i = 0; i < 8; ++i)
+				message[i] = m68k_read_memory_16(command + i * 2);
+			call->command = message;
+		}
 		return 1;
 	}
 	if (mode != SWM_LAUNCH && mode != SWM_LAUNCHNOW && mode != SWM_LAUNCHACC)
