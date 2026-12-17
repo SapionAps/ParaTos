@@ -28,6 +28,16 @@
 #define CLASSIC_RESOURCE_LIMIT (PTOS_RAM_END - PTOS_ALLOC_START)
 #endif
 
+/* Released SDKs before the native message ABI retain the classic signatures
+ * under their original symbols. With the new SDK, bind the guest ABI
+ * explicitly so a native signature change cannot affect trap #2. */
+#if !defined(PARATOS_ORTHOTOS) && !defined(PTOS_AES_NATIVE_MESSAGES)
+#define mt_appl_read_16 mt_appl_read
+#define mt_appl_write_16 mt_appl_write
+#define mt_evnt_mesag_16 mt_evnt_mesag
+#define mt_evnt_multi_16 mt_evnt_multi
+#endif
+
 enum {
 	AESPB_CONTROL = 0,
 	AESPB_GLOBAL = 4,
