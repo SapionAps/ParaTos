@@ -1444,8 +1444,6 @@ long ortho_aes_dispatch(void *pb, BASEPAGE *bp)
 	long context = Pinfo(PINFO_AES_CONTEXT_GET, 0, 0);
 	if (context < 0) return context;
 	classic_client *client = (classic_client *)(uintptr_t)context;
-	if (client && (!writable(context, sizeof(*client)) || client->image != (uintptr_t)bp))
-		return PTOS_ENOSYS;
 	classic_client *head = client;
 	int32_t status = PTOS_ENOSYS;
 	dispatch((uintptr_t)pb, &status, client, &head, (uintptr_t)bp, &ortho_stage(bp)->aes);
