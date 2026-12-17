@@ -46,6 +46,85 @@ static int aes_call(int16_t op, int16_t inputs, int16_t outputs, int16_t addr_in
 }
 
 
+#ifdef FNTS_CREATE
+#include "libaes_fnts.h"
+
+static volatile int previews;
+static EVNT *current_font_event;
+
+/* The fixture compiler pads 16-bit scalar arguments to 32-bit slots.
+ * A by-value record supplies the original 24-byte MagiC stack layout. */
+struct font_frame {
+	short x, y;
+	short *clip;
+	int32_t id, size, ratio;
+	char *sample;
+};
+_Static_assert(sizeof(struct font_frame) == 24, "MagiC font display frame");
+
+static void font_preview(struct font_frame frame)
+{
+	const short *clip = frame.clip;
+	if (clip && frame.x >= clip[0] && frame.x <= clip[2] &&
+	    frame.y >= clip[1] && frame.y <= clip[3] && frame.id == INT32_C(0x12345678) &&
+	    frame.size == INT32_C(0x000c8000) && frame.ratio == INT32_C(0x00018000) &&
+	    !strcmp(frame.sample,"Preview") && aes_call(GRAF_HANDLE,0,5,0) > 0) {
+		++previews;
+		if (current_font_event) current_font_event->mwhich ^= MU_TIMER|MU_M1;
+	}
+}
+
+static int check_font_selector(void)
+{
+	int16_t control[5] = {FNTS_CREATE,4,0,2,1};
+	int16_t in[9] = {0,1,FNTS_BTMP|FNTS_MONO|FNTS_OUTL|FNTS_PROP,0}, out[10] = {0};
+	void *args[4] = {"Preview", NULL}, *dialog = NULL;
+	void *block[6] = {control,global,in,out,args,&dialog};
+	FNTS_ITEM font = {.id = INT32_C(0x12345678),
+	                  .outline = 1, .full_name = "Custom Regular",
+	                  .family_name = "Custom", .style_name = "Regular"};
+	void (*display)(struct font_frame) = font_preview;
+	EVNT ev = {0};
+	memcpy(&font.display,&display,sizeof(display));
+	if (aes_call(GRAF_HANDLE,0,5,0) <= 0) return 220;
+	in[0] = output[0];
+	out[0] = 12345;
+	if (gem(200,block) < 0 || !dialog || out[0] != 12345) return 221;
+
+	args[0] = dialog; args[1] = &font;
+	control[0] = FNTS_SET_OP; control[1] = control[2] = 1; control[3] = 2; control[4] = 0;
+	in[0] = 0;
+	if (gem(200,block) < 0 || out[0] != 1) return 222;
+
+	control[0] = FNTS_OPEN; control[1] = 9; control[3] = 1;
+	in[0] = FNTS_RATIO; in[1] = in[2] = -1;
+	in[3] = 0x1234; in[4] = 0x5678; in[5] = 12; in[6] = (int16_t)0x8000;
+	in[7] = 1; in[8] = (int16_t)0x8000;
+	if (gem(200,block) < 0 || out[0] <= 0 || previews != 1) return 223;
+	ev.mwhich = MU_MESAG|MU_TIMER; ev.msg[0] = WM_REDRAW; ev.msg[3] = out[0];
+	args[1] = &ev;
+	control[0] = FNTS_EVNT; control[1] = 0; control[2] = 8; control[3] = 2;
+	current_font_event = &ev;
+	out[9] = 12345;
+	if (gem(200,block) >= 0 || previews != 1 || ev.mwhich != (MU_MESAG|MU_TIMER)) return 224;
+	control[2] = 9;
+	if (gem(200,block) < 0 || out[0] != 1 || out[1] || previews != 2 || ev.mwhich != MU_M1 ||
+	    out[3] != 0x1234 || out[4] != 0x5678 || out[5] != 12 || (uint16_t)out[6] != 0x8000 ||
+	    out[7] != 1 || (uint16_t)out[8] != 0x8000 || out[9] != 12345) return 225;
+	current_font_event = NULL;
+
+	control[0] = FNTS_CLOSE; control[2] = 3; control[3] = 1;
+	if (gem(200,block) < 0 || !out[0]) return 226;
+	control[0] = FNTS_SET_OP; control[1] = 1; control[2] = 0;
+	in[0] = 1; out[0] = 12345;
+	if (gem(200,block) < 0 || out[0] != 12345) return 227;
+	control[0] = FNTS_DELETE; control[2] = 1; in[0] = 0;
+	if (gem(200,block) < 0 || !out[0]) return 228;
+	puts("68k AES font selector: PASS");
+	return 0;
+}
+#endif
+
 static volatile int filtered;
 
 static short selector_filter(char *path, char *name, XFSL_XATTR *attr)
@@ -959,6 +1038,13 @@ int main(int argc, char **argv)
 		status = check_stream_and_storage(client);
 	if (!status)
 		status = check_selector();
+#ifdef FNTS_CREATE
+	if (!status) {
+		input[0] = 7;
+		if (aes_call(APPL_GETINFO,1,5,0) == 1 && (output[1] & 4))
+			status = check_font_selector();
+	}
+#endif
 	if (!status)
 		status = check_drag();
 	if (!status)

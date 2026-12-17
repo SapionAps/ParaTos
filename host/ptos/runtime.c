@@ -368,15 +368,15 @@ int ptos_task_aes_finish_callback(void)
 	__builtin_unreachable();
 }
 
-/* Both callback ABIs share the CPU snapshot, trap loop and fault unwind.
- * A three-address call leaves the top of its slot available for payloads. */
+/* Share the CPU snapshot, trap loop and fault unwind. Encoded argument
+ * frames leave the top of their callback slot available for payloads. */
 static int16_t run_aes_callback(task *owner, uint32_t code, const void *parmblock,
-                                const uint32_t *args, uint32_t limit, volatile int16_t state,
+                                const void *args, uint32_t bytes, uint32_t limit, volatile int16_t state,
                                 int16_t *interrupted)
 {
-	enum { PARMBLK_BYTES = 30, USER_FRAME = 40, THREE_ARG_FRAME = 18 };
+	enum { PARMBLK_BYTES = 30, USER_FRAME = 40, CALL_OVERHEAD = 6 };
 	const uint32_t top = ptos_task_aes_next_stack_top(owner);
-	if (args && (!top || limit > top || limit < top - PTOS_AES_CALLBACK_STACK_BYTES + THREE_ARG_FRAME))
+	if (args && (!top || limit > top || limit < top - PTOS_AES_CALLBACK_STACK_BYTES + bytes + CALL_OVERHEAD))
 		return state;
 	_Static_assert(SUPER_SLOTS * PTOS_AES_CALLBACK_NESTING * PTOS_AES_CALLBACK_SLOT_BYTES ==
 	               PTOS_AES_CALLBACK_ARENA_BYTES, "AES callback stacks must match task slots");
@@ -395,7 +395,7 @@ static int16_t run_aes_callback(task *owner, uint32_t code, const void *parmbloc
 	owner->super.callback_stack = (ptos_stack_range){0};
 	owner->callback_guest_stack = (ptos_stack_range){0};
 	const uint32_t end = args ? limit : top;
-	const uint32_t frame = end - (args ? THREE_ARG_FRAME : USER_FRAME);
+	const uint32_t frame = end - (args ? bytes + CALL_OVERHEAD : USER_FRAME);
 	owner->callback_fault = &fault;
 	owner->callback_return_pc = end - 2;
 	owner->callback_returned = 0;
@@ -404,8 +404,7 @@ static int16_t run_aes_callback(task *owner, uint32_t code, const void *parmbloc
 		m68k_set_reg(M68K_REG_SP, frame);
 		m68k_write_memory_32(frame, owner->callback_return_pc);
 		if (args) {
-			for (unsigned i = 0; i < 3; ++i)
-				m68k_write_memory_32(frame + 4 + 4 * i, args[i]);
+			memcpy((void *)(uintptr_t)(frame + 4), args, bytes);
 		} else {
 			m68k_write_memory_32(frame + 4, frame + 8);
 			memcpy((void *)(uintptr_t)(frame + 8), parmblock, PARMBLK_BYTES);
@@ -448,7 +447,7 @@ static int16_t run_aes_callback(task *owner, uint32_t code, const void *parmbloc
 }
 
 static int16_t aes_callback(task *owner, uint32_t image, uint32_t code,
-                            const void *parmblock, const uint32_t *args, uint32_t limit,
+                            const void *parmblock, const void *args, uint32_t bytes, uint32_t limit,
                             int16_t state, int16_t *interrupted)
 {
 	*interrupted = args != NULL;
@@ -458,7 +457,7 @@ static int16_t aes_callback(task *owner, uint32_t image, uint32_t code,
 	const int suspended = owner->suspended;
 	if (suspended) resume(owner);
 	if (active == owner && ptos_process == image)
-		state = run_aes_callback(owner, code, parmblock, args, limit, state, interrupted);
+		state = run_aes_callback(owner, code, parmblock, args, bytes, limit, state, interrupted);
 	if (owner->callback_failed || owner->callback_terminating) *interrupted = 1;
 	if (suspended) suspend();
 	return state;
@@ -467,13 +466,13 @@ static int16_t aes_callback(task *owner, uint32_t image, uint32_t code,
 int16_t ptos_task_aes_userdef(void *context, uint32_t image, uint32_t code,
                              const void *parmblock, int16_t state, int16_t *interrupted)
 {
-	return aes_callback(context, image, code, parmblock, NULL, 0, state, interrupted);
+	return aes_callback(context, image, code, parmblock, NULL, 0, 0, state, interrupted);
 }
 
-int16_t ptos_task_aes_call3(void *owner, uint32_t image, uint32_t code,
-                           const uint32_t args[3], uint32_t limit, int16_t *interrupted)
+int16_t ptos_task_aes_call(void *owner, uint32_t image, uint32_t code,
+                          const void *args, uint32_t bytes, uint32_t limit, int16_t *interrupted)
 {
-	return aes_callback(owner, image, code, NULL, args, limit, 0, interrupted);
+	return aes_callback(owner, image, code, NULL, args, bytes, limit, 0, interrupted);
 }
 
 #endif
