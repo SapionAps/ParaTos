@@ -29,12 +29,6 @@ int ortho_aes_available(void)
 	return ortho_aes_api.mt_appl_init_68k != NULL;
 }
 
-int ortho_aes_access(uint32_t address, uint32_t length, int write)
-{
-	return address && length && length <= INT32_MAX && length <= UINT32_MAX - address &&
-	       Maccess((const void *)(uintptr_t)address, length, write ? 0 : 1) == 0;
-}
-
 void *ortho_aes_allocate(size_t bytes)
 {
 	/* A staged PRG can share the parent's libc data. Each allocation must

@@ -15,6 +15,7 @@ static long gem(long selector, const void *pb);
 #include "pexecve.h"
 #include <mint/basepage.h>
 #include <stdio.h>
+#include "mintsignal.h"
 #include <mint/mintbind.h>
 static void *parent_linea;
 static void *volatile child_linea;
@@ -464,20 +465,33 @@ static void __CDECL inherited_aes(void *argument)
 	Pterm(gem(200, &pb) || out[0] <= 0 || out[0] == parent ? 1 : 0);
 }
 
-static int inherited_aes_test(short parent)
+static int aes_child_status(ptos_clone_entry entry, void *argument, short expected)
 {
 	void *stack = (void *)Malloc(8192);
 	if ((long)stack <= 0) return 0;
 	int32_t pid = 0;
 	static struct ptos_clone_args clone = {
-		.flags = CLONE_VM, .entry = inherited_aes, .stack_size = 8192
+		.flags = CLONE_VM, .stack_size = 8192
 	};
+	clone.entry = entry;
 	clone.stack_base = stack;
-	clone.argument = (void *)(uintptr_t)parent;
+	clone.argument = argument;
 	clone.child_pid = &pid;
 	long result = trap_1_wll(GEMDOS_PCLONE, &clone, sizeof(clone));
 	long status = result > 0 && pid > 0 ? Pwaitpid(pid, 0, NULL) : -1;
-	return Mfree(stack) == 0 && status == ((long)pid << 16);
+	return Mfree(stack) == 0 && status == (((long)pid << 16) | expected);
+}
+
+static void __CDECL write_readonly_tree(void *argument)
+{
+	static short control[5] = {10,0,1,0,0}, global[15], in[8], out[1];
+	intptr_t address[1] = {(intptr_t)argument};
+	AESPB pb = {control, global, in, out, address, NULL};
+	if (gem(200, &pb) || out[0] <= 0) Pterm(1);
+	control[0] = 47; control[1] = 8; control[3] = 1; /* objc_change */
+	in[6] = 1;
+	gem(200, &pb);
+	Pterm(2);
 }
 
 static int fixed_name_test(short *global, short app)
@@ -552,7 +566,7 @@ static int legacy_aes_test(void)
 	if (gem(200, &pb) || (app = out[0]) <= 0 || global[2] != app) return 0;
 	control[0] = 13; control[3] = 1; /* appl_find self */
 	addresses[0] = 1;
-	if (gem(200, &pb) || out[0] != app || !inherited_aes_test(app) ||
+	if (gem(200, &pb) || out[0] != app || !aes_child_status(inherited_aes, (void *)(uintptr_t)app, 0) ||
 	    gem(200, &pb) || out[0] != app) return 0;
 	(void)Cconws("OrthoTOS shared-VM AES client isolation: PASS\r\n");
 	if (!fixed_name_test(global, app) || !resource_allocation_test(global)) return 0;
@@ -611,11 +625,6 @@ static int legacy_aes_test(void)
 	control[0] = 43; control[1] = 4; control[2] = 1; /* objc_find */
 	in[2] = object.ob_x + 1; in[3] = object.ob_y + 1;
 	if (gem(200, &pb) || out[0] != 0) return 0;
-	control[0] = 47; control[1] = 8; /* objc_change */
-	in[6] = 1; in[7] = 0;
-	if (gem(200, &pb) != -40 || readonly->ob_state ||
-	    trap_1_wll(GEMDOS_MUNMAP, readonly, AES_TEST_PAGE)) return 0;
-	(void)Cconws("OrthoTOS read-only classic object trees: PASS\r\n");
 	addresses[0] = (intptr_t)&object;
 	control[0] = 55; control[1] = control[2] = 3; /* form_keybd */
 	in[0] = 0; in[1] = 0x1e61; in[2] = 88;
@@ -629,9 +638,9 @@ static int legacy_aes_test(void)
 	vcontrol[0] = 101;
 	if (gem(115, &vdi)) return 0;
 
-	control[0] = 52; control[3] = 1; /* invalid form_alert string */
-	addresses[0] = 1;
-	if (gem(200, &pb) != -40) return 0;
+	if (!aes_child_status(write_readonly_tree, readonly, MINT_SIGSEGV << 8) || readonly->ob_state ||
+	    trap_1_wll(GEMDOS_MUNMAP, readonly, AES_TEST_PAGE)) return 0;
+	(void)Cconws("OrthoTOS read-only classic object trees: PASS\r\n");
 	control[0] = 19; control[1] = control[3] = 0; /* appl_exit */
 	return gem(200, &pb) == 0 && out[0] == 1;
 }

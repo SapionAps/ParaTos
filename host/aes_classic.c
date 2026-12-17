@@ -26,7 +26,6 @@
 #define classic_read(fd, address, bytes) ptos_call(GEMDOS_OP_FREAD, fd, bytes, address, 0)
 #define classic_close(fd) ptos_call(GEMDOS_OP_FCLOSE, fd, 0, 0, 0)
 #define CLASSIC_RESOURCE_LIMIT (PTOS_RAM_END - PTOS_ALLOC_START)
-static int writable(uint32_t address, uint32_t length) { return ptos_guest_range(address, length); }
 #endif
 
 enum {
@@ -44,7 +43,7 @@ static libaes_classic_memory classic_memory(const void *owner)
 {
 #ifdef PARATOS_ORTHOTOS
 	(void)owner;
-	return (libaes_classic_memory){.access = ortho_aes_access};
+	return (libaes_classic_memory){.ram = {{1, USER_VA_LIMIT}}};
 #else
 	libaes_classic_memory memory = {
 		.ram = {{PTOS_ALLOC_START, PTOS_RAM_END}, {PTOS_RAM_START, PTOS_SUPER_STACK_END}},
@@ -63,11 +62,6 @@ static libaes_classic_memory classic_memory(const void *owner)
 static int word_span(uint32_t address, uint32_t length)
 {
 	return !(address & 1) && ptos_guest_range(address, length);
-}
-
-static int writable_words(uint32_t address, uint32_t length)
-{
-	return !(address & 1) && writable(address, length);
 }
 
 enum { RSC_HEADER_BYTES = 36, RSC_TREE_OFFSET = 18, RSC_LENGTH_OFFSET = 34,
@@ -332,7 +326,7 @@ static void publish_message(uint32_t address, classic_wait *call)
 		call->message[5] = tree >> 16;
 		call->message[6] = tree;
 		const int16_t title = call->message[3];
-		if (tree && title > 0 && writable(tree, ((uint32_t)title + 1) * 24)) {
+		if (tree && title > 0 && ptos_guest_range(tree, ((uint32_t)title + 1) * 24)) {
 			/* The native menu has selected this title in its retained tree. */
 			const uint32_t state = tree + (uint32_t)title * 24 + 10;
 			m68k_write_memory_16(state, m68k_read_memory_16(state) | SELECTED);
@@ -994,11 +988,11 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 		*status = PTOS_ENOSYS;
 		return 1;
 	}
-	if (!writable_words(global, AESGLOBAL_BYTES) ||
+	if (!word_span(global, AESGLOBAL_BYTES) ||
 	    (inputs ? !word_span(intin, inputs * 2) : (intin & 1)) ||
-	    (outputs ? !writable_words(intout, outputs * 2) : (intout & 1)) ||
+	    (outputs ? !word_span(intout, outputs * 2) : (intout & 1)) ||
 	    (addresses ? !word_span(addrin, addresses * 4) : (addrin & 1)) ||
-	    (address_outputs ? !writable_words(addrout, address_outputs * 4) : (addrout & 1)))
+	    (address_outputs ? !word_span(addrout, address_outputs * 4) : (addrout & 1)))
 		return 1;
 
 	uint32_t results[2] = {0};
@@ -1069,7 +1063,7 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 		goto publish;
 	case SCRP_READ: {
 		const uint32_t buffer = m68k_read_memory_32(addrin);
-		if (!writable(buffer, 128))
+		if (!ptos_guest_range(buffer, 128))
 			return 1;
 		output[0] = AES(mt_scrp_read)((char *)(uintptr_t)buffer, &client->global);
 		goto publish;
@@ -1084,7 +1078,7 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 	case SHEL_GET:
 	case SHEL_PUT: {
 		const uint32_t buffer = m68k_read_memory_32(addrin);
-		if (input[0] > 0 && !(opcode == SHEL_GET ? writable(buffer, input[0]) : ptos_guest_range(buffer, input[0])))
+		if (input[0] > 0 && !ptos_guest_range(buffer, input[0]))
 			return 1;
 		char *pointer = (char *)(uintptr_t)buffer;
 		output[0] = opcode == SHEL_GET ? AES(mt_shel_get)(pointer, input[0], &client->global) :
@@ -1095,7 +1089,7 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 		char staged[260];
 		const uint32_t address = m68k_read_memory_32(addrin);
 		const char *path = guest_text(address, MAXPATHLEN);
-		if (!path || !writable(address, MAXPATHLEN))
+		if (!path || !ptos_guest_range(address, MAXPATHLEN))
 			return 1;
 		strcpy(staged, path);
 		if (AES(mt_shel_find)(staged, &client->global) && strlen(staged) < MAXPATHLEN) {
@@ -1108,7 +1102,7 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 		char command[260], tail[128];
 		const uint32_t first = m68k_read_memory_32(addrin);
 		const uint32_t second = m68k_read_memory_32(addrin + 4);
-		if (!writable(first, MAXPATHLEN) || !writable(second, sizeof(tail)))
+		if (!ptos_guest_range(first, MAXPATHLEN) || !ptos_guest_range(second, sizeof(tail)))
 			return 1;
 		if (AES(mt_shel_read)(command, tail, &client->global) && strlen(command) < MAXPATHLEN) {
 			strcpy((char *)(uintptr_t)first, command);
@@ -1122,7 +1116,7 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 		const uint32_t first = m68k_read_memory_32(addrin);
 		const uint32_t second = m68k_read_memory_32(addrin + 4);
 		if (opcode == SHEL_RDEF) {
-			if (!writable(first, LEN_ZFNAME) || !writable(second, LEN_ZPATH))
+			if (!ptos_guest_range(first, LEN_ZFNAME) || !ptos_guest_range(second, LEN_ZPATH))
 				return 1;
 			AES(mt_shel_rdef)((char *)(uintptr_t)first, (char *)(uintptr_t)second, &client->global);
 		} else {
@@ -1139,7 +1133,7 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 		enum { MENU_BYTES = 12 };
 		const uint32_t menu = m68k_read_memory_32(addrin);
 		const uint32_t result = m68k_read_memory_32(addrin + 4);
-		if (!word_span(menu, MENU_BYTES) || !writable_words(result, MENU_BYTES))
+		if (!word_span(menu, MENU_BYTES) || !word_span(result, MENU_BYTES))
 			return 1;
 		classic_wait call = {.global = &client->global, .input = input, .output = output,
 		                     .opcode = opcode, .tree = m68k_read_memory_32(menu), .memory = classic_memory(client->owner)};
@@ -1185,7 +1179,7 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 	case GRAF_DRAGBOX:
 	case FORM_ERROR: {
 		const uint32_t message = opcode == EVNT_MESAG ? m68k_read_memory_32(addrin) : 0;
-		if (opcode == EVNT_MESAG && !writable_words(message, 16))
+		if (opcode == EVNT_MESAG && !word_span(message, 16))
 			return 1;
 		classic_wait call = {.global = &client->global, .input = input, .output = output,
 		                     .opcode = opcode, .memory = classic_memory(client->owner)};
@@ -1211,14 +1205,14 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 			output[1] = (int16_t)m68k_read_memory_16(intin + 4);
 		} else if (opcode == APPL_READ || opcode == APPL_WRITE) {
 			const uint32_t address = m68k_read_memory_32(addrin);
-			if (input[1] < 0 || (input[1] && !(opcode == APPL_READ ? writable(address, input[1]) : ptos_guest_range(address, input[1]))))
+			if (input[1] < 0 || (input[1] && !ptos_guest_range(address, input[1])))
 				return 1;
 			call.buffer = (char *)(uintptr_t)address;
 		} else if (opcode == FSEL_INPUT || opcode == FSEL_EXINPUT) {
 			const uint32_t path = m68k_read_memory_32(addrin);
 			const uint32_t selection = m68k_read_memory_32(addrin + 4);
 			const uint32_t title = opcode == FSEL_EXINPUT ? m68k_read_memory_32(addrin + 8) : 0;
-			if (!writable(path, MAXPATHLEN) || !writable(selection, LEN_ZFNAME) ||
+			if (!ptos_guest_range(path, MAXPATHLEN) || !ptos_guest_range(selection, LEN_ZFNAME) ||
 			    !guest_text(path, MAXPATHLEN) || !guest_text(selection, LEN_ZFNAME) ||
 			    (title && !(call.title = guest_text(title, 128))))
 				return 1;
@@ -1261,12 +1255,12 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 	}
 	case EVNT_MULTI: {
 		const uint32_t message = m68k_read_memory_32(addrin);
-		if ((input[0] & MU_MESAG) && !writable_words(message, 16))
+		if ((input[0] & MU_MESAG) && !word_span(message, 16))
 			return 1;
 		classic_wait call = {.global = &client->global, .input = input, .output = output};
 		if (!call_classic(client, wait_multi, &call))
 			return 1;
-		if ((output[0] & MU_MESAG) && writable_words(message, 16))
+		if ((output[0] & MU_MESAG) && word_span(message, 16))
 			publish_message(message, &call);
 		goto publish;
 	}
@@ -1299,7 +1293,7 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 	case 129: { /* appl_control */
 		const uint32_t destination = m68k_read_memory_32(addrin);
 		short info = 0;
-		if (destination && !writable_words(destination, 2))
+		if (destination && !word_span(destination, 2))
 			return 1;
 		output[0] = AES(mt_appl_control)(input[0], input[1], destination ? &info : NULL, &client->global);
 		if (destination && input[1] == APC_INFO && output[0])
@@ -1327,7 +1321,7 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 	}
 	case 18: { /* appl_search */
 		const uint32_t name = m68k_read_memory_32(addrin);
-		if (!writable(name, 9))
+		if (!ptos_guest_range(name, 9))
 			return 1;
 		output[0] = AES(mt_appl_search)(input[0], (char *)(uintptr_t)name,
 		                           output + 1, output + 2, &client->global);
@@ -1356,7 +1350,7 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 	case SHEL_ENVRN: {
 		const uint32_t destination = m68k_read_memory_32(addrin);
 		const char *prefix = guest_text(m68k_read_memory_32(addrin + 4), 256);
-		if (!writable_words(destination, 4) || !prefix)
+		if (!word_span(destination, 4) || !prefix)
 			return 1;
 		char *value = NULL;
 		output[0] = AES(mt_shel_envrn)(&value, prefix, &client->global);
@@ -1395,7 +1389,7 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 		uint32_t slot;
 		uint32_t value = m68k_read_memory_32(addrin);
 		output[0] = resource_address(client, input[0], input[1], &slot, 1) &&
-		            writable_words(slot, 4) &&
+		            word_span(slot, 4) &&
 		            (input[0] == R_OBSPEC || !value || value == UINT32_MAX ||
 		             ptos_guest_range(value, 1));
 		if (output[0])

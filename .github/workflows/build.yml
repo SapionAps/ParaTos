@@ -26,7 +26,7 @@ jobs:
         with:
           repository: kelihlodversson/pTOS
           # Provides the classic libaes adapters and native allocation identity query.
-          ref: f8686b241b474c64fedb9dbb7713890f017171c6
+          ref: 945b6c3f00afe449752b92c040bdb859704f4a32
           submodules: recursive
       - uses: actions/checkout@v4
         with:

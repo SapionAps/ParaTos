@@ -2,13 +2,13 @@
 
 #include <mint/mintbind.h>
 #include "aes_loader.h"
+#include "aspace_types.h"
 #include "mman.h"
 #include "threadcalls.h"
 #include "aes_symbols.h"
 #include "../ptos/host.h"
 
 int ortho_aes_available(void);
-int ortho_aes_access(uint32_t address, uint32_t length, int write);
 void *ortho_aes_allocate(size_t bytes);
 void ortho_aes_free(void *pointer);
 
@@ -31,12 +31,7 @@ extern struct ortho_aes_api ortho_aes_api;
 
 static inline int ptos_guest_range(uint32_t address, uint32_t length)
 {
-	return ortho_aes_access(address, length, 0);
-}
-
-static inline int writable(uint32_t address, uint32_t length)
-{
-	return ortho_aes_access(address, length, 1);
+	return address && address < USER_VA_LIMIT && length && length <= USER_VA_LIMIT - address;
 }
 
 static inline uint64_t ptos_allocation_id(uint32_t address, uint32_t length)
@@ -78,18 +73,18 @@ static inline uint32_t m68k_read_memory_32(uint32_t address)
 
 static inline void m68k_write_memory_8(uint32_t address, uint8_t value)
 {
-	if (writable(address, sizeof(value)))
+	if (ptos_guest_range(address, sizeof(value)))
 		*(uint8_t *)(uintptr_t)address = value;
 }
 
 static inline void m68k_write_memory_16(uint32_t address, uint16_t value)
 {
-	if (writable(address, sizeof(value)))
+	if (ptos_guest_range(address, sizeof(value)))
 		__builtin_memcpy((void *)(uintptr_t)address, &value, sizeof(value));
 }
 
 static inline void m68k_write_memory_32(uint32_t address, uint32_t value)
 {
-	if (writable(address, sizeof(value)))
+	if (ptos_guest_range(address, sizeof(value)))
 		__builtin_memcpy((void *)(uintptr_t)address, &value, sizeof(value));
 }
