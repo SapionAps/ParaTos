@@ -9,12 +9,11 @@
 #include "user_callback.h"
 #include "vdi_linea.h"
 
+#include "aes_loader.h"
 #include "dlfcn.h"
 #include "tos_errors.h"
 
 typedef void (*vdi_entry)(VDIPB *pb);
-typedef long (*aes_entry)(AESPB *pb, const AES_PRG_LAUNCH *launch);
-static aes_entry native_aes;
 static vdi_entry native_vdi;
 static int32_t (*native_gdos)(void);
 static vdi_linea_fn native_linea;
@@ -35,18 +34,18 @@ void ortho_graphics_init(void)
 #else
 	const char vdi_name[] = "libvdi.so", aes_name[] = "libaes.so";
 #endif
+	int32_t (*metrics)(VDI_DISPLAY_METRICS *) = NULL;
 	void *handle = dlopen(vdi_name, RTLD_NOW | RTLD_LOCAL);
 	if (handle) {
 		native_vdi = (vdi_entry)function(handle, "vdi");
 		native_gdos = native_vdi ? (int32_t (*)(void))function(handle, "vdi_gdos") : NULL;
 		native_linea = (vdi_linea_fn)function(handle, "vdi_linea");
 		if (!native_vdi && !native_linea) dlclose(handle);
+		else metrics = (__typeof__(metrics))function(handle, "vdi_display_metrics");
 	}
 	handle = dlopen(aes_name, RTLD_NOW | RTLD_LOCAL);
-	if (handle) {
-		native_aes = (aes_entry)function(handle, "aes_prg");
-		if (!native_aes) dlclose(handle);
-	}
+	if (handle && !ortho_aes_load(handle, metrics))
+		dlclose(handle);
 }
 
 static ptos_trap_handler image_trap(BASEPAGE *bp, const unsigned char *entry)
@@ -127,7 +126,7 @@ long __CDECL ortho_gem(uint32_t selector, void *block, BASEPAGE *bp)
 		native_vdi(block);
 		return 0;
 	case 200:
-		return native_aes ? native_aes(block, &ortho_stage(bp)->aes) : -1;
+		return ortho_aes_dispatch(block, bp);
 	default:
 		return -1;
 	}

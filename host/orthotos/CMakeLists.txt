@@ -23,10 +23,11 @@ foreach(file "${PTOS_LDSO}" "${CMPT_LIBRARY}" "${PTOS_KERNEL_DIR}/include/mman.h
 		message(FATAL_ERROR "Missing native pTOS build input: ${file}")
 	endif()
 endforeach()
-add_executable(paratos graphics.c main.c image.c pexec.c gemdos.c entry.S virtual_cpu.c ${PROJECT_SOURCE_DIR}/prg_image.c
+add_executable(paratos ../aes_classic.c aes_native.c graphics.c main.c image.c pexec.c gemdos.c entry.S virtual_cpu.c ${PROJECT_SOURCE_DIR}/prg_image.c
 	${PROJECT_SOURCE_DIR}/keytbl.c
 	${PROJECT_SOURCE_DIR}/guest_launch.c ${PROJECT_SOURCE_DIR}/guest_launch_options.c "${ortho_libdir}/objs/elfcrt0.o")
 target_compile_features(paratos PRIVATE c_std_11)
+target_compile_definitions(paratos PRIVATE PARATOS_ORTHOTOS=1)
 target_include_directories(paratos PRIVATE "${PTOS_KERNEL_DIR}/lib/ldso" "${PROJECT_SOURCE_DIR}"
 	"${PTOS_KERNEL_DIR}/lib/gemlib"
 	"${PTOS_KERNEL_DIR}/lib/vdi/include" "${PTOS_KERNEL_DIR}/lib/pt-libc/include")
