@@ -463,6 +463,10 @@ static int legacy_aes_test(void)
 	control[0] = 13; control[3] = 1; /* appl_find self */
 	addresses[0] = 1;
 	if (gem(200, &pb) || out[0] != app) return 0;
+	/* The classic word-array call must resolve the 16-bit event API. */
+	control[0] = 25; control[1] = 16; control[2] = 7; /* evnt_multi */
+	in[0] = MU_TIMER; in[14] = 1; addresses[0] = 0;
+	if (gem(200, &pb) || out[0] != MU_TIMER) return 0;
 	if (!staged_aes_test()) return 0;
 	(void)Cconws("OrthoTOS staged AES launch metadata: PASS\r\n");
 	if (!accessory_aes_test()) return 0;

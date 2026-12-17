@@ -7,16 +7,16 @@
 	APPLY(mt_appl_find) \
 	APPLY(mt_appl_getinfo) \
 	APPLY(mt_appl_init_68k) \
-	APPLY(mt_appl_read) \
+	APPLY(mt_appl_read_16) \
 	APPLY(mt_appl_search) \
-	APPLY(mt_appl_write) \
+	APPLY(mt_appl_write_16) \
 	APPLY(mt_appl_yield) \
 	APPLY(mt_evnt_button) \
 	APPLY(mt_evnt_dclick) \
 	APPLY(mt_evnt_keybd) \
-	APPLY(mt_evnt_mesag) \
+	APPLY(mt_evnt_mesag_16) \
 	APPLY(mt_evnt_mouse) \
-	APPLY(mt_evnt_multi) \
+	APPLY(mt_evnt_multi_16) \
 	APPLY(mt_evnt_prepare_68k) \
 	APPLY(mt_evnt_timer) \
 	APPLY(mt_fnts_68k_direct) \

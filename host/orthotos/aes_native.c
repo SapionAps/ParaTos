@@ -1,4 +1,3 @@
-#define AES_LEGACY_API
 #include "libaes.h"
 #include "libaes_classic.h"
 #include "libvdi_display.h"

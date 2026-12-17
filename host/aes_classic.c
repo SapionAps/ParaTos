@@ -7,9 +7,6 @@
 #include "../byteorder.h"
 #include "libaes_classic.h"
 #include "libvdi_display.h"
-#ifndef AES_LEGACY_API
-#define AES_LEGACY_API
-#endif
 #include "libaes.h"
 #include "sysconf.h"
 #include "pexecve.h"
@@ -231,7 +228,7 @@ static void wait_multi(void *argument)
 	const int16_t *in = call->input;
 	int16_t *out = call->output;
 	const uint32_t interval = (uint16_t)in[14] | ((uint32_t)(uint16_t)in[15] << 16);
-	out[0] = AES(mt_evnt_multi)(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7],
+	out[0] = AES(mt_evnt_multi_16)(in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7],
 	                       in[8], in[9], in[10], in[11], in[12], in[13], call->message,
 	                       interval, out + 1, out + 2, out + 3, out + 4, out + 5,
 	                       out + 6, call->global);
@@ -251,7 +248,7 @@ static void run_native_call(void *argument)
 		out[0] = AES(mt_evnt_mouse)(in[0], in[1], in[2], in[3], in[4], out + 1, out + 2, out + 3,
 		                      out + 4, call->global);
 		break;
-	case EVNT_MESAG: out[0] = AES(mt_evnt_mesag)(call->message, call->global); break;
+	case EVNT_MESAG: out[0] = AES(mt_evnt_mesag_16)(call->message, call->global); break;
 	case MENU_POPUP:
 		out[0] = AES(mt_menu_popup_68k_direct)(call->tree, call->menu, in, call->selection_words,
 		                           call->global, &call->memory);
@@ -260,8 +257,8 @@ static void run_native_call(void *argument)
 	case FORM_ERROR: out[0] = AES(mt_form_error)(in[0], call->global); break;
 	case APPL_READ:
 	case APPL_WRITE:
-		out[0] = call->opcode == APPL_READ ? AES(mt_appl_read)(in[0], in[1], call->buffer, call->global) :
-		                                    AES(mt_appl_write)(in[0], in[1], call->buffer, call->global);
+		out[0] = call->opcode == APPL_READ ? AES(mt_appl_read_16)(in[0], in[1], call->buffer, call->global) :
+		                                    AES(mt_appl_write_16)(in[0], in[1], call->buffer, call->global);
 		break;
 	case WIND_UPDATE:
 		out[0] = AES(mt_wind_update)(in[0], call->global);
