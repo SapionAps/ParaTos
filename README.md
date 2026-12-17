@@ -1,6 +1,6 @@
 # ParaTos
 
-Userspace TOS and MiNT compatibility runtime for Linux, macOS and pTOS.
+Userspace TOS and MiNT compatibility runtime for pt/OS, Linux and macOS.
 
 This is an emulator that instead of emulating ST hardware, it translates system calls into native OS calls.
 
@@ -38,7 +38,7 @@ access, endian conversion and CPU setup/diagnostics. These use standard C
 and the CPU interface without POSIX headers. `mushashi/` contains the CPU.
 
 The default build selects the POSIX backend and produces `build/para.tos`.
-The pTOS toolchain file selects the ARM, x32 or native m68k backend. All three
+The pt/OS toolchain file selects the ARM, x32 or native m68k backend. All three
 produce `para.tos`.
 
 ParaTOS uses a 2,500-opcode interpreter slice by default. Configure with
@@ -60,7 +60,7 @@ ctest --test-dir build -R '^mushashi_execution$' --output-on-failure
 The POSIX tests cover guest byte order and basepage state. With Python 3
 available at configuration time, generated 68000 PRGs also test startup,
 arguments, environment, relocation and nested execution on Linux and macOS.
-The pTOS contract test runs on Linux. The compiled POSIX syscall suite needs
+The pt/OS contract test runs on Linux. The compiled POSIX syscall suite needs
 the m68k-atari-mintelf toolchain:
 
 ```sh
@@ -68,9 +68,9 @@ make -C test_programs -j4
 test_programs/run_syscalls.sh --no-build
 ```
 
-# pTOS port
+# pt/OS port
 
-ARM and x32 use Musashi with the native pTOS GEMDOS and graphics adapters.
+ARM and x32 use Musashi with the native pt/OS GEMDOS and graphics adapters.
 Build commands and real-kernel tests are in [host/ptos/README.txt](host/ptos/README.txt).
 
 # License
@@ -81,14 +81,14 @@ a MIT-like license.
 The function definitions for the emulated system calls contain documentation comments extracted from
 http://toshyp.atari.org/en/index.html, which is also licensed under the GNU GPL.
 
-## Native m68k pTOS
+## Native m68k pt/OS
 
 The former OrthoTOS backend runs classic PRG code on the m68k CPU inside its
-process. Build the first-stage ELF with the pTOS SDK and the matched m68k
+process. Build the first-stage ELF with the pt/OS SDK and the matched m68k
 pt/libc build and ELF interpreter from the kernel tree. Build the m68k
 `obj/ldso/ld.so` target before configuring ParaTOS. An out-of-tree interpreter
 can be selected with `-DPTOS_LDSO=/path/to/ld.so`. The kernel must provide the low-address
-mapping changes in [pTOS #1109](https://github.com/kelihlodversson/pTOS/pull/1109).
+mapping changes in [pt/OS #1109](https://github.com/kelihlodversson/pt/OS/pull/1109).
 
 ```sh
 cmake -S . -B build-m68k -DCMAKE_TOOLCHAIN_FILE=cmake/ptos-m68k.cmake \
@@ -103,7 +103,7 @@ tests/orthotos/boot.sh /path/to/ptos build-m68k/host/orthotos/para.tos \
 The m68k backend defaults to the stack-based C ABI and links
 `libc.so` and `libcmpt.so`. Set `-DORTHOTOS_FASTCALL=ON` to compile with register arguments.
 That build links `libcf.so` and `libcmptf.so` with the SDK's matching fastcall
-startup object. The pTOS target builds and boots either pair
+startup object. The pt/OS target builds and boots either pair
 with `make ORTHOTOS_FASTCALL=OFF orthotos-boot-test` or
 `make ORTHOTOS_FASTCALL=ON orthotos-boot-test`. Both work on either kernel ABI.
 PRGs use the same WORD-aligned GEMDOS stack in all four combinations.
@@ -178,11 +178,11 @@ registers, a relocation across two pages, writable DATA on the last TEXT
 page, and PID preservation on replacement. Companion CI runs the fixture
 on standard and fastcall virt-m68k kernels.
 
-Accessory entry and release-image qualification are tracked in [pTOS #1104](https://github.com/kelihlodversson/pTOS/issues/1104).
+Accessory entry and release-image qualification are tracked in [pt/OS #1104](https://github.com/kelihlodversson/pt/OS/issues/1104).
 
 ### Virtual supervisor mode
 
-The pTOS kernel must support the `PTOS_TRAP_VIRTUAL_SUPER` binding to run
+The pt/OS kernel must support the `PTOS_TRAP_VIRTUAL_SUPER` binding to run
 `Super()` and `Supexec()` under Musashi on native m68k. Entering a virtual
 supervisor interval transfers the saved integer registers, stack pointer,
 condition codes and continuation PC into a 68020 CPU context. The same
