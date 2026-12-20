@@ -3,6 +3,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdatomic.h>
+#include <signal.h>
 #include <unistd.h>
 #include <errno.h>
 #include <ctype.h>
@@ -837,8 +838,20 @@ int32_t Fopen ( emuptr32_t filename, int16_t mode )
 		flags |= O_NONBLOCK;
 	}
 
-	/* FIFO opens may wait for another guest to open the opposite end.
-	 * A host-only child notification can interrupt that wait. */
+	/* A child can open the peer end of a FIFO and exit while the reader
+	 * is waking. Defer the host-only exit hint so open cannot restart
+	 * after that peer has already closed. Preserve the guest signal mask. */
+	sigset_t stage_exit, previous;
+	sigemptyset(&stage_exit);
+	sigaddset(&stage_exit, PosixSignalStageExitNumber());
+	int mask_error = pthread_sigmask(SIG_BLOCK, &stage_exit, &previous);
+	if (mask_error)
+	{
+		free(path);
+		errno = mask_error;
+		return MapErrno();
+	}
+
 	int opened, open_error;
 	do
 	{
@@ -848,6 +861,8 @@ int32_t Fopen ( emuptr32_t filename, int16_t mode )
 		PosixResume();
 		errno = open_error;
 	} while (opened < 0 && open_error == EINTR && !PosixSignalPending());
+	pthread_sigmask(SIG_SETMASK, &previous, NULL);
+	errno = open_error;
 	retval = PosixAdoptFd(opened);
 	if (retval < 1)
 		retval = MapErrno();

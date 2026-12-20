@@ -30,7 +30,7 @@ static _Atomic unsigned int child_exit_hint;
 static _Atomic unsigned int caught_sigchld;
 static volatile sig_atomic_t poll_wakeup = -1;
 
-static int stage_exit_signal(void)
+int PosixSignalStageExitNumber(void)
 {
 #ifdef __APPLE__
 	return SIGINFO;
@@ -123,7 +123,7 @@ static void child_exit_notice(int native, siginfo_t *info, void *context)
 
 void PosixSignalStageExit(pid_t parent)
 {
-	if (parent == getppid()) kill(parent, stage_exit_signal());
+	if (parent == getppid()) kill(parent, PosixSignalStageExitNumber());
 }
 
 void PosixSignalChildComplete(void)
@@ -157,14 +157,14 @@ int PosixSignalInit(void)
 	stage.sa_handler = stage_exit_hint;
 	stage.sa_flags = SA_RESTART;
 	sigemptyset(&stage.sa_mask);
-	if (sigaction(stage_exit_signal(), &stage, NULL) < 0) return -1;
+	if (sigaction(PosixSignalStageExitNumber(), &stage, NULL) < 0) return -1;
 	struct sigaction interrupt = {0};
 	interrupt.sa_handler = discard_signal;
 	sigemptyset(&interrupt.sa_mask);
 	if (sigaction(PosixSignalIoInterruptNumber(), &interrupt, NULL) < 0) return -1;
 	sigset_t wake;
 	sigemptyset(&wake);
-	sigaddset(&wake, stage_exit_signal());
+	sigaddset(&wake, PosixSignalStageExitNumber());
 	sigaddset(&wake, PosixSignalIoInterruptNumber());
 	if (sigprocmask(SIG_UNBLOCK, &wake, NULL) < 0) return -1;
 	for (int sig = 1; sig < GUEST_NSIG; sig++)
