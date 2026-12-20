@@ -11,14 +11,19 @@ text:
 	bne failed
 	cmp.l #0x7000,8(%a0)
 	bne failed
-	| Exact requests cannot replace the basepage, or expose supervisor memory.
+	| An exact mapping cannot replace the basepage.
 	move.l #0x6000,%d3
 	bsr map_page
 	cmp.l #-36,%d0
 	bne failed
-	move.l #0x5000,%d3
-	bsr map_page
-	cmp.l #-40,%d0
+	| A new image starts without access to the page below the basepage.
+	move.w #1,-(%sp)
+	move.l #4096,-(%sp)
+	move.l #0x5000,-(%sp)
+	move.w #0x17d,-(%sp)
+	trap #1
+	lea 12(%sp),%sp
+	cmp.l #-25,%d0
 	bne failed
 	| The explicit mixed-page selector doesn't change ordinary W+X admission.
 	move.l #7,%d1
