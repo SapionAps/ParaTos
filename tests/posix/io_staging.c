@@ -16,7 +16,7 @@
 
 uint8_t *memory;
 size_t memory_sz;
-static int reads, writes, signal_waits;
+static int opens, reads, writes, signal_waits;
 static int interrupt_io, notify_before_poll, interrupt_poll;
 static _Atomic int notify_before_transfer = -1;
 void PosixTestNotifySignal(int signal);
@@ -25,6 +25,33 @@ ssize_t __real_write(int fd, const void *buffer, size_t count);
 int __real_poll(struct pollfd *fds, nfds_t count, int timeout);
 int32_t MapErrno(void) { assert(errno == EINTR); return TOS_ERROR; }
 int PosixObserveNativeExits(void) { return 0; }
+
+char *read_path(emuptr32_t address)
+{
+	assert(address == 1);
+	return strdup("CHANNEL");
+}
+
+int __wrap_open(const char *path, int flags, ...)
+{
+	assert(!strcmp(path, "CHANNEL") && flags == O_RDONLY);
+	PosixResume(); /* The FIFO peer must be able to acquire the execution lock. */
+	PosixPause();
+	if (++opens == 1)
+	{
+		/* Model a child exit arriving while the reader returns from the
+		 * FIFO rendezvous. An unmasked host hint can interrupt that open. */
+		sigset_t queued;
+		assert(raise(SIGRTMIN) == 0);
+		assert(sigpending(&queued) == 0);
+		if (!sigismember(&queued, SIGRTMIN))
+		{
+			errno = EINTR;
+			return -1;
+		}
+	}
+	return dup(STDIN_FILENO);
+}
 
 int __wrap_sigsuspend(const sigset_t *mask)
 {
@@ -115,6 +142,13 @@ int main(void)
 	memory = calloc(1, 64);
 	assert(memory);
 	PosixResume();
+	int fifo = Fopen(1, 0);
+	assert(fifo >= 3 && opens == 1);
+	assert(close(fifo) == 0);
+	sigset_t mask;
+	assert(sigprocmask(SIG_SETMASK, NULL, &mask) == 0);
+	assert(!sigismember(&mask, SIGRTMIN));
+	PosixSignalFork();
 	memset(memory, 'A', 4);
 	assert(PosixWrite(1, memory, 4) == 4);
 	assert(writes == 1 && !memcmp(memory, "BBBB", 4));

@@ -8,6 +8,7 @@ int PosixSignalInit(void);
 void PosixSignalPollWake(int fd);
 int PosixSignalInterruptible(void);
 int PosixSignalIoInterruptNumber(void);
+int PosixSignalStageExitNumber(void);
 void PosixSignalDeliver(void);
 void PosixSignalDeliverAfterPause(int32_t mask);
 void PosixSignalFork(void);
