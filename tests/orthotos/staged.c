@@ -66,6 +66,9 @@ static char tail[128];
 static char env[] = "X=staged\0";
 static const char vectors_path[] = "C:\\VECTORS.ELF";
 static char extended_tail[128] = {127};
+static const char staged_path[] = "C:\\STAGED.PRG";
+static const char *const vector_argv[] = {"custom name", "", "two words", "literal\"quote", NULL};
+static const char *const invalid_prg_env[] = {"KEY=two words", "", "FLAG=", NULL};
 
 static void replace_with_vectors(void)
 {
@@ -99,8 +102,18 @@ static void test_path_vectors(void)
 	pid = Pexec(100, vectors_path, extended_tail, extended);
 	CHECK(pid > 0 && (unsigned long)Pwaitpid(pid, 0, 0) == ((unsigned long)pid << 16 | 80));
 	CHECK(Pwaitpid(pid, 1, 0) == TOS_EFILNF);
-	CHECK(Pexec(0, "C:\\STAGED.PRG", replace, 0) == 78);
-	CHECK(trap_1_wwlll(GEMDOS_PEXECVE, 0, "C:\\STAGED.PRG", compact_argv, compact_env) == 81);
+	CHECK(Pexec(0, staged_path, replace, 0) == 78);
+	CHECK(trap_1_wwlll(GEMDOS_PEXECVE, 0, staged_path, compact_argv, compact_env) == 81);
+	CHECK(trap_1_wwlll(GEMDOS_PEXECVE, 0, staged_path, vector_argv, compact_env) == 77);
+	CHECK(trap_1_wwlll(GEMDOS_PEXECVE, 0, staged_path, vector_argv, invalid_prg_env) == 1);
+	pid = trap_1_wwlll(GEMDOS_PEXECVE, 100, staged_path, vector_argv, invalid_prg_env);
+	CHECK(pid > 0 && (unsigned long)Pwaitpid(pid, 0, 0) == ((unsigned long)pid << 16 | 1));
+#if CONF_WITH_EXEC_REPLACE
+	{
+		static char invalid_replace[128] = "\003BAD";
+		CHECK(Pexec(0, staged_path, invalid_replace, 0) == 1);
+	}
+#endif
 	Cconws("OrthoTOS classic Pexec vectors and replacement: PASS\r\n");
 }
 
@@ -358,6 +371,20 @@ void graphics_child_aes(int accessory);
 
 void staged_test(BASEPAGE *bp, BASEPAGE *entry_basepage)
 {
+	if (bp->p_cmdlin[0] == 127) {
+		static const char vector_env[] = "KEY=two words\0FLAG=\0ARGV=NULL:1\0"
+			"custom name\0 \0two words\0literal\"quote\0";
+		for (unsigned i = 0; i < sizeof(vector_env); i++)
+			CHECK(bp->p_env[i] == vector_env[i]);
+		Pterm(77);
+	}
+#if CONF_WITH_EXEC_REPLACE
+	if (bp->p_cmdlin[0] == 3 && bp->p_cmdlin[1] == 'B' &&
+	    bp->p_cmdlin[2] == 'A' && bp->p_cmdlin[3] == 'D') {
+		trap_1_wwlll(GEMDOS_PEXECVE, 200, staged_path, vector_argv, invalid_prg_env);
+		CHECK(0); /* Returning means the original image survived. */
+	}
+#endif
 	if (bp->p_cmdlin[0] == 3 && bp->p_cmdlin[1] == 'E' &&
 	    bp->p_cmdlin[2] == 'X' && bp->p_cmdlin[3] == 'V')
 		replace_with_vectors();
