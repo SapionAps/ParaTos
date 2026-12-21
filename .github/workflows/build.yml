@@ -38,7 +38,7 @@ jobs:
       - uses: ./.github/actions/apt-install
         with:
           packages: qemu-system-misc mtools dosfstools
-      - name: Boot the native ELF interpreter from a 601A binfmt rule
+      - name: Boot OrthoTOS and check the classic PRG launch ABI
         env:
           M68K_KERNEL_ABI: ${{ matrix.kernel }}
         run: |

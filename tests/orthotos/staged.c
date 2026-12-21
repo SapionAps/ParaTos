@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include "../../tos_errors.h"
 #include "pclone.h"
+#include "pexecve.h"
 #include "psetunimpl.h"
 #include "../socket_traps.h"
 #define STR_(n) #n
@@ -23,6 +24,9 @@ __asm__(".text\n"
 	" bne.s 1f\n"
 	" cmpa.l #0,%a0\n"
 	" bne.s 1f\n"
+	" lea child_code(%pc),%a2\n"
+	" cmpa.l 8(%a1),%a2\n"
+	" bne.s 1f\n"
 	" move.l %a1,%a2\n"
 	" lea 2048(%a2),%sp\n" /* hand off the initial stack before shrinking */
 	" move.l #4096,-(%sp)\n"
@@ -30,6 +34,9 @@ __asm__(".text\n"
 	" clr.w -(%sp)\n"
 	" move.w #0x4a,-(%sp)\n"
 	" trap #1\n"
+	" tst.l %d0\n"
+	" bne.s 1f\n"
+	" trap #1\n" /* repeat the same shrink using its intact trap frame */
 	" lea 12(%sp),%sp\n"
 	" tst.l %d0\n"
 	" bne.s 1f\n"
@@ -57,6 +64,46 @@ void diagnostic(unsigned long value)
 }
 static char tail[128];
 static char env[] = "X=staged\0";
+static const char vectors_path[] = "C:\\VECTORS.ELF";
+static char extended_tail[128] = {127};
+
+static void replace_with_vectors(void)
+{
+	static char block[] = "KEY=two words\0FLAG=\0ARGV=NULL:1\0legacy name\0"
+		"placeholder\0two words\0literal\"quote\0" "00000000\0";
+	static const char hex[] = "0123456789abcdef";
+	char *digits = block + sizeof(block) - sizeof("00000000\0");
+	unsigned long pid = Pgetpid();
+	for (int i = 7; i >= 0; i--) {
+		digits[i] = hex[pid & 15];
+		pid >>= 4;
+	}
+	Pexec(200, vectors_path, extended_tail, block);
+	CHECK(0);
+}
+
+static void test_path_vectors(void)
+{
+	static char classic[128] = "\0\"\" \"two words\" 'literal\"quote'";
+	static char environment[] = "KEY=two words\0FLAG=\0ARGV=\0unused\0";
+	static char extended[] = "KEY=two words\0FLAG=\0ARGV=NULL:1\0legacy name\0"
+		"placeholder\0two words\0literal\"quote\0";
+	static char replace[128] = "\003EXV";
+	static const char *const compact_argv[] = {"", "one", "two", NULL};
+	static const char *const compact_env[] = {"KEY=two words", "FLAG=", NULL};
+	long pid;
+
+	classic[0] = sizeof("\"\" \"two words\" 'literal\"quote'") - 1;
+	CHECK(Pexec(0, vectors_path, classic, environment) == 79);
+	CHECK(Pexec(0, vectors_path, extended_tail, "FLAG=\0") == TOS_EPLFMT);
+	pid = Pexec(100, vectors_path, extended_tail, extended);
+	CHECK(pid > 0 && (unsigned long)Pwaitpid(pid, 0, 0) == ((unsigned long)pid << 16 | 80));
+	CHECK(Pwaitpid(pid, 1, 0) == TOS_EFILNF);
+	CHECK(Pexec(0, "C:\\STAGED.PRG", replace, 0) == 78);
+	CHECK(trap_1_wwlll(GEMDOS_PEXECVE, 0, "C:\\STAGED.PRG", compact_argv, compact_env) == 81);
+	Cconws("OrthoTOS classic Pexec vectors and replacement: PASS\r\n");
+}
+
 static void stage(int create, int mode)
 {
 	BASEPAGE *bp = (BASEPAGE *)Pexec(create, (void *)(create == 7 ? 0x7 : 0), tail, env);
@@ -66,7 +113,9 @@ static void stage(int create, int mode)
 	CHECK(old_env && old_env[0] == 'X');
 	CHECK(bp->p_cmdlin[126] == '!');
 	CHECK(Mshrink(bp, 8192) == 0);
+	CHECK(Mshrink(bp, 0x10000000L) == TOS_EGSBF);
 	unsigned char *text = (unsigned char *)(bp + 1);
+	CHECK(child_end - child_code <= 128);
 	for (int i = 0; i < child_end - child_code; ++i) text[i] = child_code[i];
 	bp->p_tbase = (char *)text;
 	bp->p_tlen = child_end - child_code;
@@ -74,14 +123,16 @@ static void stage(int create, int mode)
 	long rc = Pexec(mode, 0, bp, 0);
 	if (mode >= 100) {
 		CHECK(rc > 0);
+		long pid = rc;
 		if (mode == 104) {
 			CHECK(Mfree(bp) < 0 && Mfree(old_env) < 0);
 			CHECK(Mshrink(bp, 512) < 0);
 			CHECK(Pexec(104, 0, bp, 0) < 0);
 			text[130] = 0;
 		}
-		rc = Pwaitpid(rc, 0, 0);
-		CHECK(rc > 0 && (rc & 0xff) == 0x34);
+		rc = Pwaitpid(pid, 0, 0);
+		CHECK((rc >> 16) == pid && (rc & 0xff) == 0x34);
+		CHECK(Pwaitpid(pid, 1, 0) == TOS_EFILNF);
 	} else if (rc != 0x1234) {
 		Cconws("GO mode and result: ");
 		diagnostic(mode);
@@ -307,6 +358,18 @@ void graphics_child_aes(int accessory);
 
 void staged_test(BASEPAGE *bp, BASEPAGE *entry_basepage)
 {
+	if (bp->p_cmdlin[0] == 3 && bp->p_cmdlin[1] == 'E' &&
+	    bp->p_cmdlin[2] == 'X' && bp->p_cmdlin[3] == 'V')
+		replace_with_vectors();
+	if (bp->p_cmdlin[0] == 7) {
+		static const char compact_tail[128] = "\007one two";
+		static const char compact_env[] = "KEY=two words\0FLAG=\0";
+		for (unsigned i = 0; i < sizeof(compact_tail); i++)
+			CHECK(bp->p_cmdlin[i] == compact_tail[i]);
+		for (unsigned i = 0; i < sizeof(compact_env); i++)
+			CHECK(bp->p_env[i] == compact_env[i]);
+		Pterm(81);
+	}
 #ifdef ORTHO_AES_TEST
 	if (bp->p_cmdlin[0] == 4 && bp->p_cmdlin[1] == 'A' && bp->p_cmdlin[2] == 'E' &&
 		bp->p_cmdlin[3] == 'S' && (bp->p_cmdlin[4] == 'C' || bp->p_cmdlin[4] == 'A')) {
@@ -390,6 +453,7 @@ void staged_test(BASEPAGE *bp, BASEPAGE *entry_basepage)
 	stage(7, 104);
 	stage(7, 6);
 	stage(5, 106);
+	test_path_vectors();
 	CHECK(Pexec(0, "C:\\RETURN.PRG", tail, env) == 0x1234);
 	long pid = Pexec(100, "C:\\RETURN.PRG", tail, env);
 	CHECK(pid > 0 && (Pwaitpid(pid, 0, 0) & 255) == 0x34);
