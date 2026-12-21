@@ -54,6 +54,8 @@ jobs:
           for name in ("CONF_WITH_CDIS_SURFACES", "CONF_WITH_CUIS", "CONF_WITH_USER_CALLBACKS",
                        "CONF_WITH_LIBAES", "CONF_WITH_EXEC_REPLACE"):
               assert config.syms[name].str_value == "y", name
+          # Only the stack-ABI kernel supports public Pfork/Pvfork.
+          assert config.syms["CONF_WITH_FORK"].str_value == ("n" if fastcall else "y")
           config.write_config()
           PYCONFIG
           make -j2 all

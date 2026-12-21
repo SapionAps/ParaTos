@@ -63,7 +63,8 @@ src=$(dirname "$0")
 	-include "$kernel/obj/autoconf.h" -I"$kernel/lib/pt-libc/include" -iquote "$kernel/include" -Wl,-m,m68kmintelf,-e,_start,--build-id=none \
 	"$src/staged.S" "$src/staged.c" "$src/graphics.c" $vdi_define -I"$kernel/lib/gemlib" -I"$kernel/lib/vdi/include" -o "$work/STAGED.PRG"
 "${prefix}gcc" -m68000 -Os -ffreestanding -fno-builtin -nostdlib -static -no-pie \
-	-I"$kernel/lib/pt-libc/include" -Wl,-m,m68kelf,-e,_start,--build-id=none,-z,noexecstack \
+	-include "$kernel/obj/autoconf.h" -I"$kernel/lib/pt-libc/include" -iquote "$kernel/include" \
+	-Wl,-m,m68kelf,-e,_start,--build-id=none,-z,noexecstack \
 	"$src/vectors.c" -o "$work/VECTORS.ELF"
 set --
 if [ -n "$aes" ]; then
@@ -131,6 +132,12 @@ for i in $(seq 1 40); do
 		grep -E 'OrthoTOS (raw Pfork wildcard inheritance|unavailable Pfork preserves wildcard search): PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -F 'OrthoTOS staged Pexec with descriptor pressure and active Fsfirst: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -F 'OrthoTOS classic Pexec vectors and replacement: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+		if grep -qx '#define CONF_WITH_EXEC_REPLACE 1' "$kernel/obj/autoconf.h"; then
+			grep -F 'OrthoTOS PRG and ELF image replacement: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+			if grep -qx '#define CONF_WITH_FORK 1' "$kernel/obj/autoconf.h"; then
+				grep -F 'OrthoTOS Pvfork mixed ELF and PRG replacement: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
+			fi
+		fi
 		grep -Fq 'OrthoTOS native staged Pexec: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		grep -Fq 'OrthoTOS raw shared-VM DTA isolation: PASS' "$work/serial" || { cat "$work/serial" >&2; exit 1; }
 		echo 'OrthoTOS raw libcmpt traps: PASS'
