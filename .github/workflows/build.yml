@@ -78,14 +78,13 @@ jobs:
           done
 
   posix:
-    name: POSIX (${{ matrix.os }}, timing ${{ matrix.timing }}, threaded ${{ matrix.threaded }})
+    name: POSIX (ubuntu-latest, timing ${{ matrix.timing }}, threaded ${{ matrix.threaded }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
         timing: ['OFF', 'ON']
         threaded: ['OFF', 'ON']
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: >
@@ -94,6 +93,34 @@ jobs:
           -DM68K_THREADED_DISPATCH=${{ matrix.threaded }}
       - run: cmake --build build -j4
       - run: ctest --test-dir build --output-on-failure
+
+  posix-macos:
+    name: POSIX (macos-latest)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test timing and threaded dispatch variants
+        shell: bash
+        run: |
+          failed=0
+          for timing in OFF ON; do
+            for threaded in OFF ON; do
+              variant="timing $timing, threaded $threaded"
+              build="build/timing-$timing-threaded-$threaded"
+              echo "::group::$variant"
+              if cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release \
+                -DM68K_EMULATE_TIMING="$timing" -DM68K_THREADED_DISPATCH="$threaded" &&
+                cmake --build "$build" -j4 &&
+                ctest --test-dir "$build" --output-on-failure; then
+                echo "$variant passed"
+              else
+                echo "::error::$variant failed"
+                failed=1
+              fi
+              echo "::endgroup::"
+            done
+          done
+          exit "$failed"
 
   ptos:
     name: pTOS kernel (${{ matrix.arch }}${{ matrix.opaque_drag && ' opaque drag' || '' }})
