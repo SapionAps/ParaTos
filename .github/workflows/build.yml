@@ -25,8 +25,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kelihlodversson/pTOS
-          # Provides the classic libaes adapters and native allocation identity query.
-          ref: 8b3326b0cf78a7f8923dca825e0023f659f16024
+          # Includes the classic resource-geometry handling used by the accessory.
+          ref: cdc1256251c836d1ce55ad5408f81df03153159e
           submodules: recursive
       - uses: actions/checkout@v4
         with:
@@ -38,7 +38,7 @@ jobs:
       - uses: ./.github/actions/apt-install
         with:
           packages: qemu-system-misc mtools dosfstools
-      - name: Boot OrthoTOS and check the classic PRG launch ABI
+      - name: Boot OrthoTOS and check classic PRGs and the EmuDesk accessory
         env:
           M68K_KERNEL_ABI: ${{ matrix.kernel }}
         run: |
@@ -51,25 +51,40 @@ jobs:
           fastcall = os.environ["M68K_KERNEL_ABI"] == "fastcall"
           config.syms["CONF_WITH_MFASTCALL"].set_value(2 if fastcall else 0)
           assert config.syms["CONF_WITH_MFASTCALL"].str_value == ("y" if fastcall else "n")
-          for name in ("CONF_WITH_CDIS_SURFACES", "CONF_WITH_CUIS", "CONF_WITH_USER_CALLBACKS", "CONF_WITH_LIBAES"):
+          for name in ("CONF_WITH_CDIS_SURFACES", "CONF_WITH_CUIS", "CONF_WITH_USER_CALLBACKS",
+                       "CONF_WITH_LIBAES", "CONF_WITH_EXEC_REPLACE"):
               assert config.syms[name].str_value == "y", name
+          # Only the stack-ABI kernel supports public Pfork/Pvfork.
+          assert config.syms["CONF_WITH_FORK"].str_value == ("n" if fastcall else "y")
           config.write_config()
           PYCONFIG
-          make -j2 virt-m68k.elf
+          make -j2 all
           grep -qx '#define CONF_WITH_USER_CALLBACKS 1' obj/autoconf.h
-          for fastcall in OFF ON; do
-            make -j2 ORTHOTOS_SOURCE=paratos ORTHOTOS_FASTCALL="$fastcall" orthotos-boot-test
+          runtime=obj/ldso/runtime/GEMSYS/LIB/M68K
+          interpreter=obj/binfmt-root/BIN/para.tos
+          for abi in stack fastcall; do
+            fastcall=OFF
+            suffix=
+            if [ "$abi" = fastcall ]; then fastcall=ON; suffix=F; fi
+            libc="$runtime/LIBC$suffix.SO"
+            compat="$runtime/LIBCMPT$suffix.SO"
+            vdi="$runtime/LIBVDI$suffix.SO"
+            aes="$runtime/LIBAES$suffix.SO"
+            make -j2 ORTHOTOS_SOURCE=paratos ORTHOTOS_FASTCALL="$fastcall" \
+              orthotos-boot-files "$vdi" "$aes" "$runtime/LIBFT2$suffix.SO"
+            sh paratos/tests/orthotos/boot.sh "$PWD" "$interpreter" "$compat" "$libc" "$vdi" "$aes"
+            sh paratos/tests/orthotos/boot.sh "$PWD" "$interpreter" "$compat" "$libc"
+            sh paratos/tests/orthotos/desktop.sh "$PWD" "$interpreter" "$abi"
           done
 
   posix:
-    name: POSIX (${{ matrix.os }}, timing ${{ matrix.timing }}, threaded ${{ matrix.threaded }})
+    name: POSIX (ubuntu-latest, timing ${{ matrix.timing }}, threaded ${{ matrix.threaded }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
         timing: ['OFF', 'ON']
         threaded: ['OFF', 'ON']
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: >
@@ -78,6 +93,34 @@ jobs:
           -DM68K_THREADED_DISPATCH=${{ matrix.threaded }}
       - run: cmake --build build -j4
       - run: ctest --test-dir build --output-on-failure
+
+  posix-macos:
+    name: POSIX (macos-latest)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test timing and threaded dispatch variants
+        shell: bash
+        run: |
+          failed=0
+          for timing in OFF ON; do
+            for threaded in OFF ON; do
+              variant="timing $timing, threaded $threaded"
+              build="build/timing-$timing-threaded-$threaded"
+              echo "::group::$variant"
+              if cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release \
+                -DM68K_EMULATE_TIMING="$timing" -DM68K_THREADED_DISPATCH="$threaded" &&
+                cmake --build "$build" -j4 &&
+                ctest --test-dir "$build" --output-on-failure; then
+                echo "$variant passed"
+              else
+                echo "::error::$variant failed"
+                failed=1
+              fi
+              echo "::endgroup::"
+            done
+          done
+          exit "$failed"
 
   ptos:
     name: pTOS kernel (${{ matrix.arch }}${{ matrix.opaque_drag && ' opaque drag' || '' }})

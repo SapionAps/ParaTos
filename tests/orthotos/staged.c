@@ -8,6 +8,9 @@
 #include "pclone.h"
 #include "pexecve.h"
 #include "psetunimpl.h"
+#if CONF_WITH_EXEC_REPLACE
+#include "replacement.h"
+#endif
 #include "../socket_traps.h"
 #define STR_(n) #n
 #define STR(n) STR_(n)
@@ -66,6 +69,9 @@ static char tail[128];
 static char env[] = "X=staged\0";
 static const char vectors_path[] = "C:\\VECTORS.ELF";
 static char extended_tail[128] = {127};
+static const char staged_path[] = "C:\\STAGED.PRG";
+static const char *const vector_argv[] = {"custom name", "", "two words", "literal\"quote", NULL};
+static const char *const invalid_prg_env[] = {"KEY=two words", "", "FLAG=", NULL};
 
 static void replace_with_vectors(void)
 {
@@ -99,8 +105,33 @@ static void test_path_vectors(void)
 	pid = Pexec(100, vectors_path, extended_tail, extended);
 	CHECK(pid > 0 && (unsigned long)Pwaitpid(pid, 0, 0) == ((unsigned long)pid << 16 | 80));
 	CHECK(Pwaitpid(pid, 1, 0) == TOS_EFILNF);
-	CHECK(Pexec(0, "C:\\STAGED.PRG", replace, 0) == 78);
-	CHECK(trap_1_wwlll(GEMDOS_PEXECVE, 0, "C:\\STAGED.PRG", compact_argv, compact_env) == 81);
+	CHECK(Pexec(0, staged_path, replace, 0) == 78);
+	CHECK(trap_1_wwlll(GEMDOS_PEXECVE, 0, staged_path, compact_argv, compact_env) == 81);
+	CHECK(trap_1_wwlll(GEMDOS_PEXECVE, 0, staged_path, vector_argv, compact_env) == 77);
+	CHECK(trap_1_wwlll(GEMDOS_PEXECVE, 0, staged_path, vector_argv, invalid_prg_env) == 1);
+	pid = trap_1_wwlll(GEMDOS_PEXECVE, 100, staged_path, vector_argv, invalid_prg_env);
+	CHECK(pid > 0 && (unsigned long)Pwaitpid(pid, 0, 0) == ((unsigned long)pid << 16 | 1));
+#if CONF_WITH_EXEC_REPLACE
+	{
+		static char invalid_replace[128] = "\003BAD";
+		static char prg_replace[128] = "\003REP";
+		static const char *const elf_replace[] = {"replace-to-prg", NULL};
+		static const char *const empty_env[] = {NULL};
+		CHECK(Pexec(0, staged_path, invalid_replace, 0) == 1);
+		CHECK(Pexec(0, staged_path, prg_replace, 0) == REPLACEMENT_EXIT);
+		CHECK(trap_1_wwlll(GEMDOS_PEXECVE, 0, vectors_path, elf_replace, empty_env) == REPLACEMENT_EXIT);
+		Cconws("OrthoTOS PRG and ELF image replacement: PASS\r\n");
+#if CONF_WITH_FORK
+		{
+			static char prg_vfork[128] = "\003VFL";
+			static const char *const elf_vfork[] = {"vfork-to-prg", NULL};
+			CHECK(Pexec(0, staged_path, prg_vfork, 0) == 0);
+			CHECK(trap_1_wwlll(GEMDOS_PEXECVE, 0, vectors_path, elf_vfork, empty_env) == 0);
+			Cconws("OrthoTOS Pvfork mixed ELF and PRG replacement: PASS\r\n");
+		}
+#endif
+	}
+#endif
 	Cconws("OrthoTOS classic Pexec vectors and replacement: PASS\r\n");
 }
 
@@ -358,6 +389,35 @@ void graphics_child_aes(int accessory);
 
 void staged_test(BASEPAGE *bp, BASEPAGE *entry_basepage)
 {
+	unsigned long stack;
+	__asm__ volatile ("move.l %%sp,%0" : "=r"(stack));
+	CHECK(stack > (unsigned long)bp && stack < (unsigned long)bp->p_hitpa);
+	if (bp->p_cmdlin[0] == 127) {
+		static const char vector_env[] = "KEY=two words\0FLAG=\0ARGV=NULL:1\0"
+			"custom name\0 \0two words\0literal\"quote\0";
+		for (unsigned i = 0; i < sizeof(vector_env); i++)
+			CHECK(bp->p_env[i] == vector_env[i]);
+		Pterm(77);
+	}
+#if CONF_WITH_EXEC_REPLACE
+	if (bp->p_cmdlin[0] == 9 && (bp->p_cmdlin[1] == 'R' || bp->p_cmdlin[1] == 'W'))
+		Pterm(replacement_exit(bp->p_cmdlin + 1));
+	if (bp->p_cmdlin[0] == 3 && bp->p_cmdlin[1] == 'R' &&
+	    bp->p_cmdlin[2] == 'E' && bp->p_cmdlin[3] == 'P') {
+		replace_image(staged_path, 'R');
+		CHECK(0);
+	}
+#if CONF_WITH_FORK
+	if (bp->p_cmdlin[0] == 3 && bp->p_cmdlin[1] == 'V' &&
+	    bp->p_cmdlin[2] == 'F' && bp->p_cmdlin[3] == 'L')
+		Pterm(vfork_replace(vectors_path));
+#endif
+	if (bp->p_cmdlin[0] == 3 && bp->p_cmdlin[1] == 'B' &&
+	    bp->p_cmdlin[2] == 'A' && bp->p_cmdlin[3] == 'D') {
+		trap_1_wwlll(GEMDOS_PEXECVE, 200, staged_path, vector_argv, invalid_prg_env);
+		CHECK(0); /* Returning means the original image survived. */
+	}
+#endif
 	if (bp->p_cmdlin[0] == 3 && bp->p_cmdlin[1] == 'E' &&
 	    bp->p_cmdlin[2] == 'X' && bp->p_cmdlin[3] == 'V')
 		replace_with_vectors();

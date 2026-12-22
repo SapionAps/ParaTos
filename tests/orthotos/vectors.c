@@ -1,5 +1,8 @@
 /* Native recipient of a classic PRG's pathname launch. */
 #include <mint/mintbind.h>
+#if CONF_WITH_EXEC_REPLACE
+#include "replacement.h"
+#endif
 
 int check_vectors(int argc, const char *const argv[], const char *const envp[]);
 
@@ -31,6 +34,18 @@ static int equal(const char *actual, const char *expected)
 
 int check_vectors(int argc, const char *const argv[], const char *const envp[])
 {
+#if CONF_WITH_EXEC_REPLACE
+	if (argc == 1 && equal(argv[0], "replace-to-prg")) {
+		replace_image("C:\\STAGED.PRG", 'R');
+		return 11;
+	}
+	if (argc == 2 && argv[1][0] == 'W')
+		return replacement_exit(argv[1]);
+#if CONF_WITH_FORK
+	if (argc == 1 && equal(argv[0], "vfork-to-prg"))
+		return vfork_replace("C:\\STAGED.PRG");
+#endif
+#endif
 	if ((argc != 4 && argc != 5) || argv[argc] ||
 	    !equal(argv[1], "") || !equal(argv[2], "two words") ||
 	    !equal(argv[3], "literal\"quote") ||
