@@ -3,6 +3,31 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(PARATOS_TRACE_AES) && !defined(PARATOS_ORTHOTOS)
+#include <stdarg.h>
+#include <stdio.h>
+#include <unistd.h>
+
+static void trace_aes(const char *format, ...)
+{
+	char line[192];
+	va_list args;
+	va_start(args, format);
+	int length = vsnprintf(line, sizeof(line) - 2, format, args);
+	va_end(args);
+	if (length < 0)
+		return;
+	if (length > (int)sizeof(line) - 3)
+		length = sizeof(line) - 3;
+	line[length++] = '\r';
+	line[length++] = '\n';
+	(void)write(-2, line, length); /* GEMDOS AUX: */
+}
+#define AES_TRACE(...) trace_aes(__VA_ARGS__)
+#else
+#define AES_TRACE(...) ((void)0)
+#endif
+
 #include "aesopcodes.h"
 #include "../byteorder.h"
 #include "libaes_classic.h"
@@ -796,6 +821,8 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 	if (!word_span(control, 10))
 		return 1;
 	uint16_t opcode = m68k_read_memory_16(control);
+	AES_TRACE("ParaTos AES image=%08lx app=%d opcode=%u enter",
+	          (unsigned long)image, client ? client->global.ap_id : -1, opcode);
 	unsigned input_count, output_count = 1, address_count = 1, address_outputs = 0;
 	int layout = 0;
 	switch (opcode) {
@@ -999,6 +1026,8 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 	if (inputs < input_count || inputs > 16 || outputs < output_count || outputs > (font ? output_count : 7) ||
 	    addresses < address_count || addresses > (selector ? address_count : 3) ||
 	    declared_results != address_outputs) {
+		AES_TRACE("ParaTos AES opcode=%u rejected counts intin=%u intout=%u addrin=%u addrout=%u",
+		          opcode, inputs, outputs, addresses, declared_results);
 		*status = PTOS_ENOSYS;
 		return 1;
 	}
@@ -1021,6 +1050,7 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 		goto publish;
 	}
 	if (!client || client->guest_global != global || client_busy(client, opcode)) {
+		AES_TRACE("ParaTos AES opcode=%u rejected client context", opcode);
 		*status = PTOS_ENOSYS;
 		return 1;
 	}
@@ -1206,6 +1236,9 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 		} else if (opcode == OBJC_DRAW || opcode == MENU_BAR || opcode == MENU_ICHECK ||
 		           opcode == MENU_IENABLE || opcode == MENU_TNORMAL || opcode == MENU_TEXT) {
 			call.tree = m68k_read_memory_32(addrin);
+			if (opcode == MENU_BAR)
+				AES_TRACE("ParaTos AES menu_bar show=%d tree=%08lx",
+				          input[0], (unsigned long)call.tree);
 			if (opcode == MENU_TEXT)
 				call.text = m68k_read_memory_32(addrin + 4);
 		} else if (opcode == WIND_SET) {
@@ -1235,8 +1268,10 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 		}
 		if (!call_classic(client, run_native_call, &call))
 			return 1;
-		if (opcode == EVNT_MESAG && output[0])
+		if (opcode == EVNT_MESAG && output[0]) {
 			publish_message(message, &call);
+			AES_TRACE("ParaTos AES evnt_mesag message=%d", call.message[0]);
+		}
 		if (opcode == WIND_GET && output[0]) {
 			if (input[1] == WF_SCREEN) {
 				const uint32_t bytes = ((uint32_t)(uint16_t)output[3] << 16) | (uint16_t)output[4];
@@ -1272,10 +1307,14 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 		if ((input[0] & MU_MESAG) && !word_span(message, 16))
 			return 1;
 		classic_wait call = {.global = &client->global, .input = input, .output = output};
+		AES_TRACE("ParaTos AES evnt_multi wait mask=%04x", (unsigned)(uint16_t)input[0]);
 		if (!call_classic(client, wait_multi, &call))
 			return 1;
 		if ((output[0] & MU_MESAG) && word_span(message, 16))
 			publish_message(message, &call);
+		AES_TRACE("ParaTos AES evnt_multi events=%04x key=%04x message=%d",
+		          (unsigned)(uint16_t)output[0], (unsigned)(uint16_t)output[5],
+		          output[0] & MU_MESAG ? call.message[0] : -1);
 		goto publish;
 	}
 	case OBJC_CHANGE:
@@ -1437,6 +1476,8 @@ static int dispatch(uint32_t pb, int32_t *status, classic_client *client,
 		return 1;
 	}
 publish:
+	AES_TRACE("ParaTos AES image=%08lx opcode=%u result=%d",
+	          (unsigned long)image, opcode, output[0]);
 	for (unsigned i = 0; i < address_outputs; ++i)
 		m68k_write_memory_32(addrout + i * 4, results[i]);
 	for (unsigned i = 0; i < outputs; ++i)
@@ -1462,6 +1503,10 @@ long ortho_aes_dispatch(void *pb, BASEPAGE *bp)
 #else
 int ptos_aes_classic_dispatch(uint32_t pb, int32_t *status)
 {
-	return dispatch(pb, status, find_client(), &clients, ptos_process, NULL);
+	int handled = dispatch(pb, status, find_client(), &clients, ptos_process, NULL);
+	if (*status)
+		AES_TRACE("ParaTos AES image=%08lx pb=%08lx trap status=%ld",
+		          (unsigned long)ptos_process, (unsigned long)pb, (long)*status);
+	return handled;
 }
 #endif

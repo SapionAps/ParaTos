@@ -129,6 +129,11 @@ libaes owns the selector and writes the filter arguments into the next
 callback stack slot. The emulator calls the routine with three addresses.
 The native m68k interpreter uses the same dispatcher with native memory and callbacks.
 
+For AES diagnostics on ARM or x32, configure with -DPARATOS_TRACE_AES=ON
+and rebuild para.tos. The trace goes to GEMDOS AUX: (the QEMU serial log).
+It records each classic AES opcode and result, trap errors, menu installation
+arguments, and the event mask, key code and message number for evnt_multi.
+
 With FNTS support in the matching libaes headers and library, the adapter
 also exposes MagiC font selector calls 180 through 187 and enables query 7
 bit 2. libaes handles the classic font records, events and preview argument
