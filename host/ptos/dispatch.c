@@ -1,7 +1,7 @@
 #include "aes_classic.h"
 #include <stdlib.h>
 #include <string.h>
-#if defined(PARATOS_TRACE) || defined(PARATOS_TRACE_AES)
+#ifdef PARATOS_TRACE
 #include <stdio.h>
 #endif
 #include "m68k.h"
@@ -410,16 +410,6 @@ void dispatch_gem_trap(void)
 #endif
 	int32_t result = PTOS_ENOSYS;
 	uint32_t selector = m68k_get_reg(NULL, M68K_REG_D0);
-#ifdef PARATOS_TRACE_AES
-	if ((uint16_t)selector == AES_TRAP) {
-		uint32_t pb = m68k_get_reg(NULL, M68K_REG_D1);
-		if (!(pb & 1) && ptos_guest_range(pb, 4)) {
-			uint32_t control = m68k_read_memory_32(pb);
-			if (!(control & 1) && ptos_guest_range(control, 2))
-				fprintf(stderr, "AES opcode %u\n", m68k_read_memory_16(control));
-		}
-	}
-#endif
 #ifdef PARATOS_NATIVE_AES
 	if ((uint16_t)selector == AES_TRAP) {
 		if (ptos_defer_trap(dispatch_gem_trap)) return;
