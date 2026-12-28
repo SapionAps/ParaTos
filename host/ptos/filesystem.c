@@ -108,15 +108,10 @@ int32_t ptos_xattr(uint16_t flag, const char *path, uint32_t buffer)
 	return result;
 }
 
-int32_t ptos_stat_path(uint16_t flag, const char *path, uint32_t buffer)
+static void write_stat64(uint32_t buffer, const ptos_native_stat64 *value)
 {
-	ptos_native_stat64 value = {0};
-	if (!ptos_guest_range(buffer, sizeof(value))) return PTOS_EIMBA;
-	int32_t result = ptos_call(GEMDOS_OP_FSTAT64, (int16_t)flag, (intptr_t)path, (intptr_t)&value, 0);
-	if (result < 0) return result;
-
 #define WRITE_STAT(bits, field) \
-	m68k_write_memory_##bits(buffer + offsetof(ptos_native_stat64, field), value.field)
+	m68k_write_memory_##bits(buffer + offsetof(ptos_native_stat64, field), value->field)
 	WRITE_STAT(64, device);
 	WRITE_STAT(32, inode);
 	WRITE_STAT(32, mode);
@@ -135,9 +130,28 @@ int32_t ptos_stat_path(uint16_t flag, const char *path, uint32_t buffer)
 	WRITE_STAT(32, block_size);
 	WRITE_STAT(32, flags);
 	WRITE_STAT(32, generation);
-	for (unsigned i = 0; i < sizeof(value.reserved) / sizeof(value.reserved[0]); i++)
-		m68k_write_memory_32(buffer + offsetof(ptos_native_stat64, reserved) + i * 4, value.reserved[i]);
+	for (unsigned i = 0; i < sizeof(value->reserved) / sizeof(value->reserved[0]); i++)
+		m68k_write_memory_32(buffer + offsetof(ptos_native_stat64, reserved) + i * 4, value->reserved[i]);
 #undef WRITE_STAT
+}
+
+int32_t ptos_stat_path(uint16_t flag, const char *path, uint32_t buffer)
+{
+	ptos_native_stat64 value = {0};
+	if (!ptos_guest_range(buffer, sizeof(value))) return PTOS_EIMBA;
+	int32_t result = ptos_call(GEMDOS_OP_FSTAT64, (int16_t)flag, (intptr_t)path, (intptr_t)&value, 0);
+	if (result >= 0) write_stat64(buffer, &value);
+	return result;
+}
+
+int32_t ptos_stat_fd(int16_t fd, uint32_t buffer)
+{
+	int32_t handle = ptos_file_handle(fd);
+	if (handle == PTOS_EIHNDL) return handle;
+	ptos_native_stat64 value = {0};
+	if (!ptos_guest_range(buffer, sizeof(value))) return PTOS_EIMBA;
+	int32_t result = ptos_call(GEMDOS_OP_FFSTAT64, handle, (intptr_t)&value, 0, 0);
+	if (result >= 0) write_stat64(buffer, &value);
 	return result;
 }
 

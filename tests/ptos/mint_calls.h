@@ -1,6 +1,8 @@
 #pragma once
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
+#include <stdio.h>
+#include "../../tos_errors.h"
 
 enum { TEST_USR1 = 29, TEST_USR2 = 30, TEST_ONESHOT = 0x8000, TEST_NODEFER = 0x10 };
 struct test_action {
@@ -50,6 +52,18 @@ static int test_mint_calls(void)
 	Psignal(TEST_USR2, 0);
 	Psigsetmask(mask);
 	if (Fpipe(pipefds)) return 6;
+	/* MiNT's wire mode field uses 0120000 for a FIFO. */
+	for (unsigned i = 0; i < 2; i++) {
+		unsigned long stat[32] = {0};
+		long status = Ffstat64(pipefds[i], stat);
+		if (!i && status == TOS_ENOSYS) break; /* Older pTOS revisions. */
+		if (status || (stat[3] & 0170000) != 0120000) {
+			printf("guest Ffstat64 pipe fd %d: status %ld, mode %lo\n",
+				pipefds[i], status, stat[3]);
+			return 13;
+		}
+		if (i == 1) puts("pTOS guest pipe descriptor metadata: PASS");
+	}
 	struct test_pollfd ready = { pipefds[0], 1, 0xffff };
 	if (trap_1_wllll(0x194, (long)&ready, 1L, 0L, 0L) || ready.revents) return 7;
 	if (Fwrite(pipefds[1], 1, "Q") != 1) return 8;

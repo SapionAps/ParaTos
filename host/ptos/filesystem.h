@@ -19,7 +19,7 @@ typedef struct ptos_native_xattr {
 	uint32_t reserved2[2];
 } ptos_native_xattr;
 
-/* Native Fstat64 uses the FreeMiNT field offsets in host byte order. */
+/* Native Fstat64 and Ffstat64 use the FreeMiNT field offsets in host byte order. */
 typedef struct __attribute__((packed, aligned(2))) {
 	int64_t seconds;
 	uint32_t nanoseconds;
@@ -68,6 +68,7 @@ int32_t ptos_directory_read(uint16_t fn, int16_t size, int32_t handle,
 int32_t ptos_disk_free(uint32_t buffer, uint16_t drive);
 int32_t ptos_xattr(uint16_t flag, const char *path, uint32_t buffer);
 int32_t ptos_stat_path(uint16_t flag, const char *path, uint32_t buffer);
+int32_t ptos_stat_fd(int16_t fd, uint32_t buffer);
 void ptos_filesystem_drop(uint32_t owner);
 void ptos_filesystem_cleanup(void);
 void ptos_filesystem_select(ptos_search_state *state);

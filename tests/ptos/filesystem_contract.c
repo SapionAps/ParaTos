@@ -125,8 +125,9 @@ int filesystem_test_native(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intp
 		value->reserved2[0] = 0x2468ace0; value->reserved2[1] = 0x1122aabb;
 		break;
 	}
-	case GEMDOS_OP_FSTAT64: {
-		ptos_native_stat64 *value = (ptos_native_stat64 *)c;
+	case GEMDOS_OP_FSTAT64:
+	case GEMDOS_OP_FFSTAT64: {
+		ptos_native_stat64 *value = (ptos_native_stat64 *)(fn == GEMDOS_OP_FSTAT64 ? c : b);
 		*value = (ptos_native_stat64){
 			.device = 0x1122334455667788, .inode = 0x12345678, .mode = 0040755,
 			.special_device = 0x1020304050607080,
@@ -300,6 +301,26 @@ static void test_path_stat64(uint32_t sp, uint32_t out, uint32_t name)
 	assert(ptos_stat_path(1, first_path, PTOS_RAM_END - 127) == PTOS_EIMBA && !last_function);
 }
 
+static void test_fd_stat64(uint32_t sp, uint32_t out)
+{
+	memset(ptos_guest_buffer(out - 1, 130), 0xa7, 130);
+	m68k_write_memory_16(sp + 2, (uint16_t)-1);
+	m68k_write_memory_32(sp + 4, out);
+
+	error = PTOS_ENOSYS;
+	assert(invoke(sp, GEMDOS_OP_FFSTAT64) == PTOS_ENOSYS);
+	for (unsigned i = 0; i < 130; i++) assert(m68k_read_memory_8(out - 1 + i) == 0xa7);
+
+	error = 0;
+	assert(invoke(sp, GEMDOS_OP_FFSTAT64) == 0 && arguments[0] == -1);
+	assert(m68k_read_memory_32(out + 12) == 0040755);
+	assert(m68k_read_memory_64(out + 72) == 0x1020304050607);
+	assert(m68k_read_memory_8(out - 1) == 0xa7 && m68k_read_memory_8(out + 128) == 0xa7);
+
+	last_function = 0;
+	assert(ptos_stat_fd(-1, PTOS_RAM_END - 127) == PTOS_EIMBA && !last_function);
+}
+
 void test_filesystem(void)
 {
 	uint32_t previous = ptos_process;
@@ -310,6 +331,7 @@ void test_filesystem(void)
 	strcpy(ptos_guest_buffer(name, 32), "C:/SEARCH/*.TXT");
 	strcpy(ptos_guest_buffer(link, 32), "C:/TARGET");
 	test_path_stat64(sp, out, name);
+	test_fd_stat64(sp, out);
 	test_pseudo_handle_traps(sp, out);
 	m68k_write_memory_32(bp + BP_DTA, out);
 	m68k_write_memory_32(other + BP_DTA, out); /* same address, different guest */
