@@ -278,6 +278,7 @@ void dispatch_gemdos_trap(void)
 			fn == GEMDOS_OP_DXREADDIR ? lng(sp, 12) : 0,
 			fn == GEMDOS_OP_DXREADDIR ? lng(sp, 16) : 0); break;
 	case GEMDOS_OP_FXATTR: r = ptos_xattr(word(sp, 2), (const char *)path(lng(sp, 4), p1), lng(sp, 8)); break;
+	case GEMDOS_OP_FSTAT64: r = ptos_stat_path(word(sp, 2), (const char *)path(lng(sp, 4), p1), lng(sp, 8)); break;
 	case GEMDOS_OP_DPATHCONF: r = ptos_call(fn, path(lng(sp, 2), p1), (int16_t)word(sp, 6), 0, 0); break;
 	case GEMDOS_OP_DREADLABEL: {
 		int16_t size = word(sp, 10);

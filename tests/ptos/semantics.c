@@ -160,10 +160,28 @@ static long supervisor(void)
 	return 23;
 }
 
+static int check_cwd_metadata(void)
+{
+	/* The guest STAT starts with the 64-bit device, inode and mode. Bash
+	 * compares this identity with entries discovered from the parent. */
+	unsigned long current[32], parent[32], candidate[32];
+	long status = trap_1_wwll(0x14b, 0, (long)".", (long)current);
+	if (status == TOS_ENOSYS) return 1; /* older kernels use Fxattr */
+	if (status || (current[3] & 0170000) != 0040000 ||
+		trap_1_wwll(0x14b, 0, (long)"..", (long)parent) ||
+		trap_1_wwll(0x14b, 1, (long)"../PTOSDEMO", (long)candidate))
+		return 0;
+	if (!memcmp(current, parent, 3 * sizeof(long)) ||
+		memcmp(current, candidate, 3 * sizeof(long))) return 0;
+	puts("pTOS guest current-directory metadata: PASS");
+	return 1;
+}
+
 static int native_launch(void)
 {
 	Dsetdrv(2); /* The boot volume can differ from the kernel's initial U: root. */
 	if (Dcreate("C:/PTOSDEMO") || Dsetpath("C:/PTOSDEMO")) return 1;
+	if (!check_cwd_metadata()) return 14;
 	long fd = Fcreate("shared.tmp", 0);
 	if (fd < 0 || Fwrite((short)fd, 5, "guest") != 5) return 2;
 	char tail[128] = {0};
