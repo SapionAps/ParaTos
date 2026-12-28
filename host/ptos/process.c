@@ -176,6 +176,7 @@ int32_t ptos_go(uint32_t bp, int take_ownership)
 	m68k_write_memory_32(bp + BP_PARENT, ptos_process);
 	ptos_process = bp;
 	super->floor = super->depth;
+	m68k_reset_fpu();
 	start_cpu(bp,supervisor);
 	return 0;
 }

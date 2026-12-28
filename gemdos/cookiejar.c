@@ -128,6 +128,6 @@ void InitCookieJar(void)
 	m68k_write_memory_32(base+4, numCookies);
 	WriteCookie(0x4d694e54, 0x200); // MiNT
 	WriteCookie(0x5f435055, 20); // _CPU => 20
-	WriteCookie(0x5f465055, 0); // _FPU => none
+	WriteCookie(0x5f465055, M68K_68881_COOKIE);
 	WriteCookie(0x5f4d4348, 0x60000); // _MCH => 6/0 (paraTos specific)
 }

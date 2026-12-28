@@ -15,6 +15,57 @@ static char empty_tail[128];
 extern char **environ;
 enum { SS_OSFEATURES = 7 };
 
+#ifdef PTOS_TEST_FORK
+static volatile int fork_global;
+
+static int check_fork(int wait_for_exit)
+{
+	volatile int local = 17;
+	fork_global = 19;
+	int parent = Pgetpid();
+	long fd = Fcreate("C:/FORK.TMP", 0);
+	long cursor = trap_1_wlw(0x128, (long)"C:/", 1);
+	if (fd < 0 || cursor < 0) return 1;
+	long child = wait_for_exit ? Pvfork() : Pfork();
+	if (!child)
+	{
+		if (Pgetpid() == parent || Pgetppid() != parent || local != 17 || fork_global != 19)
+			return 2;
+		if (trap_1_wl(0x12b, cursor) != TOS_EIHNDL) return 3;
+		long child_file = Fcreate("C:/FORKCH.TMP", 0);
+		if (child_file < 0 || Fwrite((short)child_file, 1, "x") != 1 ||
+			Fclose((short)child_file) || Fdelete("C:/FORKCH.TMP")) return 3;
+		local = fork_global = 0;
+		if (Fwrite((short)fd, 1, "x") != 1 || Fclose((short)fd)) return 3;
+		Pterm(23);
+	}
+	/* Pvfork must already have released a terminated child. The parent's
+	 * descriptor still exists and shares the child's updated file position. */
+	if (child <= 0 ||
+		Pwaitpid((short)child, wait_for_exit ? 1 : 0, NULL) != ((child << 16) | 23))
+		return 4;
+	if (local != 17 || fork_global != 19 || Pgetpid() != parent) return 5;
+	if (Fseek(0, (short)fd, 1) != 1 || Fclose((short)fd) || Fdelete("C:/FORK.TMP") ||
+		trap_1_wl(0x12a, cursor) || trap_1_wl(0x12b, cursor)) return 6;
+	return 0;
+}
+
+#ifdef PTOS_TEST_EXEC_REPLACEMENT
+static int check_vfork_exec(void)
+{
+	long child = Pvfork();
+	if (!child)
+	{
+		char env[40] = {0};
+		snprintf(env, sizeof(env) - 1, "PARATOS_REPLACE_TEST=%d", Pgetpid());
+		Pexec(200, "C:/NATIVE.TOS", empty_tail, env);
+		Pterm(1);
+	}
+	return child > 0 && Pwaitpid((short)child, 0, NULL) == ((child << 16) | 24);
+}
+#endif
+#endif
+
 static int check_mxalloc(void)
 {
 	/* FreeMiNT ignores the historical 0x08 bit called MX_MPROT in the headers. */
@@ -111,6 +162,7 @@ static long supervisor(void)
 
 static int native_launch(void)
 {
+	Dsetdrv(2); /* The boot volume can differ from the kernel's initial U: root. */
 	if (Dcreate("C:/PTOSDEMO") || Dsetpath("C:/PTOSDEMO")) return 1;
 	long fd = Fcreate("shared.tmp", 0);
 	if (fd < 0 || Fwrite((short)fd, 5, "guest") != 5) return 2;
@@ -168,8 +220,9 @@ int main(void)
 	if (mode != -1 || Super(1L) != 0) return 3;
 	if (*(volatile unsigned long *)0x42e != 0x01000000UL) return 4;
 	if (*(volatile unsigned long *)0x436 != 0x01000000UL) return 4;
-	long cpu = -1;
+	long cpu = -1, fpu = -1;
 	if (Ssystem(S_GETCOOKIE, 0x5f435055L, &cpu) || cpu != 20) return 5;
+	if (Ssystem(S_GETCOOKIE, 0x5f465055L, &fpu) || fpu != 0x00040000L) return 5;
 	long capacity = -1, tag = -1;
 	if (Ssystem(S_GETCOOKIE, 0L, &capacity) || capacity != 3 ||
 		Ssystem(S_GETCOOKIE, 1L, &tag) || tag != 0x5f435055L ||
@@ -194,6 +247,17 @@ int main(void)
 	for (int i = 0; i < 3; i++)
 		if (overlay(4) || overlay(6)) return 12;
 	if (Ddelete("C:/OVLTEST")) return 17;
+#ifdef PTOS_TEST_FORK
+	for (int vfork = 0; vfork <= 1; vfork++)
+	{
+		int result = check_fork(vfork);
+		if (result) { printf("guest %s check: %d\n", vfork ? "Pvfork" : "Pfork", result); return 33; }
+	}
+#ifdef PTOS_TEST_EXEC_REPLACEMENT
+	if (!check_vfork_exec()) { puts("guest Pvfork replacement check failed"); return 33; }
+#endif
+	puts("pTOS guest Pfork and Pvfork: PASS");
+#endif
 	int native = native_launch();
 	if (native) { printf("native launch check: %d\n", native); return 13; }
 #ifdef PTOS_TEST_MINT_CALLS

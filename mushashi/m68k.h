@@ -39,6 +39,8 @@
 #define M68K_THREAD_LOCAL _Thread_local
 #endif
 
+#define M68K_68881_COOKIE 0x00040000u
+
 
 /* ======================================================================== */
 /* ============================= CONFIGURATION ============================ */
@@ -296,6 +298,7 @@ void m68k_init(void);
  *       M68K_CPU_TYPE_68000.
  */
 void m68k_pulse_reset(void);
+void m68k_reset_fpu(void);
 
 /* Execute with a positive budget. The argument and return value are CPU
  * cycles with M68K_EMULATE_TIMING, or dispatched opcodes otherwise.

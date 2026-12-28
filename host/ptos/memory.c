@@ -34,7 +34,8 @@ void ptos_memory_reset_low(void)
 	m68k_write_memory_32(0x5a0, 0x1000);
 	m68k_write_memory_32(0x1000, 0x5f435055); /* _CPU = 68020 */
 	m68k_write_memory_32(0x1004, 20);
-	m68k_write_memory_32(0x1008, 0x5f465055); /* _FPU = none */
+	m68k_write_memory_32(0x1008, 0x5f465055); /* _FPU = 68881 */
+	m68k_write_memory_32(0x100c, M68K_68881_COOKIE);
 	m68k_write_memory_32(0x1010, 0);
 	m68k_write_memory_32(0x1014, 3);
 }

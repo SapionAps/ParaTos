@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "m68k.h"
@@ -164,6 +165,49 @@ static void trapv_68020_frame(void)
 	assert(m68k_read_memory_32(STACK - 4) == CODE);
 }
 
+static void fpu_68020(void)
+{
+	const uint16_t words[] = {
+		0xf200, 0x4000, /* fmove.l d0,fp0 */
+		0xf201, 0x4080, /* fmove.l d1,fp1 */
+		0xf200, 0x0423, /* fmul.x fp1,fp0 */
+		0xf227, 0xe003, /* fmovem.x fp0-fp1,-(sp) */
+		0xf202, 0x4000, /* fmove.l d2,fp0 */
+		0xf202, 0x4080, /* fmove.l d2,fp1 */
+		0xf21f, 0xd0c0, /* fmovem.x (sp)+,fp0-fp1 */
+		0xf203, 0x6000, /* fmove.l fp0,d3 */
+		0xf204, 0x6080, /* fmove.l fp1,d4 */
+		0xf200, 0x00b8, /* fcmp.x fp0,fp1 */
+		0xf294, 0x0004, /* fblt past the next instruction */
+		0x76ff,         /* moveq #-1,d3 (skipped) */
+		0xf327,         /* fsave -(sp) */
+		0xf35f,         /* frestore (sp)+ */
+		0xf280, 0x0000, /* fnop */
+	};
+	start(M68K_CPU_TYPE_68020, words, sizeof(words) / sizeof(words[0]));
+	m68k_set_reg(M68K_REG_D0, 3);
+	m68k_set_reg(M68K_REG_D1, 4);
+	m68k_set_reg(M68K_REG_D2, 0);
+	for (int i = 0; i < 3; i++) m68k_execute(1);
+	void *context = malloc(m68k_context_size());
+	assert(context);
+	m68k_get_context(context);
+	m68k_pulse_reset();
+	m68k_set_context(context);
+	free(context);
+	for (int i = 0; i < 8; i++) m68k_execute(1);
+	assert(reg(M68K_REG_PC) == CODE + 46);
+	assert(reg(M68K_REG_SP) == STACK);
+	assert(reg(M68K_REG_D3) == 12 && reg(M68K_REG_D4) == 4);
+	m68k_execute(1);
+	assert(reg(M68K_REG_SP) == STACK - 28);
+	assert(m68k_read_memory_32(STACK - 28) == 0x1f180000);
+	m68k_execute(1);
+	assert(reg(M68K_REG_SP) == STACK);
+	m68k_execute(1);
+	assert(reg(M68K_REG_PC) == CODE + sizeof(words));
+}
+
 static void stop_and_interrupt(void)
 {
 	const uint16_t words[] = {0x4e72, 0x2000, 0x4e71}; /* stop #$2000; nop */
@@ -267,6 +311,7 @@ int main(void)
 	scaled_pc_indexed_jump();
 	full_indexed_address();
 	trapv_68020_frame();
+	fpu_68020();
 	stop_and_interrupt();
 	timeslice();
 #if M68K_EMULATE_ADDRESS_ERROR

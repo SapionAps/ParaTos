@@ -792,8 +792,14 @@ typedef unsigned int uint;
 /* =============================== PROTOTYPES ============================= */
 /* ======================================================================== */
 
+#include "softfloat/milieu.h"
+#include "softfloat/softfloat.h"
+
 typedef struct
 {
+	floatx80 fp[8];
+	uint fpcr, fpsr, fpiar;
+	int fpu_idle;
 	uint cpu_type;     /* CPU Type: 68000, 68010, 68EC020, or 68020 */
 	uint dar[16];      /* Data and Address Registers */
 	uint ppc;		   /* Previous program counter */
@@ -1844,9 +1850,16 @@ INLINE void m68ki_exception_1010(void)
 	USE_CYCLES(CYC_EXCEPTION[EXCEPTION_1010] - CYC_INSTRUCTION[REG_IR]);
 }
 
+int m68ki_fpu_execute(void);
+
 /* Exception for F-Line instructions */
 INLINE void m68ki_exception_1111(void)
 {
+#ifndef PARATOS_M68K_NATIVE
+	if (CPU_TYPE_IS_020_PLUS(CPU_TYPE) && (REG_IR & 0xfe00) == 0xf200 &&
+		m68ki_fpu_execute())
+		return;
+#endif
 	dispatch_line_f();
 #if 0
 	uint sr;

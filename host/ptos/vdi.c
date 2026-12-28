@@ -12,6 +12,14 @@ typedef struct workstation {
 } workstation;
 static workstation *workstations;
 
+int ptos_vdi_has_workstations(void)
+{
+#ifdef PARATOS_PTOS_VDI
+	if (ptos_linea_has_state()) return 1;
+#endif
+	return workstations != NULL;
+}
+
 #ifdef PARATOS_NATIVE_AES
 int ptos_vdi_owns(int16_t handle)
 {

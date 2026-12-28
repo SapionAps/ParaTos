@@ -10,6 +10,12 @@ direct HW access or attempt to patch the OS trap vectors.
 ParaTos uses the Mushashi m68000 emulator in order to emulate the CPU and is
 originally inspired by Vincent Riviere's 68kemu, which allows running applications compiled for m68020 CPU on TOS machines featuring a different physical CPU.
 
+The Linux, macOS and native ARM/x32 pt/OS builds emulate a 68881 alongside the
+68020. The software FPU covers binary data transfers, arithmetic, conversions,
+comparisons, conditional instructions and idle save/restore frames. Packed
+decimal, transcendental instructions and enabled floating-point exception
+delivery are outside this model.
+
 # Building and running
 
 ParaTos uses cmake to build the project. The following should work:

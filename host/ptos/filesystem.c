@@ -242,3 +242,10 @@ void ptos_filesystem_retire(ptos_search_state *state)
 		free(p);
 	}
 }
+
+void ptos_filesystem_fork_child(void)
+{
+	/* The kernel omits these close-on-fork bindings from the child. Discard
+	 * their copied metadata without closing descriptors in the child table. */
+	ptos_filesystem_retire(current);
+}

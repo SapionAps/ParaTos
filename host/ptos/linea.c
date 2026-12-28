@@ -27,6 +27,11 @@ typedef struct linea {
 
 static linea *instances;
 
+int ptos_linea_has_state(void)
+{
+	return instances != NULL;
+}
+
 static int guest_range(uint32_t address, uint32_t bytes, int writing)
 {
 	(void)writing;

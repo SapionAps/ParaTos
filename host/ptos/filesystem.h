@@ -55,3 +55,4 @@ void ptos_filesystem_drop(uint32_t owner);
 void ptos_filesystem_cleanup(void);
 void ptos_filesystem_select(ptos_search_state *state);
 void ptos_filesystem_retire(ptos_search_state *state);
+void ptos_filesystem_fork_child(void);
