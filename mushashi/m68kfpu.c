@@ -273,6 +273,8 @@ static int move_constant(uint id, floatx80 *value)
 	if (id >= sizeof(rom) / sizeof(rom[0]) || !rom[id].exponent) return 0;
 	uint64_t extra = rom[id].fraction != EXACT;
 	if (rom[id].fraction == GUARD_STICKY) extra |= FPU_INT_BIT;
+	/* FMOVECR rounds the mantissa using FPCR's precision and direction,
+	 * and reports INEX2 for discarded bits (MC68881/MC68882 UM, pp. 4-72, 6-15). */
 	*value = roundAndPackFloatx80(floatx80_rounding_precision,
 		0, rom[id].exponent, rom[id].significand, extra);
 	return 1;

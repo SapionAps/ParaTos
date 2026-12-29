@@ -277,6 +277,21 @@ static void fpu_constants(void)
 	run_fpu(0x5c3f, 0, &state);
 	assert(state.fp[0].sign_exponent == 0x7525);
 	assert(state.fp[0].significand == UINT64_C(0xc460530000000000));
+
+	/* 10^16 fits a double mantissa exactly. Single precision rounds it and
+	 * sets both INEX2 and accrued inexact, preserving the quotient byte. */
+	state.fpcr = 0x80; /* nearest, double precision */
+	state.fpsr = 0x015a0280; /* previous NAN, quotient, INEX2 and accrued invalid */
+	run_fpu(0x5c37, 0, &state); /* fmovecr.x #$37,fp0 */
+	assert(state.fp[0].sign_exponent == 0x4034);
+	assert(state.fp[0].significand == UINT64_C(0x8e1bc9bf04000000));
+	assert(state.fpsr == 0x005a0080);
+
+	state.fpcr = 0x40; /* nearest, single precision */
+	run_fpu(0x5c37, 0, &state);
+	assert(state.fp[0].sign_exponent == 0x4034);
+	assert(state.fp[0].significand == UINT64_C(0x8e1bca0000000000));
+	assert(state.fpsr == 0x005a0288);
 }
 
 static void fpu_remainder(void)
