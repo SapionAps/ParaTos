@@ -94,7 +94,7 @@ void dispatch_gemdos_trap(void)
 	if (ptos_task_aes_in_callback()) {
 		if (fn == GEMDOS_OP_PTERM || fn == GEMDOS_OP_PTERM0)
 			ptos_task_aes_terminate(fn == GEMDOS_OP_PTERM ? word(sp, 2) : 0);
-		if (fn == GEMDOS_OP_PEXEC) {
+		if (fn == GEMDOS_OP_PEXEC || fn == GEMDOS_OP_PFORK || fn == GEMDOS_OP_PVFORK) {
 			m68k_set_reg(M68K_REG_D0, PTOS_ENOSYS);
 			return;
 		}
@@ -103,7 +103,8 @@ void dispatch_gemdos_trap(void)
 	/* These handlers can join or suspend the native thread. Finish the
 	 * Musashi timeslice first so peers cannot overwrite its scratch state. */
 	if (((fn >= GEMDOS_OP_FSOCKET && fn <= GEMDOS_OP_FSHUTDOWN) || blocking_io(fn) || fn == GEMDOS_OP_PEXEC || fn == GEMDOS_OP_SYIELD || fn == GEMDOS_OP_PWAIT ||
-		fn == GEMDOS_OP_PWAIT3 || fn == GEMDOS_OP_PWAITPID) &&
+		fn == GEMDOS_OP_PWAIT3 || fn == GEMDOS_OP_PWAITPID ||
+		fn == GEMDOS_OP_PFORK || fn == GEMDOS_OP_PVFORK) &&
 		ptos_defer_trap(dispatch_gemdos_trap)) return;
 #ifdef PARATOS_TRACE
 	fprintf(stderr, "guest GEMDOS %04x\n", fn);
@@ -277,6 +278,8 @@ void dispatch_gemdos_trap(void)
 			fn == GEMDOS_OP_DXREADDIR ? lng(sp, 12) : 0,
 			fn == GEMDOS_OP_DXREADDIR ? lng(sp, 16) : 0); break;
 	case GEMDOS_OP_FXATTR: r = ptos_xattr(word(sp, 2), (const char *)path(lng(sp, 4), p1), lng(sp, 8)); break;
+	case GEMDOS_OP_FFSTAT64: r = ptos_stat_fd((int16_t)word(sp, 2), lng(sp, 4)); break;
+	case GEMDOS_OP_FSTAT64: r = ptos_stat_path(word(sp, 2), (const char *)path(lng(sp, 4), p1), lng(sp, 8)); break;
 	case GEMDOS_OP_DPATHCONF: r = ptos_call(fn, path(lng(sp, 2), p1), (int16_t)word(sp, 6), 0, 0); break;
 	case GEMDOS_OP_DREADLABEL: {
 		int16_t size = word(sp, 10);
@@ -321,6 +324,8 @@ void dispatch_gemdos_trap(void)
 	case GEMDOS_OP_DGETPATH: r = ptos_call(fn, (intptr_t)ptos_guest_buffer(lng(sp, 2), 128), word(sp, 6), 0, 0); break;
 	case GEMDOS_OP_MFREE: r = ptos_free(lng(sp, 2)); break;
 	case GEMDOS_OP_MSHRINK: r = ptos_shrink(lng(sp, 4), (int32_t)lng(sp, 8)); break;
+	case GEMDOS_OP_PFORK:
+	case GEMDOS_OP_PVFORK: r = ptos_task_fork(fn); break;
 	case GEMDOS_OP_PEXEC: {
 		uint32_t caller = ptos_process;
 		r = ptos_exec(word(sp, 2), lng(sp, 4), lng(sp, 8), lng(sp, 12));
@@ -436,4 +441,4 @@ void dispatch_line_a(void)
 	ptos_fault(m68k_get_reg(NULL, M68K_REG_PC), "Line-A is not supported");
 #endif
 }
-void dispatch_line_f(void) { ptos_fault(m68k_get_reg(NULL, M68K_REG_PC), "FPU is not supported"); }
+void dispatch_line_f(void) { ptos_fault(m68k_get_reg(NULL, M68K_REG_PPC), "unsupported Line-F instruction"); }

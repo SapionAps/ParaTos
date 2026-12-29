@@ -242,8 +242,8 @@ errors, including ENOSYS, return unchanged in guest D0. Signed non-positive
 Dgetcwd/Freadlink lengths use a native scratch buffer and still reach the kernel,
 so native ERANGE/ENOSYS is preserved. Converted output is
 committed only on success. Unknown structure/command ABIs still need explicit
-adapters. Stat64 and networking remain follow-ups.
-Full MiNT libc startup is not yet supported.
+adapters. Path-based Fstat64 (0x14b) converts native metadata to the FreeMiNT
+big-endian layout, including the device and inode used for directory walks.
 
 Fpipe and Fsocketpair call the legacy kernel entries and write two guest-order
 WORD handles. The legacy Frecvmsg entry reserves WORD-sized descriptor results
@@ -311,6 +311,16 @@ PROCESS ID to child_pid. Pgetpid, Pgetppid and Pwaitpid use the kernel's IDs
 and relationships, including Pexec(100) children. The synchronous GO modes
 return the full Pterm word. Native Pexecve(0) supplies a managed child.
 Kernels without Pclone retain the legacy in-place modes 4/6.
+
+Pfork (0x11b) and Pvfork (0x113) return to the guest instruction following the
+GEMDOS trap. The native kernel snapshots the interpreter and private guest RAM
+with copy-on-write. The child sees D0 = 0 and owns its own native PID.
+Pwaitpid collects that PID and status. Pvfork suspends the parent until the
+child exits or commits an executable replacement, using pTOS's private-memory
+semantics. The caller needs a standalone guest with no staged workers,
+in-place overlays or active GEM session. The kernel inherits current directories
+and eligible descriptors. The child discards the emulator's private directory
+and search cursors, which ParaTOS opens with close-on-fork.
 
 Each cloned PROCESS inherits descriptor numbers and shares the underlying
 open-file positions. Later close, duplicate and rebind operations affect

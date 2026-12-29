@@ -61,6 +61,8 @@ static int external_exit;
 static int signal_io_test;
 static int legacy_fd_test;
 static uint32_t signal_io_mask;
+enum { REUSED_FORK_PID = 43, OLD_FORK_SIGNAL = 29, NEW_FORK_SIGNAL = 30 };
+static int32_t fork_signal_test_pid;
 static int console_pipe[2];
 static int console_waiting;
 static int current_drive = 2;
@@ -228,6 +230,21 @@ int32_t ptos_call(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d)
 	{
 	case GEMDOS_OP_PSIGBLOCK:
 		return signal_io_test ? (int32_t)signal_io_mask : PTOS_ENOSYS;
+	case GEMDOS_OP_PSIGACTION:
+		return fork_signal_test_pid && b ? 0 : PTOS_ENOSYS;
+	case GEMDOS_OP_PSIGSETMASK: {
+		if (!fork_signal_test_pid) return PTOS_ENOSYS;
+		uint32_t old = signal_io_mask;
+		signal_io_mask = a;
+		return old;
+	}
+	case GEMDOS_OP_PFORK:
+	case GEMDOS_OP_PVFORK:
+		if (!fork_signal_test_pid) return PTOS_ENOSYS;
+		fork_signal_test_pid = REUSED_FORK_PID;
+		/* A native callback can run before the child returns from fork. */
+		ptos_signal_post(REUSED_FORK_PID, NEW_FORK_SIGNAL);
+		return 0;
 	case GEMDOS_OP_FPOLL_TIME64:
 		if (!signal_io_test) return PTOS_ENOSYS;
 		assert((uint32_t)c == (signal_io_mask ? UINT32_MAX : 0));
@@ -281,6 +298,7 @@ int32_t ptos_call(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d)
 	case GEMDOS_OP_PGETPID:
 		if (native_self && external_exit == EXIT_WITH_CPU_LOCK)
 			return ptos_call(GEMDOS_OP_PTERM, -32, 0, 0, 0);
+		if (fork_signal_test_pid) return fork_signal_test_pid;
 		return native_self ? native_self->pid : 42;
 	case GEMDOS_OP_PKILL: {
 		if (b) return PTOS_ENOSYS;
@@ -479,6 +497,87 @@ static void test_late_signal_before_native_io(void)
 	ptos_signal_bind(NULL, 0);
 	signal_io_mask = 0;
 	signal_io_test = 0;
+}
+
+static void test_fork_signal_pid_reuse(uint16_t fn)
+{
+	reset();
+	const unsigned char guest[] = {
+		0x2f,0x3c, 0,0,0,0, 0x3f,0x3c, 0,OLD_FORK_SIGNAL, /* old signal's handler */
+		0x3f,0x3c, 0x01,0x12, 0x4e,0x41, 0x50,0x8f,       /* Psignal; addq.l #8,sp */
+		0x2f,0x3c, 0,0,0,0, 0x3f,0x3c, 0,NEW_FORK_SIGNAL, /* new signal's handler */
+		0x3f,0x3c, 0x01,0x12, 0x4e,0x41, 0x50,0x8f,
+		0x3f,0x3c, 0,0, 0x4e,0x41,                        /* Pfork or Pvfork */
+		0x3f,0x3c, 0,37, 0x3f,0x3c, 0,0x4c, 0x4e,0x41,   /* no signal */
+		0x3f,0x3c, 0,38, 0x3f,0x3c, 0,0x4c, 0x4e,0x41,   /* stale signal */
+		0x3f,0x3c, 0,39, 0x3f,0x3c, 0,0x4c, 0x4e,0x41,   /* new signal */
+	};
+	uint32_t bp = load_fixture(guest, sizeof(guest));
+	uint32_t code = m68k_read_memory_32(bp + BP_TEXT);
+	m68k_write_memory_32(code + 2, code + sizeof(guest) - 20);
+	m68k_write_memory_32(code + 20, code + sizeof(guest) - 10);
+	m68k_write_memory_16(code + 38, fn);
+
+	signal_io_test = 1;
+	fork_signal_test_pid = 42;
+	ptos_signal_post(REUSED_FORK_PID, OLD_FORK_SIGNAL);
+	assert(ptos_run_program(bp) == 39);
+	ptos_signal_forget(REUSED_FORK_PID);
+	fork_signal_test_pid = 0;
+	signal_io_test = 0;
+	signal_io_mask = 0;
+}
+
+static int32_t signal_test_mask(uint32_t mask)
+{
+	(void)mask;
+	return 0;
+}
+
+static void test_signal_fpu_state(void)
+{
+	const uint32_t pc = PTOS_ALLOC_START + 0x100, sp = pc + 0x200;
+	guest_signals signals = {0};
+	const guest_signal_ops ops = {.range = ptos_guest_range, .mask = signal_test_mask};
+	signals.actions[29].handler = pc + 2;
+	signals.actions[30].handler = pc + 4;
+	m68k_init();
+	m68k_set_cpu_type(M68K_CPU_TYPE_68020);
+	m68k_pulse_reset();
+	m68k_set_reg(M68K_REG_SR, 0);
+	m68k_set_reg(M68K_REG_PC, pc);
+	m68k_set_reg(M68K_REG_SP, sp);
+
+	m68k_fpu_state original = {.fpcr = 0x30, .fpsr = 0x08010208, .fpiar = pc, .idle = 1};
+	for (unsigned i = 0; i < 8; i++)
+	{
+		original.fp[i].sign_exponent = 0xbfff + i;
+		original.fp[i].significand = UINT64_C(0x8000000000000000) + i;
+	}
+	m68k_set_fpu_state(&original);
+	assert(guest_signal_deliver(&signals, &ops, 29, 0) == 1);
+	m68k_reset_fpu();
+	assert(guest_signal_deliver(&signals, &ops, 30, 0) == 1);
+	m68k_set_fpu_state(&original);
+	m68k_set_reg(M68K_REG_PC, m68k_read_memory_32(m68k_get_reg(NULL, M68K_REG_SP)) + 6);
+	assert(guest_signal_return(&signals, &ops) == 1);
+	m68k_fpu_state restored;
+	m68k_get_fpu_state(&restored);
+	assert(!restored.fpcr && !restored.fpsr && !restored.fpiar && !restored.idle);
+	assert(restored.fp[0].sign_exponent == 0x7fff && restored.fp[0].significand == UINT64_MAX);
+
+	m68k_set_reg(M68K_REG_PC, m68k_read_memory_32(m68k_get_reg(NULL, M68K_REG_SP)) + 6);
+	assert(guest_signal_return(&signals, &ops) == 1);
+	assert(m68k_get_reg(NULL, M68K_REG_PC) == pc && m68k_get_reg(NULL, M68K_REG_SP) == sp);
+	assert(signals.depth == 0);
+	m68k_get_fpu_state(&restored);
+	assert(restored.fpcr == original.fpcr && restored.fpsr == original.fpsr);
+	assert(restored.fpiar == original.fpiar && restored.idle == original.idle);
+	for (unsigned i = 0; i < 8; i++)
+	{
+		assert(restored.fp[i].sign_exponent == original.fp[i].sign_exponent);
+		assert(restored.fp[i].significand == original.fp[i].significand);
+	}
 }
 
 static void test_legacy_fd_translation(void)
@@ -1240,6 +1339,9 @@ int main(int argc, char **argv)
 	test_memory();
 	test_keytbl();
 	test_late_signal_before_native_io();
+	test_fork_signal_pid_reuse(GEMDOS_OP_PFORK);
+	test_fork_signal_pid_reuse(GEMDOS_OP_PVFORK);
+	test_signal_fpu_state();
 	test_legacy_fd_translation();
 	test_counter_wrap();
 	test_arguments();

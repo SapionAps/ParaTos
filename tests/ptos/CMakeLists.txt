@@ -3,6 +3,8 @@ set_source_files_properties(${MUSASHI_GENERATED_SOURCES} PROPERTIES GENERATED TR
 add_library(mushashi_ptos STATIC
 	${PROJECT_SOURCE_DIR}/mushashi/m68kcpu.c
 	${PROJECT_SOURCE_DIR}/mushashi/m68kdasm.c
+	${PROJECT_SOURCE_DIR}/mushashi/m68kfpu.c
+	${PROJECT_SOURCE_DIR}/mushashi/softfloat/softfloat.c
 	${MUSASHI_GENERATED_SOURCES})
 target_include_directories(mushashi_ptos PRIVATE ${PROJECT_SOURCE_DIR}/mushashi ${PROJECT_BINARY_DIR}/mushashi)
 target_compile_definitions(mushashi_ptos PRIVATE PARATOS_PTOS=1)

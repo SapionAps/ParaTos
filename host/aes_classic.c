@@ -141,6 +141,11 @@ static void free_resources(classic_client *client, int release_guest)
 }
 
 #ifndef PARATOS_ORTHOTOS
+int ptos_aes_classic_has_clients(void)
+{
+	return clients != NULL;
+}
+
 void ptos_aes_classic_drop(uint32_t image)
 {
 	classic_client **link = &clients;

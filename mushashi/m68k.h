@@ -30,6 +30,8 @@
 #ifndef M68K__HEADER
 #define M68K__HEADER
 
+#include <stdint.h>
+
 /* POSIX guest threads each own a complete CPU instance. */
 #ifdef PARATOS_PTOS
 #define M68K_THREAD_LOCAL
@@ -38,6 +40,8 @@
 #else
 #define M68K_THREAD_LOCAL _Thread_local
 #endif
+
+#define M68K_68881_COOKIE 0x00020000u
 
 
 /* ======================================================================== */
@@ -296,6 +300,20 @@ void m68k_init(void);
  *       M68K_CPU_TYPE_68000.
  */
 void m68k_pulse_reset(void);
+void m68k_reset_fpu(void);
+
+/* Preserve the coprocessor across a guest signal without restoring CPU internals. */
+typedef struct {
+	struct {
+		uint16_t sign_exponent;
+		uint64_t significand;
+	} fp[8];
+	uint32_t fpcr, fpsr, fpiar;
+	int idle;
+} m68k_fpu_state;
+
+void m68k_get_fpu_state(m68k_fpu_state *state);
+void m68k_set_fpu_state(const m68k_fpu_state *state);
 
 /* Execute with a positive budget. The argument and return value are CPU
  * cycles with M68K_EMULATE_TIMING, or dispatched opcodes otherwise.

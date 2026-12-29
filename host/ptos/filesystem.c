@@ -13,6 +13,9 @@ _Static_assert(sizeof(ptos_native_dta) == 48, "native DTA size");
 _Static_assert(offsetof(ptos_native_xattr, size) == 20, "native XATTR size offset");
 _Static_assert(offsetof(ptos_native_xattr, stamp) == 32, "native XATTR date offset");
 _Static_assert(sizeof(ptos_native_xattr) == 56, "native XATTR size");
+_Static_assert(sizeof(ptos_native_stat64) == 128, "native STAT size");
+_Static_assert(offsetof(ptos_native_stat64, access) == 36, "native STAT timestamp offset");
+_Static_assert(offsetof(ptos_native_stat64, size) == 72, "native STAT size offset");
 
 /* Guest trap dispatch is serialized by the emulator CPU lock. */
 static uint64_t last_search_cookie;
@@ -102,6 +105,53 @@ int32_t ptos_xattr(uint16_t flag, const char *path, uint32_t buffer)
 	int32_t result = ptos_call(GEMDOS_OP_FXATTR, flag, (intptr_t)path, (intptr_t)&value, 0);
 	if (result < 0) return result;
 	write_xattr(buffer, &value);
+	return result;
+}
+
+static void write_stat64(uint32_t buffer, const ptos_native_stat64 *value)
+{
+#define WRITE_STAT(bits, field) \
+	m68k_write_memory_##bits(buffer + offsetof(ptos_native_stat64, field), value->field)
+	WRITE_STAT(64, device);
+	WRITE_STAT(32, inode);
+	WRITE_STAT(32, mode);
+	WRITE_STAT(32, links);
+	WRITE_STAT(32, uid);
+	WRITE_STAT(32, gid);
+	WRITE_STAT(64, special_device);
+	WRITE_STAT(64, access.seconds);
+	WRITE_STAT(32, access.nanoseconds);
+	WRITE_STAT(64, modification.seconds);
+	WRITE_STAT(32, modification.nanoseconds);
+	WRITE_STAT(64, change.seconds);
+	WRITE_STAT(32, change.nanoseconds);
+	WRITE_STAT(64, size);
+	WRITE_STAT(64, blocks);
+	WRITE_STAT(32, block_size);
+	WRITE_STAT(32, flags);
+	WRITE_STAT(32, generation);
+	for (unsigned i = 0; i < sizeof(value->reserved) / sizeof(value->reserved[0]); i++)
+		m68k_write_memory_32(buffer + offsetof(ptos_native_stat64, reserved) + i * 4, value->reserved[i]);
+#undef WRITE_STAT
+}
+
+int32_t ptos_stat_path(uint16_t flag, const char *path, uint32_t buffer)
+{
+	ptos_native_stat64 value = {0};
+	if (!ptos_guest_range(buffer, sizeof(value))) return PTOS_EIMBA;
+	int32_t result = ptos_call(GEMDOS_OP_FSTAT64, (int16_t)flag, (intptr_t)path, (intptr_t)&value, 0);
+	if (result >= 0) write_stat64(buffer, &value);
+	return result;
+}
+
+int32_t ptos_stat_fd(int16_t fd, uint32_t buffer)
+{
+	int32_t handle = ptos_file_handle(fd);
+	if (handle == PTOS_EIHNDL) return handle;
+	ptos_native_stat64 value = {0};
+	if (!ptos_guest_range(buffer, sizeof(value))) return PTOS_EIMBA;
+	int32_t result = ptos_call(GEMDOS_OP_FFSTAT64, handle, (intptr_t)&value, 0, 0);
+	if (result >= 0) write_stat64(buffer, &value);
 	return result;
 }
 
@@ -241,4 +291,11 @@ void ptos_filesystem_retire(ptos_search_state *state)
 		state->searches = p->next;
 		free(p);
 	}
+}
+
+void ptos_filesystem_fork_child(void)
+{
+	/* The kernel omits these close-on-fork bindings from the child. Discard
+	 * their copied metadata without closing descriptors in the child table. */
+	ptos_filesystem_retire(current);
 }

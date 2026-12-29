@@ -125,6 +125,19 @@ int filesystem_test_native(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intp
 		value->reserved2[0] = 0x2468ace0; value->reserved2[1] = 0x1122aabb;
 		break;
 	}
+	case GEMDOS_OP_FSTAT64:
+	case GEMDOS_OP_FFSTAT64: {
+		ptos_native_stat64 *value = (ptos_native_stat64 *)(fn == GEMDOS_OP_FSTAT64 ? c : b);
+		*value = (ptos_native_stat64){
+			.device = 0x1122334455667788, .inode = 0x12345678, .mode = 0040755,
+			.special_device = 0x1020304050607080,
+			.access = {-2, 0x11223344}, .modification = {0x1122334455, 50},
+			.change = {0x6677889900, 60}, .size = 0x1020304050607, .blocks = 0x1122334455,
+			.block_size = 512, .flags = 0x80818283, .generation = 0x10203040,
+			.reserved = {0x12345678},
+		};
+		break;
+	}
 	case GEMDOS_OP_PRUSAGE: {
 		uint32_t *values = (uint32_t *)a;
 		for (unsigned int i = 0; i < 8; i++) values[i] = 0x12345678 + i;
@@ -174,7 +187,8 @@ int filesystem_test_native(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intp
 	arguments[0] = a; arguments[1] = b; arguments[2] = c; arguments[3] = d;
 	first_path[0] = second_path[0] = 0;
 	switch (fn) {
-	case GEMDOS_OP_FXATTR: strcpy(first_path, (const char *)b); break;
+	case GEMDOS_OP_FXATTR:
+	case GEMDOS_OP_FSTAT64: strcpy(first_path, (const char *)b); break;
 	case GEMDOS_OP_FREADLINK: strcpy(first_path, (const char *)c); break;
 	case GEMDOS_OP_FLINK:
 	case GEMDOS_OP_FSYMLINK: strcpy(second_path, (const char *)b); /* fall through */
@@ -253,6 +267,60 @@ static void test_pseudo_handle_traps(uint32_t sp, uint32_t buffer)
 	capture_pseudo_handles = 0;
 }
 
+static void test_path_stat64(uint32_t sp, uint32_t out, uint32_t name)
+{
+	memset(ptos_guest_buffer(out - 1, 130), 0xa7, 130);
+	m68k_write_memory_16(sp + 2, 1);
+	m68k_write_memory_32(sp + 4, name);
+	m68k_write_memory_32(sp + 8, out);
+	error = PTOS_ENOSYS;
+	assert(invoke(sp, GEMDOS_OP_FSTAT64) == PTOS_ENOSYS);
+	for (unsigned i = 0; i < 130; i++) assert(m68k_read_memory_8(out - 1 + i) == 0xa7);
+
+	error = 0;
+	assert(invoke(sp, GEMDOS_OP_FSTAT64) == 0);
+	assert(arguments[0] == 1 && !strcmp(first_path, "C:\\SEARCH\\*.TXT"));
+	assert(m68k_read_memory_64(out) == 0x1122334455667788);
+	assert(m68k_read_memory_32(out + 8) == 0x12345678);
+	assert(m68k_read_memory_32(out + 12) == 0040755);
+	assert(m68k_read_memory_64(out + 28) == 0x1020304050607080);
+	assert(m68k_read_memory_64(out + 36) == UINT64_MAX - 1);
+	assert(m68k_read_memory_32(out + 44) == 0x11223344);
+	assert(m68k_read_memory_64(out + 48) == 0x1122334455);
+	assert(m68k_read_memory_64(out + 60) == 0x6677889900);
+	assert(m68k_read_memory_64(out + 72) == 0x1020304050607);
+	assert(m68k_read_memory_64(out + 80) == 0x1122334455);
+	assert(m68k_read_memory_32(out + 88) == 512);
+	assert(m68k_read_memory_32(out + 92) == 0x80818283);
+	assert(m68k_read_memory_32(out + 96) == 0x10203040);
+	assert(m68k_read_memory_32(out + 100) == 0x12345678);
+	assert(m68k_read_memory_32(out + 124) == 0);
+	assert(m68k_read_memory_8(out - 1) == 0xa7 && m68k_read_memory_8(out + 128) == 0xa7);
+
+	last_function = 0;
+	assert(ptos_stat_path(1, first_path, PTOS_RAM_END - 127) == PTOS_EIMBA && !last_function);
+}
+
+static void test_fd_stat64(uint32_t sp, uint32_t out)
+{
+	memset(ptos_guest_buffer(out - 1, 130), 0xa7, 130);
+	m68k_write_memory_16(sp + 2, (uint16_t)-1);
+	m68k_write_memory_32(sp + 4, out);
+
+	error = PTOS_ENOSYS;
+	assert(invoke(sp, GEMDOS_OP_FFSTAT64) == PTOS_ENOSYS);
+	for (unsigned i = 0; i < 130; i++) assert(m68k_read_memory_8(out - 1 + i) == 0xa7);
+
+	error = 0;
+	assert(invoke(sp, GEMDOS_OP_FFSTAT64) == 0 && arguments[0] == -1);
+	assert(m68k_read_memory_32(out + 12) == 0040755);
+	assert(m68k_read_memory_64(out + 72) == 0x1020304050607);
+	assert(m68k_read_memory_8(out - 1) == 0xa7 && m68k_read_memory_8(out + 128) == 0xa7);
+
+	last_function = 0;
+	assert(ptos_stat_fd(-1, PTOS_RAM_END - 127) == PTOS_EIMBA && !last_function);
+}
+
 void test_filesystem(void)
 {
 	uint32_t previous = ptos_process;
@@ -262,6 +330,8 @@ void test_filesystem(void)
 	ptos_process = bp;
 	strcpy(ptos_guest_buffer(name, 32), "C:/SEARCH/*.TXT");
 	strcpy(ptos_guest_buffer(link, 32), "C:/TARGET");
+	test_path_stat64(sp, out, name);
+	test_fd_stat64(sp, out);
 	test_pseudo_handle_traps(sp, out);
 	m68k_write_memory_32(bp + BP_DTA, out);
 	m68k_write_memory_32(other + BP_DTA, out); /* same address, different guest */

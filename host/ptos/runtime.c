@@ -11,6 +11,7 @@
 #include "tasks.h"
 #include "filesystem.h"
 #include "signals.h"
+#include "vdi.h"
 #include "../../tos_errors.h"
 
 #if UINTPTR_MAX == UINT32_MAX
@@ -774,6 +775,32 @@ int32_t ptos_task_wait(int16_t pid, int16_t flags, uint32_t usage)
 	if (interrupted && !result) return TOS_EINTR;
 	if (usage && result > 0)
 		for (unsigned i = 0; i < 2; i++) m68k_write_memory_32(usage + 4 * i, native_usage[i]);
+	return result;
+}
+
+int32_t ptos_task_fork(uint16_t fn)
+{
+	/* A private native snapshot copies the interpreter and the guest RAM.
+	 * Shared-VM workers and in-place overlay frames need a separate design. */
+	if (!active || active != root || children || ptos_in_overlay())
+		return PTOS_ENOSYS;
+	/* Native GEM sessions have process-owned state outside the snapshot. */
+	if (ptos_vdi_has_workstations()) return PTOS_ENOSYS;
+#ifdef PARATOS_NATIVE_AES
+	if (ptos_aes_classic_has_clients()) return PTOS_ENOSYS;
+#endif
+
+	ptos_signal_prepare_fork();
+	int32_t result = ptos_call(fn, 0, 0, 0, 0);
+	if (result == 0)
+	{
+		/* The child resumes this same deferred trap in its private snapshot.
+		 * Keep the lock held and rebind its copied owner to the new PROCESS. */
+		root->pid = ptos_call(GEMDOS_OP_PGETPID, 0, 0, 0, 0);
+		__atomic_store_n(&lock_pids[0], root->pid, __ATOMIC_RELEASE);
+		ptos_signal_bind(&root->signals, root->pid);
+		ptos_filesystem_fork_child();
+	}
 	return result;
 }
 

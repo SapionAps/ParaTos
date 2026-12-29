@@ -9,6 +9,7 @@ enum { SIGNAL_GATE = 0x8010, FRAME_BYTES = 28, ACTION_BYTES = 10, MAX_DEPTH = 16
 struct guest_signal_frame {
 	struct guest_signal_frame *previous;
 	uint32_t regs[16], pc, sr, usp, isp, msp, mask;
+	m68k_fpu_state fpu;
 };
 
 static uint32_t bit(int signal)
@@ -91,6 +92,7 @@ int guest_signal_deliver(guest_signals *state, const guest_signal_ops *ops, int 
 	frame->usp = m68k_get_reg(NULL, M68K_REG_USP);
 	frame->isp = m68k_get_reg(NULL, M68K_REG_ISP);
 	frame->msp = m68k_get_reg(NULL, M68K_REG_MSP);
+	m68k_get_fpu_state(&frame->fpu);
 	frame->previous = state->frame;
 	state->frame = frame;
 	state->depth++;
@@ -148,6 +150,7 @@ int guest_signal_return(guest_signals *state, const guest_signal_ops *ops)
 	m68k_set_reg(M68K_REG_MSP, frame->msp);
 	for (unsigned int i = 0; i < 16; i++) m68k_set_reg(M68K_REG_D0 + i, frame->regs[i]);
 	m68k_set_reg(M68K_REG_PC, frame->pc);
+	m68k_set_fpu_state(&frame->fpu);
 	state->frame = frame->previous;
 	state->depth--;
 	free(frame);

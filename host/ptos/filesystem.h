@@ -19,6 +19,22 @@ typedef struct ptos_native_xattr {
 	uint32_t reserved2[2];
 } ptos_native_xattr;
 
+/* Native Fstat64 and Ffstat64 use the FreeMiNT field offsets in host byte order. */
+typedef struct __attribute__((packed, aligned(2))) {
+	int64_t seconds;
+	uint32_t nanoseconds;
+} ptos_native_stat_time;
+
+typedef struct __attribute__((packed, aligned(2))) {
+	int64_t device;
+	uint32_t inode, mode, links, uid, gid;
+	int64_t special_device;
+	ptos_native_stat_time access, modification, change;
+	int64_t size, blocks;
+	uint32_t block_size, flags, generation;
+	int32_t reserved[7];
+} ptos_native_stat64;
+
 int32_t ptos_native_dir_open(const char *path, int16_t mode);
 int32_t ptos_native_dir_close(int32_t handle);
 int32_t ptos_native_dir_rewind(int32_t handle);
@@ -51,7 +67,10 @@ int32_t ptos_directory_read(uint16_t fn, int16_t size, int32_t handle,
 	uint32_t buffer, uint32_t attribute, uint32_t status);
 int32_t ptos_disk_free(uint32_t buffer, uint16_t drive);
 int32_t ptos_xattr(uint16_t flag, const char *path, uint32_t buffer);
+int32_t ptos_stat_path(uint16_t flag, const char *path, uint32_t buffer);
+int32_t ptos_stat_fd(int16_t fd, uint32_t buffer);
 void ptos_filesystem_drop(uint32_t owner);
 void ptos_filesystem_cleanup(void);
 void ptos_filesystem_select(ptos_search_state *state);
 void ptos_filesystem_retire(ptos_search_state *state);
+void ptos_filesystem_fork_child(void);

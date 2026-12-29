@@ -48,6 +48,16 @@ void ptos_signal_forget(int32_t pid)
 	if (slot) __atomic_store_n(slot, 0, __ATOMIC_RELAXED);
 }
 
+void ptos_signal_prepare_fork(void)
+{
+	/* Only the standalone root can fork. Every other slot belongs to a
+	 * retired worker. Drop those bits before the COW snapshot so a reused
+	 * PID starts clean and a callback at the child's fork return is kept. */
+	for (int32_t pid = 1; pid <= INT16_MAX; pid++)
+		if (pid != selected_pid && __atomic_load_n(&notified[pid], __ATOMIC_RELAXED))
+			ptos_signal_forget(pid);
+}
+
 void ptos_signal_bind(guest_signals *state, int32_t pid)
 {
 	selected = state;

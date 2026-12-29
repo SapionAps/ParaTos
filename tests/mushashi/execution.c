@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "m68k.h"
@@ -164,6 +165,187 @@ static void trapv_68020_frame(void)
 	assert(m68k_read_memory_32(STACK - 4) == CODE);
 }
 
+static void fpu_68020(void)
+{
+	const uint16_t words[] = {
+		0xf200, 0x4000, /* fmove.l d0,fp0 */
+		0xf201, 0x4080, /* fmove.l d1,fp1 */
+		0xf200, 0x0423, /* fmul.x fp1,fp0 */
+		0xf227, 0xe003, /* fmovem.x fp0-fp1,-(sp) */
+		0xf202, 0x4000, /* fmove.l d2,fp0 */
+		0xf202, 0x4080, /* fmove.l d2,fp1 */
+		0xf21f, 0xd0c0, /* fmovem.x (sp)+,fp0-fp1 */
+		0xf203, 0x6000, /* fmove.l fp0,d3 */
+		0xf204, 0x6080, /* fmove.l fp1,d4 */
+		0xf200, 0x00b8, /* fcmp.x fp0,fp1 */
+		0xf294, 0x0004, /* fblt past the next instruction */
+		0x76ff,         /* moveq #-1,d3 (skipped) */
+		0xf327,         /* fsave -(sp) */
+		0xf35f,         /* frestore (sp)+ */
+		0xf280, 0x0000, /* fnop */
+	};
+	start(M68K_CPU_TYPE_68020, words, sizeof(words) / sizeof(words[0]));
+	m68k_set_reg(M68K_REG_D0, 3);
+	m68k_set_reg(M68K_REG_D1, 4);
+	m68k_set_reg(M68K_REG_D2, 0);
+	for (int i = 0; i < 3; i++) m68k_execute(1);
+	void *context = malloc(m68k_context_size());
+	assert(context);
+	m68k_get_context(context);
+	m68k_pulse_reset();
+	m68k_set_context(context);
+	free(context);
+	for (int i = 0; i < 8; i++) m68k_execute(1);
+	assert(reg(M68K_REG_PC) == CODE + 46);
+	assert(reg(M68K_REG_SP) == STACK);
+	assert(reg(M68K_REG_D3) == 12 && reg(M68K_REG_D4) == 4);
+	m68k_execute(1);
+	assert(reg(M68K_REG_SP) == STACK - 28);
+	assert(m68k_read_memory_32(STACK - 28) == 0x1f180000);
+	m68k_execute(1);
+	assert(reg(M68K_REG_SP) == STACK);
+	m68k_execute(1);
+	assert(reg(M68K_REG_PC) == CODE + sizeof(words));
+}
+
+static void fpu_privileged_frames(void)
+{
+	const uint16_t ops[] = {0xf327, 0xf35f}; /* fsave -(sp); frestore (sp)+ */
+	for (unsigned i = 0; i < sizeof(ops) / sizeof(ops[0]); ++i)
+	{
+		start(M68K_CPU_TYPE_68020, &ops[i], 1);
+		m68k_write_memory_32(8 * 4, HANDLER);
+		m68k_set_reg(M68K_REG_USP, STACK - 0x100);
+		m68k_set_reg(M68K_REG_SR, 0);
+		m68k_execute(1);
+		assert(reg(M68K_REG_PC) == HANDLER);
+		assert(reg(M68K_REG_USP) == STACK - 0x100);
+	}
+}
+
+static void run_fpu(uint16_t extension, uint32_t d0, m68k_fpu_state *state)
+{
+	const uint16_t words[] = {0xf200, extension};
+	start(M68K_CPU_TYPE_68020, words, 2);
+	m68k_set_reg(M68K_REG_D0, d0);
+	m68k_set_fpu_state(state);
+	m68k_execute(1);
+	assert(reg(M68K_REG_PC) == CODE + sizeof(words));
+	m68k_get_fpu_state(state);
+}
+
+static void fpu_scale(void)
+{
+	const m68k_fpu_state extreme = {.fp = {
+		{0x7ffe, UINT64_C(0x8000000000000000)}, /* 2^16383 */
+		{0xc00e, UINT64_C(0x9c40000000000000)}, /* -40000 */
+	}};
+	m68k_fpu_state state = extreme;
+	run_fpu(0x0426, 0, &state); /* fscale.x fp1,fp0 */
+	assert(state.fp[0].sign_exponent == 0 && state.fp[0].significand == 0);
+	assert((state.fpsr & 0x0aff) == 0x0a28);
+
+	state = extreme;
+	state.fp[0].sign_exponent = 1; /* smallest normal, scaled by -32768 */
+	state.fp[1].significand = UINT64_C(0x8000000000000000);
+	state.fpcr = 0x30; /* round up */
+	run_fpu(0x0426, 0, &state);
+	assert(state.fp[0].sign_exponent == 0 && state.fp[0].significand == 1);
+	assert((state.fpsr & 0x0aff) == 0x0a28);
+
+	state = extreme;
+	state.fp[1].significand = UINT64_C(0x8000000000000000);
+	run_fpu(0x0426, 0, &state);
+	assert(state.fp[0].sign_exponent == 0);
+	assert(state.fp[0].significand == UINT64_C(0x1000000000000000));
+	assert(!(state.fpsr & 0xff00));
+}
+
+static void fpu_constants(void)
+{
+	m68k_fpu_state state = {0};
+	run_fpu(0x5c3f, 0, &state); /* fmovecr.x #$3f,fp0 */
+	assert(state.fp[0].sign_exponent == 0x7525);
+	assert(state.fp[0].significand == UINT64_C(0xc46052028a20979b));
+	assert((state.fpsr & 0xffff) == 0x0208);
+
+	state.fpcr = 0x10; /* round toward zero at extended precision */
+	run_fpu(0x5c3f, 0, &state);
+	assert(state.fp[0].significand == UINT64_C(0xc46052028a20979a));
+
+	state.fpcr = 0x70; /* round up at single precision, keep extended exponent */
+	run_fpu(0x5c3f, 0, &state);
+	assert(state.fp[0].sign_exponent == 0x7525);
+	assert(state.fp[0].significand == UINT64_C(0xc460530000000000));
+
+	/* 10^16 fits a double mantissa exactly. Single precision rounds it and
+	 * sets both INEX2 and accrued inexact, preserving the quotient byte. */
+	state.fpcr = 0x80; /* nearest, double precision */
+	state.fpsr = 0x015a0280; /* previous NAN, quotient, INEX2 and accrued invalid */
+	run_fpu(0x5c37, 0, &state); /* fmovecr.x #$37,fp0 */
+	assert(state.fp[0].sign_exponent == 0x4034);
+	assert(state.fp[0].significand == UINT64_C(0x8e1bc9bf04000000));
+	assert(state.fpsr == 0x005a0080);
+
+	state.fpcr = 0x40; /* nearest, single precision */
+	run_fpu(0x5c37, 0, &state);
+	assert(state.fp[0].sign_exponent == 0x4034);
+	assert(state.fp[0].significand == UINT64_C(0x8e1bca0000000000));
+	assert(state.fpsr == 0x005a0288);
+}
+
+static void fpu_remainder(void)
+{
+	m68k_fpu_state state = {.fp = {
+		{0x4001, UINT64_C(0xe000000000000000)}, /* 7 */
+		{0x4000, UINT64_C(0x8000000000000000)}, /* 2 */
+	}};
+	run_fpu(0x0425, 0, &state); /* frem.x fp1,fp0 */
+	assert((state.fpsr >> 16 & 0xff) == 4);
+	assert(state.fp[0].sign_exponent == 0xbfff);
+	assert(state.fp[0].significand == UINT64_C(0x8000000000000000));
+
+	state.fp[0].sign_exponent = 0xc001; /* -7 */
+	state.fp[0].significand = UINT64_C(0xe000000000000000);
+	run_fpu(0x0425, 0, &state);
+	assert((state.fpsr >> 16 & 0xff) == 0x84);
+	assert(state.fp[0].sign_exponent == 0x3fff);
+
+	state.fp[0].sign_exponent = 0x4040; /* 2^65 exercises chunked division. */
+	state.fp[0].significand = UINT64_C(0x8000000000000000);
+	state.fp[1].significand = UINT64_C(0xc000000000000000); /* 3 */
+	run_fpu(0x0425, 0, &state);
+	assert((state.fpsr >> 16 & 0xff) == 43);
+	assert(state.fp[0].sign_exponent == 0xbfff);
+}
+
+static void fpu_signaling_nan(void)
+{
+	m68k_fpu_state state = {.fp = {
+		{0x3fff, UINT64_C(0x8000000000000000)}, /* 1 */
+		{0x7fff, UINT64_C(0x8000000000000001)}, /* signaling NaN */
+	}};
+	run_fpu(0x0438, 0, &state); /* fcmp.x fp1,fp0 */
+	assert(state.fpsr == 0x01004080);
+	assert(state.fp[0].sign_exponent == 0x3fff);
+
+	run_fpu(0x0422, 0, &state); /* fadd.x fp1,fp0 */
+	assert(state.fpsr == 0x01004080);
+	assert(state.fp[0].significand == UINT64_C(0xc000000000000001));
+
+	state.fpsr = 0;
+	state.fp[0].sign_exponent = 0x3fff;
+	state.fp[0].significand = UINT64_C(0x8000000000000000);
+	run_fpu(0x4422, 0x7f800001, &state); /* fadd.s d0,fp0 */
+	assert(state.fpsr == 0x01004080);
+
+	state.fpsr = 0;
+	state.fp[1].significand = UINT64_C(0x8000000000000000); /* infinity */
+	state.fp[0].significand = UINT64_C(0x8000000000000000);
+	run_fpu(0x0428, 0, &state); /* infinity - infinity */
+	assert((state.fpsr & 0xffff) == 0x2080);
+}
+
 static void stop_and_interrupt(void)
 {
 	const uint16_t words[] = {0x4e72, 0x2000, 0x4e71}; /* stop #$2000; nop */
@@ -267,6 +449,12 @@ int main(void)
 	scaled_pc_indexed_jump();
 	full_indexed_address();
 	trapv_68020_frame();
+	fpu_68020();
+	fpu_privileged_frames();
+	fpu_scale();
+	fpu_constants();
+	fpu_remainder();
+	fpu_signaling_nan();
 	stop_and_interrupt();
 	timeslice();
 #if M68K_EMULATE_ADDRESS_ERROR
