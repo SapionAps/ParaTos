@@ -3467,12 +3467,15 @@ floatx80 floatx80_div( floatx80 a, floatx80 b )
 | according to the IEC/IEEE Standard for Binary Floating-Point Arithmetic.
 *----------------------------------------------------------------------------*/
 
-floatx80 floatx80_rem( floatx80 a, floatx80 b )
+/* The quotient byte carries the sign and the low seven bits of the same
+ * nearest-even quotient used to select the IEEE remainder. */
+floatx80 floatx80_rem( floatx80 a, floatx80 b, bits8 *quotient )
 {
 	flag aSign, zSign;
 	int32 aExp, bExp, expDiff;
 	bits64 aSig0, aSig1, bSig;
 	bits64 q, term0, term1, alternateASig0, alternateASig1;
+	bits64 quotientLow;
 	floatx80 z;
 
 	aSig0 = extractFloatx80Frac( a );
@@ -3480,7 +3483,7 @@ floatx80 floatx80_rem( floatx80 a, floatx80 b )
 	aSign = extractFloatx80Sign( a );
 	bSig = extractFloatx80Frac( b );
 	bExp = extractFloatx80Exp( b );
-//    bSign = extractFloatx80Sign( b );
+	*quotient = ( aSign ^ extractFloatx80Sign( b ) ) << 7;
 	if ( aExp == 0x7FFF ) {
 		if (    (bits64) ( aSig0<<1 )
 				|| ( ( bExp == 0x7FFF ) && (bits64) ( bSig<<1 ) ) ) {
@@ -3517,10 +3520,13 @@ floatx80 floatx80_rem( floatx80 a, floatx80 b )
 	}
 	q = ( bSig <= aSig0 );
 	if ( q ) aSig0 -= bSig;
+	quotientLow = expDiff < 7 ? q << expDiff : 0;
 	expDiff -= 64;
 	while ( 0 < expDiff ) {
 		q = estimateDiv128To64( aSig0, aSig1, bSig );
 		q = ( 2 < q ) ? q - 2 : 0;
+		/* Each removed divisor multiple contributes at this binary place. */
+		if ( expDiff < 7 ) quotientLow += q << expDiff;
 		mul64To128( bSig, q, &term0, &term1 );
 		sub128( aSig0, aSig1, term0, term1, &aSig0, &aSig1 );
 		shortShift128Left( aSig0, aSig1, 62, &aSig0, &aSig1 );
@@ -3538,6 +3544,7 @@ floatx80 floatx80_rem( floatx80 a, floatx80 b )
 			++q;
 			sub128( aSig0, aSig1, term0, term1, &aSig0, &aSig1 );
 		}
+		quotientLow += q;
 	}
 	else {
 		term1 = 0;
@@ -3546,12 +3553,14 @@ floatx80 floatx80_rem( floatx80 a, floatx80 b )
 	sub128( term0, term1, aSig0, aSig1, &alternateASig0, &alternateASig1 );
 	if (    lt128( alternateASig0, alternateASig1, aSig0, aSig1 )
 			|| (    eq128( alternateASig0, alternateASig1, aSig0, aSig1 )
-				&& ( q & 1 ) )
+				&& ( quotientLow & 1 ) )
 		) {
 		aSig0 = alternateASig0;
 		aSig1 = alternateASig1;
 		zSign = ! zSign;
+		++quotientLow;
 	}
+	*quotient |= quotientLow & 127;
 	return
 		normalizeRoundAndPackFloatx80(
 			80, zSign, bExp + expDiff, aSig0, aSig1 );

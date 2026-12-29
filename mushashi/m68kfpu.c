@@ -1,6 +1,6 @@
 /*
- * 68881 coprocessor interface for Musashi 3.4. The condition table and
- * constant ROM values are based on upstream Musashi's m68kfpu.c
+ * 68881 coprocessor interface for Musashi 3.4. The condition table is
+ * based on upstream Musashi's m68kfpu.c
  * (313ebf1bd9f4d0d93341eb5ce21fd8a119e9dbdd, MIT; see m68kcpu.c).
  * Arithmetic uses the bundled Musashi SoftFloat port.
  */
@@ -9,7 +9,8 @@
 
 enum {
 	FP_N = 1u << 27, FP_Z = 1u << 26, FP_I = 1u << 25, FP_NAN = 1u << 24,
-	FPU_EXP_MASK = 0x7fff
+	FPU_EXP_MASK = 0x7fff, FPU_EXP_BIAS = 0x3fff,
+	FPU_FLAG_SNAN = 0x40 /* Additional SoftFloat status bit for the 68881. */
 };
 #define FPU_INT_BIT UINT64_C(0x8000000000000000)
 
@@ -32,7 +33,8 @@ static void set_exceptions(void)
 {
 	uint flags = float_exception_flags;
 	uint status = 0, accrued = 0;
-	if (flags & float_flag_invalid) { status |= 0x2000; accrued |= 0x80; }
+	if (flags & FPU_FLAG_SNAN) { status |= 0x4000; accrued |= 0x80; }
+	else if (flags & float_flag_invalid) { status |= 0x2000; accrued |= 0x80; }
 	if (flags & float_flag_overflow) { status |= 0x1000; accrued |= 0x40; }
 	if (flags & float_flag_underflow) { status |= 0x0800; accrued |= 0x20; }
 	if (flags & float_flag_divbyzero) { status |= 0x0400; accrued |= 0x10; }
@@ -151,7 +153,12 @@ static int read_operand(uint ea, uint format, floatx80 *value)
 	switch (format)
 	{
 	case 0: *value = int32_to_floatx80((int32_t)read_scalar(ea, 4)); return 1;
-	case 1: *value = float32_to_floatx80(read_scalar(ea, 4)); return 1;
+	case 1: {
+		uint32_t bits = read_scalar(ea, 4);
+		if (float32_is_signaling_nan(bits)) float_raise(FPU_FLAG_SNAN);
+		*value = float32_to_floatx80(bits);
+		return 1;
+	}
 	case 2:
 		if (ea < 8) return 0;
 		if (ea == 60)
@@ -178,6 +185,7 @@ static int read_operand(uint ea, uint format, floatx80 *value)
 			bits = (uint64_t)m68ki_read_32(address) << 32;
 			bits |= m68ki_read_32(address + 4);
 		}
+		if (float64_is_signaling_nan(bits)) float_raise(FPU_FLAG_SNAN);
 		*value = float64_to_floatx80(bits);
 		return 1;
 	}
@@ -202,6 +210,11 @@ static void write_integer(uint ea, uint size, floatx80 value)
 static int write_operand(uint ea, uint format, floatx80 value)
 {
 	if (ea >= 8 && !is_memory_ea(ea, 1)) return 0;
+	if (floatx80_is_signaling_nan(value))
+	{
+		float_raise(FPU_FLAG_SNAN);
+		value.low |= UINT64_C(0x4000000000000000);
+	}
 	switch (format)
 	{
 	case 0: write_integer(ea, 4, value); return 1;
@@ -226,24 +239,43 @@ static int write_operand(uint ea, uint format, floatx80 value)
 
 static int move_constant(uint id, floatx80 *value)
 {
-	switch (id)
-	{
-	case 0x00: *value = (floatx80){0x4000, UINT64_C(0xc90fdaa22168c235)}; return 1;
-	case 0x0b: *value = (floatx80){0x3ffd, UINT64_C(0x9a209a84fbcff798)}; return 1;
-	case 0x0c: *value = (floatx80){0x4000, UINT64_C(0xadf85458a2bb4a9b)}; return 1;
-	case 0x0d: *value = (floatx80){0x3fff, UINT64_C(0xb8aa3b295c17f0bc)}; return 1;
-	case 0x0e: *value = (floatx80){0x3ffd, UINT64_C(0xde5bd8a937287195)}; return 1;
-	case 0x0f: *value = (floatx80){0, 0}; return 1;
-	case 0x30: *value = (floatx80){0x3ffe, UINT64_C(0xb17217f7d1cf79ac)}; return 1;
-	case 0x31: *value = (floatx80){0x4000, UINT64_C(0x935d8dddaaa8ac17)}; return 1;
-	case 0x32: *value = (floatx80){0x3fff, FPU_INT_BIT}; return 1;
-	default:
-		if (id < 0x33 || id > 0x3f) return 0;
-		*value = int32_to_floatx80(10);
-		for (uint i = 0x33; i < id; i++)
-			*value = floatx80_mul(*value, *value);
-		return 1;
-	}
+	/* 68881 ROM significands before rounding. Guard and sticky reproduce the
+	 * rounding observed on hardware, including the ROM's transcendental values. */
+	enum { EXACT, STICKY, GUARD_STICKY };
+	static const struct {
+		uint64_t significand;
+		uint16_t exponent;
+		uint8_t fraction;
+	} rom[0x40] = {
+		[0x00] = {UINT64_C(0xc90fdaa22168c234), 0x4000, GUARD_STICKY}, /* pi */
+		[0x0b] = {UINT64_C(0x9a209a84fbcff798), 0x3ffd, STICKY}, /* log10(2) */
+		[0x0c] = {UINT64_C(0xadf85458a2bb4a9b), 0x4000, STICKY}, /* e */
+		[0x0d] = {UINT64_C(0xb8aa3b295c17f0bb), 0x3fff, GUARD_STICKY}, /* log2(e) */
+		[0x0e] = {UINT64_C(0xde5bd8a937287195), 0x3ffd, EXACT}, /* log10(e) */
+		[0x30] = {UINT64_C(0xb17217f7d1cf79ab), 0x3ffe, GUARD_STICKY}, /* ln(2) */
+		[0x31] = {UINT64_C(0x935d8dddaaa8ac16), 0x4000, GUARD_STICKY}, /* ln(10) */
+		[0x32] = {FPU_INT_BIT,                 0x3fff, EXACT}, /* 1 */
+		[0x33] = {UINT64_C(0xa000000000000000), 0x4002, EXACT}, /* 10 */
+		[0x34] = {UINT64_C(0xc800000000000000), 0x4005, EXACT}, /* 10^2 */
+		[0x35] = {UINT64_C(0x9c40000000000000), 0x400c, EXACT},
+		[0x36] = {UINT64_C(0xbebc200000000000), 0x4019, EXACT},
+		[0x37] = {UINT64_C(0x8e1bc9bf04000000), 0x4034, EXACT},
+		[0x38] = {UINT64_C(0x9dc5ada82b70b59d), 0x4069, GUARD_STICKY},
+		[0x39] = {UINT64_C(0xc2781f49ffcfa6d5), 0x40d3, STICKY},
+		[0x3a] = {UINT64_C(0x93ba47c980e98cdf), 0x41a8, GUARD_STICKY},
+		[0x3b] = {UINT64_C(0xaa7eebfb9df9de8d), 0x4351, GUARD_STICKY},
+		[0x3c] = {UINT64_C(0xe319a0aea60e91c6), 0x46a3, GUARD_STICKY},
+		[0x3d] = {UINT64_C(0xc976758681750c17), 0x4d48, STICKY},
+		[0x3e] = {UINT64_C(0x9e8b3b5dc53d5de4), 0x5a92, GUARD_STICKY},
+		[0x3f] = {UINT64_C(0xc46052028a20979a), 0x7525, GUARD_STICKY}, /* 10^4096 */
+	};
+	if (id == 0x0f) { *value = (floatx80){0, 0}; return 1; }
+	if (id >= sizeof(rom) / sizeof(rom[0]) || !rom[id].exponent) return 0;
+	uint64_t extra = rom[id].fraction != EXACT;
+	if (rom[id].fraction == GUARD_STICKY) extra |= FPU_INT_BIT;
+	*value = roundAndPackFloatx80(floatx80_rounding_precision,
+		0, rom[id].exponent, rom[id].significand, extra);
+	return 1;
 }
 
 /* Normalize finite nonzero extended operands for FGETEXP/FGETMAN/FSCALE. */
@@ -265,13 +297,26 @@ static int normalize(floatx80 *value)
 static floatx80 scale(floatx80 value, floatx80 source)
 {
 	if (is_nan(value) || is_nan(source)) return floatx80_add(value, source);
+	if ((source.high & FPU_EXP_MASK) == FPU_EXP_MASK)
+	{
+		float_raise(float_flag_invalid);
+		return (floatx80){FPU_EXP_MASK, UINT64_MAX};
+	}
 	if (!value.low || (value.high & FPU_EXP_MASK) == FPU_EXP_MASK) return value;
-	int exp = normalize(&value);
-	int32_t delta = floatx80_to_int32_round_to_zero(source);
-	if (delta < -32768) delta = -32768;
-	if (delta > 32768) delta = 32768;
+
+	/* Truncate the scale factor without reporting inexact for its fraction.
+	 * A magnitude >= 2^31 is already beyond the full extended exponent span. */
+	int scale_exp = (source.high & FPU_EXP_MASK) - FPU_EXP_BIAS;
+	int64_t delta = 0;
+	if (scale_exp >= 31) delta = INT64_C(1) << 31;
+	else if (scale_exp >= 0) delta = source.low >> (63 - scale_exp);
+	int64_t exp = normalize(&value) + (source.high & 0x8000 ? -delta : delta);
+	/* At this point even the highest significand bit shifts below the
+	 * guard bit. Keep it sticky so directed rounding can produce a subnormal. */
+	if (exp < -64) exp = -64;
+	if (exp > FPU_EXP_MASK) exp = FPU_EXP_MASK;
 	return roundAndPackFloatx80(floatx80_rounding_precision,
-		value.high >> 15, exp + delta, value.low, 0);
+		value.high >> 15, exp, value.low, 0);
 }
 
 static int arithmetic(uint ea, uint extension)
@@ -293,6 +338,10 @@ static int arithmetic(uint ea, uint extension)
 		}
 		else
 			source = m68ki_cpu.fp[src];
+		int binary = (op >= 0x20 && op <= 0x28) || op == 0x38;
+		if (floatx80_is_signaling_nan(source) ||
+			(binary && floatx80_is_signaling_nan(value)))
+			float_raise(FPU_FLAG_SNAN);
 		switch (op)
 		{
 		case 0x00: value = source; break;
@@ -310,7 +359,7 @@ static int arithmetic(uint ea, uint extension)
 			if (source.low && (source.high & FPU_EXP_MASK) != FPU_EXP_MASK)
 			{
 				int exp = normalize(&value);
-				if (op == 0x1e) value = int32_to_floatx80(exp - 0x3fff);
+				if (op == 0x1e) value = int32_to_floatx80(exp - FPU_EXP_BIAS);
 				else value.high = (value.high & 0x8000) | 0x3fff;
 			}
 			break;
@@ -321,7 +370,12 @@ static int arithmetic(uint ea, uint extension)
 			floatx80_rounding_precision = 32;
 			value = floatx80_div(value, source);
 			break;
-		case 0x25: value = floatx80_rem(value, source); break;
+		case 0x25: {
+			uint8_t quotient;
+			value = floatx80_rem(value, source, &quotient);
+			m68ki_cpu.fpsr = (m68ki_cpu.fpsr & ~0x00ff0000u) | ((uint32_t)quotient << 16);
+			break;
+		}
 		case 0x26: value = scale(value, source); break;
 		case 0x27:
 			floatx80_rounding_precision = 32;
@@ -339,6 +393,7 @@ static int arithmetic(uint ea, uint extension)
 		default: return 0;
 		}
 	}
+	if (floatx80_is_signaling_nan(value)) value.low |= UINT64_C(0x4000000000000000);
 	m68ki_cpu.fp[dst] = value;
 	set_condition(value);
 	return 1;
@@ -403,6 +458,7 @@ static int move_registers(uint ea, uint extension)
 
 static int save_restore(uint ea, int restore)
 {
+	/* Both operations are privileged on the 68881 (Motorola PRM 6-11, 6-14). */
 	if (!FLAG_S)
 	{
 		m68ki_exception_privilege_violation();

@@ -240,7 +240,7 @@ int main(void)
 	if (*(volatile unsigned long *)0x436 != 0x01000000UL) return 4;
 	long cpu = -1, fpu = -1;
 	if (Ssystem(S_GETCOOKIE, 0x5f435055L, &cpu) || cpu != 20) return 5;
-	if (Ssystem(S_GETCOOKIE, 0x5f465055L, &fpu) || fpu != 0x00040000L) return 5;
+	if (Ssystem(S_GETCOOKIE, 0x5f465055L, &fpu) || fpu != 0x00020000L) return 5;
 	long capacity = -1, tag = -1;
 	if (Ssystem(S_GETCOOKIE, 0L, &capacity) || capacity != 3 ||
 		Ssystem(S_GETCOOKIE, 1L, &tag) || tag != 0x5f435055L ||

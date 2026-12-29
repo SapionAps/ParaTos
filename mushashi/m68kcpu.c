@@ -916,6 +916,29 @@ void m68k_reset_fpu(void)
 	m68ki_cpu.fpu_idle = 0;
 }
 
+void m68k_get_fpu_state(m68k_fpu_state *state)
+{
+	for (unsigned i = 0; i < 8; i++)
+	{
+		state->fp[i].sign_exponent = m68ki_cpu.fp[i].high;
+		state->fp[i].significand = m68ki_cpu.fp[i].low;
+	}
+	state->fpcr = m68ki_cpu.fpcr;
+	state->fpsr = m68ki_cpu.fpsr;
+	state->fpiar = m68ki_cpu.fpiar;
+	state->idle = m68ki_cpu.fpu_idle;
+}
+
+void m68k_set_fpu_state(const m68k_fpu_state *state)
+{
+	for (unsigned i = 0; i < 8; i++)
+		m68ki_cpu.fp[i] = (floatx80){state->fp[i].sign_exponent, state->fp[i].significand};
+	m68ki_cpu.fpcr = state->fpcr;
+	m68ki_cpu.fpsr = state->fpsr;
+	m68ki_cpu.fpiar = state->fpiar;
+	m68ki_cpu.fpu_idle = state->idle;
+}
+
 /* Pulse the RESET line on the CPU */
 void m68k_pulse_reset(void)
 {
