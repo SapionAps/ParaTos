@@ -790,6 +790,7 @@ int32_t ptos_task_fork(uint16_t fn)
 	if (ptos_aes_classic_has_clients()) return PTOS_ENOSYS;
 #endif
 
+	ptos_signal_prepare_fork();
 	int32_t result = ptos_call(fn, 0, 0, 0, 0);
 	if (result == 0)
 	{

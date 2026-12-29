@@ -4,6 +4,7 @@
 void ptos_signal_bind(guest_signals *state, int32_t pid);
 void ptos_signal_init_root(void);
 void ptos_signal_reset_child(void);
+void ptos_signal_prepare_fork(void);
 void ptos_signal_forget(int32_t pid);
 void ptos_signal_post(int32_t pid, long signal);
 int ptos_signal_pending(void);
