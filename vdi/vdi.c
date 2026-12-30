@@ -131,10 +131,11 @@ static int32_t bitmap_shape(bitmap *b, uint32_t descriptor, const paratos_vdi_ho
 	f->stride = m68k_read_memory_16(descriptor + 8);
 	f->standard = m68k_read_memory_16(descriptor + 10);
 	f->planes = m68k_read_memory_16(descriptor + 12);
-	for (unsigned int i = 0; i < 3; i++) f->reserved[i] = m68k_read_memory_16(descriptor + 14 + i * 2);
+	/* Classic callers may leave fd_r1 through fd_r3 uninitialized. Keep the
+	 * native reserved fields zero from the bitmap's initialization. */
 	if (!b->address) return 0; /* A screen MFDB has no userspace bitmap. */
 	if (f->width <= 0 || f->height <= 0 || f->stride <= 0 || f->planes <= 0 || f->planes > 32 ||
-		(f->standard != 0 && f->standard != 1) || f->reserved[0] || f->reserved[1] || f->reserved[2] ||
+		(f->standard != 0 && f->standard != 1) ||
 		(uint32_t)f->stride * 16 < (uint32_t)f->width) return VDI_EINVAL;
 	/* MFDB rows include padding through fd_wdwidth, even for packed pixels. */
 	uint64_t stride = (uint64_t)f->stride * 2 * f->planes;
