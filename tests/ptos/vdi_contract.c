@@ -125,6 +125,8 @@ int32_t ptos_native_vdi(paratos_vdi_pb *block)
 	case VDI_COPY: case VDI_TRANSFORM: {
 		paratos_vdi_fdb *s = c->args.raster.source, *d = c->args.raster.destination;
 		assert(s && d && s->address && d->address && s->address != d->address);
+		for (unsigned int i = 0; i < 3; i++)
+			assert(s->reserved[i] == 0 && d->reserved[i] == 0);
 		if (c->code == VDI_TRANSFORM && s->planes >= 16) {
 			const uint16_t planar_pattern[] = {0x8c21, 0x4abc};
 			unsigned int bytes = s->planes / 8;
@@ -341,6 +343,7 @@ void test_vdi(void)
 		request(109, 1, 4, handle);
 		mfdb(SOURCE, SOURCE_DATA, unit == 4 ? 32 : 1, 0);
 		mfdb(DEST, DEST_DATA, unit == 4 ? 32 : 1, 0);
+		m68k_write_memory_16(SOURCE + 14, 0x21);
 		m68k_write_memory_32(CONTROL + 14, SOURCE); m68k_write_memory_32(CONTROL + 18, DEST);
 		m68k_write_memory_32(SOURCE_DATA, unit == 4 ? 0x11223344 : 0xa55a0000);
 		m68k_write_memory_32(DEST_DATA, 0x12340000);
@@ -384,9 +387,17 @@ void test_vdi(void)
 	native_error = 0;
 	/* Transform output updates only fd_stand in the guest descriptor. */
 	request(110, 0, 0, handle); mfdb(SOURCE, SOURCE_DATA, 1, 1); mfdb(DEST, DEST_DATA, 1, 1);
+	for (unsigned int offset = 14; offset < 20; offset += 2) {
+		m68k_write_memory_16(SOURCE + offset, 0x21);
+		m68k_write_memory_16(DEST + offset, 0xabcd);
+	}
 	m68k_write_memory_32(CONTROL + 14, SOURCE); m68k_write_memory_32(CONTROL + 18, DEST);
 	m68k_write_memory_16(DEST_DATA, 0x1234);
 	assert(invoke() == 0 && m68k_read_memory_16(DEST + 10) == 0);
+	for (unsigned int offset = 14; offset < 20; offset += 2) {
+		assert(m68k_read_memory_16(SOURCE + offset) == 0x21);
+		assert(m68k_read_memory_16(DEST + offset) == 0xabcd);
+	}
 	for (int planes = 16; planes <= 32; planes += 16) {
 		for (int standard = 0; standard <= 1; standard++) {
 			request(110, 0, 0, handle);
