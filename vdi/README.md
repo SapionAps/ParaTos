@@ -15,6 +15,7 @@ Supported operations match the existing pTOS userspace client:
 - Virtual workstation open/close, polyline, text, rectangular bars and ellipses.
 - Character height, line type/width/colour, text colour, fill attributes,
   writing mode, text-attribute queries and user-defined line patterns.
+- Single-plane 16-by-16 user-defined fill patterns (`vsf_udpat`).
 - Extended workstation inquiry, pixel queries, filled rectangles and clipping.
 - Line, marker and fill attribute inquiries, cursor show/hide, mouse position
   and button queries, and keyboard modifier queries.

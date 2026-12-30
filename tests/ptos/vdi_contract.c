@@ -9,6 +9,10 @@
 #include "vdi_contract.h"
 
 static const uint8_t packed_pattern[] = {0xd4, 0xc3, 0xb2, 0xa1};
+static const uint16_t fill_pattern[] = {
+	0x5555, 0xaaaa, 0x5555, 0xaaaa, 0x5555, 0xaaaa, 0x5555, 0xaaaa,
+	0x5555, 0xaaaa, 0x5555, 0xaaaa, 0x5555, 0xaaaa, 0x5555, 0xaaaa
+};
 
 void dispatch_gem_trap(void);
 static unsigned int calls, active, close_calls;
@@ -71,6 +75,10 @@ int32_t ptos_native_vdi(paratos_vdi_pb *block)
 	{
 	case VDI_LINE_COLOR:
 		last_input = block->intin[0]; block->intout[0] = 0x2345; c->nintout = 1; break;
+	case VDI_FILL_PATTERN:
+		assert(c->nintin == 16 && c->nptsin == 0);
+		assert(memcmp(block->intin, fill_pattern, sizeof(fill_pattern)) == 0);
+		break;
 	case VDI_SHOW_CURSOR: case VDI_CLIP:
 		assert(c->nintin == 1);
 		last_input = block->intin[0];
@@ -236,6 +244,10 @@ void test_vdi(void)
 	assert(m68k_read_memory_16(CONTROL + 10) == 0x4567);
 	request(17, 1, 0, handle); m68k_write_memory_32(PB + 12, CONTROL + 22);
 	assert(invoke() == 0 && m68k_read_memory_16(CONTROL + 22) == 0x2345);
+	request(VDI_FILL_PATTERN, 16, 0, handle);
+	for (unsigned int i = 0; i < 16; i++) m68k_write_memory_16(INPUT + i * 2, fill_pattern[i]);
+	assert(invoke() == 0 && m68k_read_memory_16(CONTROL + 8) == 0 && m68k_read_memory_16(CONTROL + 4) == 0);
+	assert(m68k_read_memory_16(OUTPUT) == 0xa7a7 && m68k_read_memory_16(OUTPOINTS) == 0xb8b8);
 	request(VDI_LOAD_FONTS, 0, 0, handle);
 	m68k_write_memory_32(PB + 4, PTOS_NATIVE_BASE);
 	assert(invoke() == 0 && last_input == 0 && m68k_read_memory_16(OUTPUT) == 3);
@@ -331,6 +343,10 @@ void test_vdi(void)
 	assert(invoke() == PTOS_ENOSYS);
 	request(118, 0, 0, handle); assert(invoke() == PTOS_ENOSYS); /* guest callback never reaches native */
 	request(VDI_LOAD_FONTS, 2, 0, handle); assert(invoke() == PTOS_EINVAL);
+	request(VDI_FILL_PATTERN, 15, 0, handle); assert(invoke() == PTOS_EINVAL);
+	request(VDI_FILL_PATTERN, 32, 0, handle); assert(invoke() == PTOS_EINVAL);
+	request(VDI_FILL_PATTERN, 16, 0, handle); m68k_write_memory_32(PB + 4, PTOS_RAM_END - 30);
+	assert(invoke() == PTOS_EIMBA);
 	request(17, 1, 0, handle); m68k_write_memory_32(PB + 12, PTOS_NATIVE_BASE);
 	assert(invoke() == PTOS_EIMBA);
 	request(17, 1, 0, handle); m68k_write_memory_32(PB + 4, UINT32_MAX - 1);

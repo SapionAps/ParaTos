@@ -82,6 +82,7 @@ static int32_t shape(paratos_vdi_control *c, int *ni, int *np)
 	case VDI_COPY: input = 1; points = 4; break;
 	case VDI_TRANSFORM: break;
 	case VDI_TRANSPARENT: input = 3; points = 4; break;
+	case VDI_FILL_PATTERN: input = 16; break; /* libvdi accepts a single 16-by-16 pattern. */
 	case VDI_LINE_PATTERN: input = 1; break;
 	case VDI_RECTANGLE: points = 2; break;
 	case VDI_TEXT_EXTENT:
