@@ -296,6 +296,21 @@ static void test_options(void)
 	assert(m68k_read_memory_32(address + 12) == 0xaabbccdd);
 }
 
+static void check_stats_error(uint16_t command, size_t size, int32_t error)
+{
+	uint8_t original[36];
+	const void *guest = (void *)(uintptr_t)address;
+	unsigned before = native_calls;
+
+	assert(size <= sizeof(original));
+	memcpy(original, guest, size);
+	native_result = error;
+	assert(ptos_file_control(GUEST_FD, address, command) == error);
+	assert(native_calls == before + 1);
+	assert(!memcmp(original, guest, size));
+	native_result = 0;
+}
+
 static void test_controls(void)
 {
 	uint8_t *config = (void *)(uintptr_t)address;
@@ -317,6 +332,8 @@ static void test_controls(void)
 	assert(ptos_file_control(GUEST_FD, address, 0x4953) == 0);
 	for (unsigned i = 0; i < 5; i++)
 		assert(m68k_read_memory_32(address + 8 + i * 4) == stats_counters[i]);
+	memset(config + 8, 0xcc, sizeof(stats_counters));
+	check_stats_error(0x4953, 28, PTOS_ENOSYS);
 	memset(config, 0, 36);
 	memcpy(config, "vnet0", 6);
 	memcpy(config + 16, guest_ipv4, sizeof(guest_ipv4));
@@ -327,6 +344,8 @@ static void test_controls(void)
 	assert(ptos_file_control(GUEST_FD, address, 0x531d) == 0);
 	for (unsigned i = 0; i < 5; i++)
 		assert(m68k_read_memory_32(address + 16 + i * 4) == stats_counters[i]);
+	memset(config + 16, 0xcc, sizeof(stats_counters));
+	check_stats_error(0x531d, 36, -307);
 	unsigned before = native_calls;
 	assert(ptos_file_control(GUEST_FD, PTOS_RAM_END - 75, 0x4952) == PTOS_EIMBA);
 	assert(ptos_file_control(GUEST_FD, address, 0x5333) == PTOS_ENOSYS);
