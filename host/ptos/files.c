@@ -170,7 +170,7 @@ int32_t ptos_file_control(int16_t handle, uint32_t arg, uint16_t command)
 		if (rc >= 0) m68k_write_memory_32(arg, value);
 		return rc;
 	default:
-		return PTOS_ENOSYS;
+		return ptos_guest_interface_control(fd, arg, command);
 	}
 }
 

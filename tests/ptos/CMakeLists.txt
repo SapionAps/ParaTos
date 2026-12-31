@@ -10,7 +10,7 @@ target_include_directories(mushashi_ptos PRIVATE ${PROJECT_SOURCE_DIR}/mushashi 
 target_compile_definitions(mushashi_ptos PRIVATE PARATOS_PTOS=1)
 add_dependencies(mushashi_ptos mushashi)
 
-add_executable(ptos_contract contract.c filesystem_contract.c vdi_contract.c
+add_executable(ptos_contract contract.c filesystem_contract.c socket_contract.c vdi_contract.c
 	${PROJECT_SOURCE_DIR}/vdi/vdi.c
 	${PROJECT_SOURCE_DIR}/host/ptos/vdi.c
 	${PROJECT_SOURCE_DIR}/guest_launch.c
@@ -22,6 +22,7 @@ add_executable(ptos_contract contract.c filesystem_contract.c vdi_contract.c
 	${PROJECT_SOURCE_DIR}/host/ptos/loader.c
 	${PROJECT_SOURCE_DIR}/host/ptos/process.c
 	${PROJECT_SOURCE_DIR}/host/ptos/files.c
+	${PROJECT_SOURCE_DIR}/host/ptos/sockets.c
 	${PROJECT_SOURCE_DIR}/host/ptos/filesystem.c
 	${PROJECT_SOURCE_DIR}/host/ptos/dispatch.c
 	${PROJECT_SOURCE_DIR}/host/ptos/signals.c
