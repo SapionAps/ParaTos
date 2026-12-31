@@ -248,7 +248,27 @@ big-endian layout, including the device and inode used for directory walks.
 Fpipe and Fsocketpair call the legacy kernel entries and write two guest-order
 WORD handles. The legacy Frecvmsg entry reserves WORD-sized descriptor results
 before consuming a message. ParaTOS translates the guest header, rights
-array and address fields in both directions. Fpoll and Fpoll_time64 translate
+array and address fields in both directions. The classic socket opcodes
+0x160 through 0x16e stay on the native kernel's legacy path, so publishing
+descriptors over the WORD limit is prevented by the kernel. Native ptLibc
+programs use the wide socket opcodes separately.
+
+With an IP-enabled kernel, the bridge translates both IPv4 and IPv6 addresses.
+Families and IPv6 scope IDs change byte order. Ports, flow information,
+network addresses and data keep their byte sequence. Returned addresses
+use the guest capacity and report the full native result length, including
+when the capacity cuts through a scalar field. Unsupported IP features
+and socket options return the native error unchanged.
+
+On IP sockets Fcntl translates the fixed-width version-one IP_IF_GET, SET,
+NEXT and STATS controls (0x4950 through 0x4953) and the supported classic
+SIOCGIFFLAGS, SIOCSIFFLAGS, SIOCGIFADDR, SIOCSIFADDR, SIOCGIFBRDADDR,
+SIOCGIFNETMASK, SIOCSIFNETMASK, SIOCGIFMTU, SIOCGIFSTATS and SIOCGIFHWADDR. Other
+network control commands remain unsupported. The pTOS contract suite
+checks guest byte order, truncation, nested iovecs and error propagation
+without needing an external interface.
+
+Fpoll and Fpoll_time64 translate
 the guest descriptors and event masks into native records while the guest CPU
 is parked. Fselect converts its three 32-bit masks and retains pointer aliases.
 Fpoll_time64 also supports the pTOS binding-token form. Pkill uses the

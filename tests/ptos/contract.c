@@ -20,6 +20,7 @@
 #include "tasks.h"
 #include "signals.h"
 #include "filesystem_contract.h"
+#include "socket_contract.h"
 #include "vdi_contract.h"
 #include "../../tos_errors.h"
 
@@ -197,6 +198,8 @@ static int32_t fake_wait(int pid, int flags)
 int32_t ptos_native_call6(uint16_t fn, intptr_t a, intptr_t b, intptr_t c,
 	intptr_t d, intptr_t e, intptr_t f)
 {
+	int32_t result;
+	if (socket_test_native(fn, a, b, c, d, e, f, &result)) return result;
 	assert(e == 0 && f == 0);
 	return ptos_call(fn, a, b, c, d);
 }
@@ -213,18 +216,10 @@ int32_t ptos_unmap(uint32_t address, uint32_t length)
 	return munmap((void *)(uintptr_t)address, length);
 }
 
-/* The dispatch-only harness has no native socket provider. The kernel
- * boot tests exercise the real guest translation. */
-int32_t ptos_guest_socket_call(uint16_t fn, uint32_t sp)
-{
-	(void)fn;
-	(void)sp;
-	return PTOS_ENOSYS;
-}
-
 int32_t ptos_call(uint16_t fn, intptr_t a, intptr_t b, intptr_t c, intptr_t d)
 {
 	int32_t filesystem_result;
+	if (socket_test_native(fn, a, b, c, d, 0, 0, &filesystem_result)) return filesystem_result;
 	if (filesystem_test_native(fn, a, b, c, d, &filesystem_result)) return filesystem_result;
 	switch (fn)
 	{
@@ -1337,6 +1332,7 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	test_memory();
+	test_socket_marshalling();
 	test_keytbl();
 	test_late_signal_before_native_io();
 	test_fork_signal_pid_reuse(GEMDOS_OP_PFORK);

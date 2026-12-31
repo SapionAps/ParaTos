@@ -47,6 +47,7 @@ int32_t ptos_file_control(int16_t handle, uint32_t arg, uint16_t command);
 int32_t ptos_file_pipe(uint32_t output);
 int32_t ptos_file_adopt_handles(const int16_t *handles, unsigned count);
 int32_t ptos_guest_socket_call(uint16_t fn, uint32_t sp);
+int32_t ptos_guest_interface_control(int32_t fd, uint32_t address, uint16_t command);
 int32_t ptos_file_poll(uint32_t address, uint32_t count, uint32_t high, uint32_t low);
 int32_t ptos_file_poll_legacy(uint32_t address, uint32_t count, int32_t timeout);
 int32_t ptos_file_select(uint16_t timeout, uint32_t read, uint32_t write, uint32_t except);
