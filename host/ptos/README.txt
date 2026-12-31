@@ -260,10 +260,10 @@ use the guest capacity and report the full native result length, including
 when the capacity cuts through a scalar field. Unsupported IP features
 and socket options return the native error unchanged.
 
-On IP sockets Fcntl translates the fixed-width version-one IP_IF_GET, SET
-and NEXT controls (0x4950 through 0x4952) and the supported classic
+On IP sockets Fcntl translates the fixed-width version-one IP_IF_GET, SET,
+NEXT and STATS controls (0x4950 through 0x4953) and the supported classic
 SIOCGIFFLAGS, SIOCSIFFLAGS, SIOCGIFADDR, SIOCSIFADDR, SIOCGIFBRDADDR,
-SIOCGIFNETMASK, SIOCSIFNETMASK, SIOCGIFMTU and SIOCGIFHWADDR. Other
+SIOCGIFNETMASK, SIOCSIFNETMASK, SIOCGIFMTU, SIOCGIFSTATS and SIOCGIFHWADDR. Other
 network control commands remain unsupported. The pTOS contract suite
 checks guest byte order, truncation, nested iovecs and error propagation
 without needing an external interface.

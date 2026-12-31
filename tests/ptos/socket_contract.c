@@ -19,6 +19,7 @@ static const uint8_t guest_ipv6[28] = {
 };
 static const uint8_t guest_ipv4[16] = {0, 2, 0x12, 0x34, 192, 0, 2, 5};
 static const uint8_t guest_unix[] = {0, 1, '/', 'c', 't', 0};
+static const uint32_t stats_counters[] = {0x01020304, 0x11223344, 0x55667788, 0x99aabbcc, 0};
 
 static uint16_t expected_op;
 static int32_t native_result;
@@ -143,17 +144,28 @@ int socket_test_native(uint16_t fn, intptr_t a, intptr_t b, intptr_t c,
 	case GEMDOS_OP_FCNTL:
 		if (c >= 0x4950 && c <= 0x4952)
 			native_config((uint8_t *)b, c);
+		else if (c == 0x4953)
+		{
+			uint8_t *stats = (uint8_t *)b;
+			uint16_t version, size;
+			uint32_t id;
+			memcpy(&version, stats, sizeof(version));
+			memcpy(&size, stats + 2, sizeof(size));
+			memcpy(&id, stats + 4, sizeof(id));
+			assert(version == 1 && size == 28 && id == 0x12345679);
+			memcpy(stats + 8, stats_counters, sizeof(stats_counters));
+		}
 		else
 		{
 			uint8_t *ifreq = (uint8_t *)b;
 			assert(!strcmp((char *)ifreq, "vnet0"));
 			uint16_t family;
 			memcpy(&family, ifreq + 16, sizeof(family));
-			assert(family == 2);
-			if (c == 0x5310) assert(!memcmp(ifreq + 18, guest_ipv4 + 2, 14));
+			if (c == 0x531d) memcpy(ifreq + 16, stats_counters, sizeof(stats_counters));
+			else if (c == 0x5310) assert(family == 2 && !memcmp(ifreq + 18, guest_ipv4 + 2, 14));
 			else
 			{
-				assert(c == 0x530f);
+				assert(c == 0x530f && family == 2);
 				memcpy(ifreq + 18, guest_ipv4 + 2, 14);
 			}
 		}
@@ -301,6 +313,10 @@ static void test_controls(void)
 	assert(m68k_read_memory_16(address + 12) == 1500 && m68k_read_memory_16(address + 14) == 3);
 	assert(config[60] == 0xfe && config[61] == 0x80);
 	assert(!memcmp(config + 32, guest_ipv4 + 4, 4) && !memcmp(config + 44, guest_ipv6 + 8, 16));
+	m68k_write_memory_16(address + 2, 28);
+	assert(ptos_file_control(GUEST_FD, address, 0x4953) == 0);
+	for (unsigned i = 0; i < 5; i++)
+		assert(m68k_read_memory_32(address + 8 + i * 4) == stats_counters[i]);
 	memset(config, 0, 36);
 	memcpy(config, "vnet0", 6);
 	memcpy(config + 16, guest_ipv4, sizeof(guest_ipv4));
@@ -308,6 +324,9 @@ static void test_controls(void)
 	memset(config + 18, 0, 18);
 	assert(ptos_file_control(GUEST_FD, address, 0x530f) == 0);
 	assert(!memcmp(config + 16, guest_ipv4, sizeof(guest_ipv4)));
+	assert(ptos_file_control(GUEST_FD, address, 0x531d) == 0);
+	for (unsigned i = 0; i < 5; i++)
+		assert(m68k_read_memory_32(address + 16 + i * 4) == stats_counters[i]);
 	unsigned before = native_calls;
 	assert(ptos_file_control(GUEST_FD, PTOS_RAM_END - 75, 0x4952) == PTOS_EIMBA);
 	assert(ptos_file_control(GUEST_FD, address, 0x5333) == PTOS_ENOSYS);

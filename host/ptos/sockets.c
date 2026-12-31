@@ -261,11 +261,12 @@ static int32_t guest_options(uint16_t fn, int32_t fd, uint32_t sp)
 /* The native and guest controls have the same offsets. Convert only the
  * scalar fields defined by each command, leaving address bytes untouched. */
 enum {
-	IP_IF_GET = 0x4950, IP_IF_SET = 0x4951, IP_IF_NEXT = 0x4952,
+	IP_IF_GET = 0x4950, IP_IF_SET = 0x4951, IP_IF_NEXT = 0x4952, IP_IF_STATS = 0x4953,
 	MINT_SIOCGIFFLAGS = 0x530d, MINT_SIOCSIFFLAGS = 0x530e,
 	MINT_SIOCGIFADDR = 0x530f, MINT_SIOCSIFADDR = 0x5310,
 	MINT_SIOCGIFBRDADDR = 0x5313, MINT_SIOCGIFNETMASK = 0x5315,
-	MINT_SIOCSIFNETMASK = 0x5316, MINT_SIOCGIFMTU = 0x531b, MINT_SIOCGIFHWADDR = 0x5332
+	MINT_SIOCSIFNETMASK = 0x5316, MINT_SIOCGIFMTU = 0x531b,
+	MINT_SIOCGIFSTATS = 0x531d, MINT_SIOCGIFHWADDR = 0x5332
 };
 
 typedef struct {
@@ -282,12 +283,37 @@ typedef struct {
 		uint16_t flags;
 		struct { uint16_t family; uint8_t data[14]; } ipv4;
 		struct { uint16_t family, type, length; uint8_t address[8]; } link;
+		uint32_t counters[5];
 		uint8_t bytes[20];
 	} value;
 } native_if_request;
 
+typedef struct {
+	uint16_t version, size;
+	uint32_t id, counters[5];
+} native_if_stats;
+
 _Static_assert(sizeof(native_if_config) == 76 && offsetof(native_if_config, data) == 16, "pTOS IP control layout");
 _Static_assert(sizeof(native_if_request) == 36 && offsetof(native_if_request, value) == 16, "MiNT ifreq layout");
+_Static_assert(sizeof(native_if_stats) == 28 && offsetof(native_if_stats, counters) == 8, "pTOS interface stats layout");
+
+static void write_interface_counters(uint32_t address, const uint32_t counters[5])
+{
+	for (unsigned i = 0; i < 5; i++)
+		m68k_write_memory_32(address + i * 4, counters[i]);
+}
+
+static int32_t native_interface_stats(int32_t fd, uint32_t address)
+{
+	native_if_stats stats = {0};
+	if (!ptos_guest_range(address, sizeof(stats))) return PTOS_EIMBA;
+	stats.version = m68k_read_memory_16(address);
+	stats.size = m68k_read_memory_16(address + 2);
+	stats.id = m68k_read_memory_32(address + 4);
+	int32_t rc = ptos_call(GEMDOS_OP_FCNTL, fd, (intptr_t)&stats, IP_IF_STATS, 0);
+	if (rc >= 0) write_interface_counters(address + 8, stats.counters);
+	return rc;
+}
 
 static int32_t native_interface_config(int32_t fd, uint32_t address, uint16_t command)
 {
@@ -322,11 +348,13 @@ int32_t ptos_guest_interface_control(int32_t fd, uint32_t address, uint16_t comm
 	{
 	case IP_IF_GET: case IP_IF_SET: case IP_IF_NEXT:
 		return native_interface_config(fd, address, command);
+	case IP_IF_STATS:
+		return native_interface_stats(fd, address);
 	case MINT_SIOCSIFFLAGS: case MINT_SIOCSIFADDR: case MINT_SIOCSIFNETMASK:
 		set = true;
 		break;
 	case MINT_SIOCGIFFLAGS: case MINT_SIOCGIFADDR: case MINT_SIOCGIFBRDADDR: case MINT_SIOCGIFNETMASK:
-	case MINT_SIOCGIFMTU: case MINT_SIOCGIFHWADDR:
+	case MINT_SIOCGIFMTU: case MINT_SIOCGIFSTATS: case MINT_SIOCGIFHWADDR:
 		break;
 	default:
 		return PTOS_ENOSYS;
@@ -346,6 +374,9 @@ int32_t ptos_guest_interface_control(int32_t fd, uint32_t address, uint16_t comm
 	{
 	case MINT_SIOCGIFMTU:
 		m68k_write_memory_32(value, request.value.mtu);
+		break;
+	case MINT_SIOCGIFSTATS:
+		write_interface_counters(value, request.value.counters);
 		break;
 	case MINT_SIOCGIFHWADDR:
 		m68k_write_memory_16(value + 2, request.value.link.type);
